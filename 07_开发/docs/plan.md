@@ -62,6 +62,18 @@
 - 验证方式：`python -m unittest discover -s tests` → `Ran 68 tests OK`（61+7）；`test_packs` 覆盖往返、同名改名、DIY 跳过、坏包、缺 `decks.json`、可选图片、HTTP 200/400；临时实例（8899 端口，真实 user.db 只读）实测 `GET /api/export/decks` → 200 `application/zip` 1183 字节，包内 `manifest.json`/`decks.json`/`README.md`。
 - 遗留：8787 上的旧进程还没有这两条路由，**需重启工作台**才生效；图片导出现在只有导出侧（导入忽略图片），方案 §10.2 未要求导入图片。
 
+### T16 · DIY 编辑器页面样式丢失修复
+- 完成于：2026-11-30
+- 现象：DIY 页三栏塌成一列，画布按 1000×1404 原尺寸撑满、整页纵向溢出（用户截图 1806×959）。
+- 根因：`frontend/css/pages.css` 里只剩一行注释 `/* P7 DIY 编辑器 */`，**该段所有 `.diy-*` 规则缺失**（P8 设置段紧接其后）；`diy.js` 的 DOM 与类名都在，所以不是 JS 问题，是样式整段被吞。
+- 修复：按 `design/app-shots/53-diy.png`（P7 验收截图）与 `diy.js` 的 DOM 重建该段：三栏栅格 300/1fr/268、左侧分组表单、中间画布自适应（`calc(100vh - topbar)` + `max-height`）、右侧导入码/国家网格/DIY 库；补 `.diy-page [hidden]{display:none!important}` 与 `.diy-field:has(> [hidden])`，解决 `[hidden]` 被作者样式覆盖、以及「闪卡颜色」标签残留的问题。
+- 验证方式：Edge headless 实测两档窗口——
+  - 1806×959：`.diy-page` 1646×909，栅格 `300px 1078px 268px`，画布 583×818（等比缩放），无纵向溢出；
+  - 1440×900：三栏正常，画布 540×758；
+  - 两档均 `no console errors`；对照 `design/app-shots/53-diy.png` 的三栏结构与右侧面板一致。
+  - 单测 68 项仍 `OK`；`tools/verify.py` 22 项全 PASS。
+- 遗留：重建样式与 P7 原稿的像素级差异没有留档（原稿不在版本库里，git 基线已是丢失后的状态）。
+
 ## 未开始
 
 - **T13 · A4 工程化**（合并原 T06/T07）— `server.log` 轮转（5 MB → `.1`，保留 1 份）+ `design/run-probes.ps1` 统一探针入口 + `run.ps1` 启动前跑 `verify.py`（失败只警告不阻断）。完成标志：连写 6 MB 后 `server.log` 与 `server.log.1` 并存且服务不重启；`run-probes.ps1` 一次跑完 acceptance/cards/decks/boards2/analysis/settings/audit 并汇总；启动日志里出现 verify 结果。

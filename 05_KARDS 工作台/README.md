@@ -32,6 +32,7 @@ Windows 本地卡牌工作台：官方卡库只读（1646 卡 / 382 关系），
 - 首页 hero 背景：每次进入随机 60 张不重复卡牌，10×6 砖块式密集卡墙（奇偶行半格错位），整体顺时针旋转 22.5°；容器 220% 居中覆盖 hero（1440/1080/900/760 实测无空白角）；接口 `GET /api/cards/random?count=60`，失败回退静态 `hero.webp`。
 - 卡组 API：`GET/POST /api/decks`、`GET/PUT/DELETE /api/decks/{id}`、`PATCH /api/decks/{id}/cards`、`POST /api/decks/{id}/clone`、`POST /api/decks/import`、`GET /api/decks/{id}/export?format=code|text|image`、回收站查询/恢复；`GET /api/hqs?nation=`；`GET /art/{cardId}.jpg`。
 - 卡组库 zip（2026-11-30，`backend/packs.py`）：`GET /api/export/decks`（可选 `?images=1` 附 4×10 PNG）、`POST /api/import/decks`（body `{data: base64zip}`）；只收官方卡组，同名导入自动变 `名称 (2)`，DIY 卡组跳过并写入 `manifest.skipped`。
+- DIY 页面样式修复（2026-11-30）：`css/pages.css` 的 P7 段此前整段丢失（只剩注释），DIY 页三栏塌成一列、画布按 1000×1404 撑满。已按 `design/app-shots/53-diy.png` 与 `diy.js` 的 DOM 重建：300 / 1fr / 268 三栏、画布等比自适应、右侧导入码与 DIY 库。
 - 卡组图片导出：Pillow 生成 4 行 × 10 列 PNG（39 卡 + HQ；空格线框 + 国家原版图标；费用从高到低），文件名含卡组名与日期。
 
 ### 卡面中文化（v0.2.6 修正为官方源）
