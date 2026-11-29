@@ -1,0 +1,27 @@
+{
+ "version": 1,
+ "source": [
+  "official",
+  "diy",
+  "generic"
+ ],
+ "fields": [
+  "code",
+  "nation",
+  "name",
+  "en",
+  "defense",
+  "image",
+  "is_default",
+  "source",
+  "image_status",
+  "note"
+ ],
+ "code_prefix": {
+  "official": "HQ-",
+  "diy": "DIY-HQ-",
+  "generic": "GEN-HQ-"
+ },
+ "default_rule": "每个国家最多一个 is_default",
+ "image": "相对库根路径；占位图 02_卡牌图片库/DIY/总部/_占位图.jpg"
+}

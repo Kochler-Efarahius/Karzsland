@@ -1,0 +1,295 @@
+/* themes.css —— 12 套主题（由 design/gen-themes.py 生成，勿手改）；默认 warm */
+/* 模式按钮色：role-light（官方/白）→ 渐变 → role-dark（DIY/黑） */
+
+:root, [data-theme="warm"]{
+  color-scheme: light;
+  --bg: #F4F1EA;
+  --surface: #FFFFFF;
+  --surface-2: #FBFAF6;
+  --ink: #1B1D19;
+  --ink-2: #3C403A;
+  --muted: #73776D;
+  --muted-2: #9B9F93;
+  --line: #C9C5B8;
+  --line-soft: #E4E0D4;
+  --accent: #A8813A;
+  --accent-soft: #F1E7D0;
+  --accent-line: #DDC9A0;
+  --accent-ink: #6B4E1A;
+  --ok: #3E7D4E;
+  --warn: #B0761F;
+  --bad: #A33B33;
+  --role-light: #F7F5EF;
+  --role-dark: #1E211C;
+  --bg-blur: rgba(244,241,234,.62);
+}
+[data-theme="ink"]{
+  color-scheme: dark;
+  --bg: #12140F;
+  --surface: #1A1C16;
+  --surface-2: #171913;
+  --ink: #EDEAE0;
+  --ink-2: #CFCAB8;
+  --muted: #8E9285;
+  --muted-2: #6E7268;
+  --line: #3B3F35;
+  --line-soft: #2A2D25;
+  --accent: #C9A24D;
+  --accent-soft: #2B2517;
+  --accent-line: #4A3F22;
+  --accent-ink: #E4C77B;
+  --ok: #6FAE7E;
+  --warn: #D2A64A;
+  --bad: #C46A60;
+  --role-light: #E9E5D6;
+  --role-dark: #0C0E0A;
+  --bg-blur: rgba(18,20,15,.62);
+}
+[data-theme="sand"]{
+  color-scheme: light;
+  --bg: #F5EFE3;
+  --surface: #FFFDF7;
+  --surface-2: #FBF6EC;
+  --ink: #23201A;
+  --ink-2: #4A4438;
+  --muted: #7C7466;
+  --muted-2: #A39A89;
+  --line: #D3C9B6;
+  --line-soft: #E9E1D1;
+  --accent: #8C6B34;
+  --accent-soft: #F0E4CB;
+  --accent-line: #DCC9A3;
+  --accent-ink: #5C4519;
+  --ok: #4B7C55;
+  --warn: #A97A24;
+  --bad: #9C4338;
+  --role-light: #FAF5EA;
+  --role-dark: #221E16;
+  --bg-blur: rgba(245,239,227,.62);
+}
+[data-theme="navy"]{
+  color-scheme: dark;
+  --bg: #0C1120;
+  --surface: #131A2C;
+  --surface-2: #0F1626;
+  --ink: #EEEFF1;
+  --ink-2: #C7CAD1;
+  --muted: #878EA1;
+  --muted-2: #656B7B;
+  --line: #243560;
+  --line-soft: #1C2742;
+  --accent: #FF8C00;
+  --accent-soft: #35240F;
+  --accent-line: #7A511F;
+  --accent-ink: #EEC28B;
+  --ok: #6FAE7E;
+  --warn: #D2A64A;
+  --bad: #C46A60;
+  --role-light: #EAE1D7;
+  --role-dark: #06080C;
+  --bg-blur: rgba(12,17,32,.62);
+}
+[data-theme="teal"]{
+  color-scheme: dark;
+  --bg: #0C201F;
+  --surface: #132C2C;
+  --surface-2: #0F2625;
+  --ink: #EEF1F1;
+  --ink-2: #C7D1D1;
+  --muted: #87A1A0;
+  --muted-2: #657B7B;
+  --line: #24605E;
+  --line-soft: #1C4241;
+  --accent: #FBD26A;
+  --accent-soft: #352B0F;
+  --accent-line: #7A601F;
+  --accent-ink: #EED28B;
+  --ok: #6FAE7E;
+  --warn: #D2A64A;
+  --bad: #C46A60;
+  --role-light: #EAE5D7;
+  --role-dark: #060C0C;
+  --bg-blur: rgba(12,32,31,.62);
+}
+[data-theme="clay"]{
+  color-scheme: dark;
+  --bg: #20120C;
+  --surface: #2C1C13;
+  --surface-2: #26170F;
+  --ink: #F1EFEE;
+  --ink-2: #D1CAC7;
+  --muted: #A19087;
+  --muted-2: #7B6D65;
+  --line: #603924;
+  --line-soft: #42291C;
+  --accent: #FF6F61;
+  --accent-soft: #35130F;
+  --accent-line: #7A271F;
+  --accent-ink: #EE948B;
+  --ok: #6FAE7E;
+  --warn: #D2A64A;
+  --bad: #C46A60;
+  --role-light: #EAD8D7;
+  --role-dark: #0C0806;
+  --bg-blur: rgba(32,18,12,.62);
+}
+[data-theme="charcoal"]{
+  color-scheme: dark;
+  --bg: #0C0B0B;
+  --surface: #171616;
+  --surface-2: #131212;
+  --ink: #F0EFEF;
+  --ink-2: #CECACA;
+  --muted: #979191;
+  --muted-2: #746D6D;
+  --line: #353131;
+  --line-soft: #252323;
+  --accent: #40E0D0;
+  --accent-soft: #0F3532;
+  --accent-line: #1F7A71;
+  --accent-ink: #8DECE3;
+  --ok: #6FAE7E;
+  --warn: #D2A64A;
+  --bad: #C46A60;
+  --role-light: #D7EAE8;
+  --role-dark: #090909;
+  --bg-blur: rgba(12,11,11,.62);
+}
+[data-theme="violet"]{
+  color-scheme: dark;
+  --bg: #20120C;
+  --surface: #2C1C13;
+  --surface-2: #26170F;
+  --ink: #F1EFEE;
+  --ink-2: #D1CAC7;
+  --muted: #A19087;
+  --muted-2: #7B6D65;
+  --line: #603924;
+  --line-soft: #42291C;
+  --accent: #FBD26A;
+  --accent-soft: #352B0F;
+  --accent-line: #7A601F;
+  --accent-ink: #EED28B;
+  --ok: #6FAE7E;
+  --warn: #D2A64A;
+  --bad: #C46A60;
+  --role-light: #EAE5D7;
+  --role-dark: #0C0806;
+  --bg-blur: rgba(32,18,12,.62);
+}
+[data-theme="retro"]{
+  color-scheme: dark;
+  --bg: #20120C;
+  --surface: #2C1C13;
+  --surface-2: #26170F;
+  --ink: #F1EFEE;
+  --ink-2: #D1CAC7;
+  --muted: #A19087;
+  --muted-2: #7B6D65;
+  --line: #603924;
+  --line-soft: #42291C;
+  --accent: #81D8CF;
+  --accent-soft: #103531;
+  --accent-line: #24756C;
+  --accent-ink: #9AE0D8;
+  --ok: #6FAE7E;
+  --warn: #D2A64A;
+  --bad: #C46A60;
+  --role-light: #D7EAE8;
+  --role-dark: #0C0806;
+  --bg-blur: rgba(32,18,12,.62);
+}
+[data-theme="iron"]{
+  color-scheme: dark;
+  --bg: #0C0B0B;
+  --surface: #171616;
+  --surface-2: #131212;
+  --ink: #F0EFEF;
+  --ink-2: #CECACA;
+  --muted: #979191;
+  --muted-2: #746D6D;
+  --line: #353131;
+  --line-soft: #252323;
+  --accent: #FF6F61;
+  --accent-soft: #35130F;
+  --accent-line: #7A271F;
+  --accent-ink: #EE948B;
+  --ok: #6FAE7E;
+  --warn: #D2A64A;
+  --bad: #C46A60;
+  --role-light: #EAD8D7;
+  --role-dark: #090909;
+  --bg-blur: rgba(12,11,11,.62);
+}
+[data-theme="oxblood"]{
+  color-scheme: dark;
+  --bg: #200C10;
+  --surface: #2C1319;
+  --surface-2: #260F15;
+  --ink: #F1EEEF;
+  --ink-2: #D1C7C9;
+  --muted: #A1878D;
+  --muted-2: #7B656A;
+  --line: #602432;
+  --line-soft: #421C25;
+  --accent: #62DAD6;
+  --accent-soft: #0F3534;
+  --accent-line: #1F7A77;
+  --accent-ink: #8BEEEB;
+  --ok: #6FAE7E;
+  --warn: #D2A64A;
+  --bad: #C46A60;
+  --role-light: #D7EAE9;
+  --role-dark: #0C0607;
+  --bg-blur: rgba(32,12,16,.62);
+}
+[data-theme="champagne"]{
+  color-scheme: light;
+  --bg: #F7F0DE;
+  --surface: #FFFCF4;
+  --surface-2: #FBF5E6;
+  --ink: #0A2233;
+  --ink-2: #2C4353;
+  --muted: #6B7C86;
+  --muted-2: #9AA7AE;
+  --line: #D9CFB6;
+  --line-soft: #ECE3CF;
+  --accent: #003152;
+  --accent-soft: #E7EFF3;
+  --accent-line: #B9CBD5;
+  --accent-ink: #0A3A57;
+  --ok: #3E7D4E;
+  --warn: #B0761F;
+  --bad: #A33B33;
+  --role-light: #FBD26A;
+  --role-dark: #0A2233;
+  --bg-blur: rgba(247,240,222,.62);
+}
+
+/* 主题色块（菜单预览）：底色 / 强调色各半 */
+.sw{display:inline-block;width:14px;height:14px;border-radius:4px;border:1px solid rgba(0,0,0,.18);flex:0 0 14px}
+.sw-warm{background:linear-gradient(135deg, var(--t-base-warm) 50%, var(--t-accent-warm) 50%)}
+.sw-ink{background:linear-gradient(135deg, var(--t-base-ink) 50%, var(--t-accent-ink) 50%)}
+.sw-sand{background:linear-gradient(135deg, var(--t-base-sand) 50%, var(--t-accent-sand) 50%)}
+.sw-navy{background:linear-gradient(135deg, var(--t-base-navy) 50%, var(--t-accent-navy) 50%)}
+.sw-teal{background:linear-gradient(135deg, var(--t-base-teal) 50%, var(--t-accent-teal) 50%)}
+.sw-clay{background:linear-gradient(135deg, var(--t-base-clay) 50%, var(--t-accent-clay) 50%)}
+.sw-charcoal{background:linear-gradient(135deg, var(--t-base-charcoal) 50%, var(--t-accent-charcoal) 50%)}
+.sw-violet{background:linear-gradient(135deg, var(--t-base-violet) 50%, var(--t-accent-violet) 50%)}
+.sw-retro{background:linear-gradient(135deg, var(--t-base-retro) 50%, var(--t-accent-retro) 50%)}
+.sw-iron{background:linear-gradient(135deg, var(--t-base-iron) 50%, var(--t-accent-iron) 50%)}
+.sw-oxblood{background:linear-gradient(135deg, var(--t-base-oxblood) 50%, var(--t-accent-oxblood) 50%)}
+.sw-champagne{background:linear-gradient(135deg, var(--t-base-champagne) 50%, var(--t-accent-champagne) 50%)}
+
+[data-theme="warm"] .sw-warm{ background: linear-gradient(135deg, #F4F1EA 50%, #A8813A 50%) }
+[data-theme="ink"] .sw-ink{ background: linear-gradient(135deg, #12140F 50%, #C9A24D 50%) }
+[data-theme="sand"] .sw-sand{ background: linear-gradient(135deg, #F5EFE3 50%, #8C6B34 50%) }
+[data-theme="navy"] .sw-navy{ background: linear-gradient(135deg, #002FA7 50%, #FF8C00 50%) }
+[data-theme="teal"] .sw-teal{ background: linear-gradient(135deg, #01847F 50%, #FBD26A 50%) }
+[data-theme="clay"] .sw-clay{ background: linear-gradient(135deg, #8F4B28 50%, #FF6F61 50%) }
+[data-theme="charcoal"] .sw-charcoal{ background: linear-gradient(135deg, #000000 50%, #40E0D0 50%) }
+[data-theme="violet"] .sw-violet{ background: linear-gradient(135deg, #8F4B28 50%, #FBD26A 50%) }
+[data-theme="retro"] .sw-retro{ background: linear-gradient(135deg, #8F4B28 50%, #81D8CF 50%) }
+[data-theme="iron"] .sw-iron{ background: linear-gradient(135deg, #666666 50%, #FF6F61 50%) }
+[data-theme="oxblood"] .sw-oxblood{ background: linear-gradient(135deg, #900021 50%, #01847F 50%) }
+[data-theme="champagne"] .sw-champagne{ background: linear-gradient(135deg, #FBD26A 50%, #003152 50%) }

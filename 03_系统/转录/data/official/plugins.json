@@ -1,0 +1,55 @@
+{
+ "dataview": {
+  "id": "dataview",
+  "name": "Dataview",
+  "version": "0.5.68",
+  "minAppVersion": "0.13.11",
+  "description": "Complex data views for the data-obsessed.",
+  "author": "Michael Brenan <blacksmithgu@gmail.com>",
+  "authorUrl": "https://github.com/blacksmithgu",
+  "helpUrl": "https://blacksmithgu.github.io/obsidian-dataview/",
+  "isDesktopOnly": false
+ },
+ "templater-obsidian": {
+  "id": "templater-obsidian",
+  "name": "Templater",
+  "version": "2.27.0",
+  "description": "Advanced templating and automation using handlebars-like syntax.",
+  "minAppVersion": "1.13.0",
+  "author": "SilentVoid",
+  "authorUrl": "https://github.com/SilentVoid13",
+  "fundingUrl": {
+   "GitHub Sponser (Zachatoo, maintainer)": "https://github.com/sponsors/Zachatoo",
+   "Ko-fi (Zachatoo, maintainer)": "https://ko-fi.com/zachatoo",
+   "GitHub Sponser (SilentVoid13, creator)": "https://github.com/sponsors/SilentVoid13",
+   "Paypal (SilentVoid13, creator)": "https://www.paypal.com/donate?hosted_button_id=U2SRGAFYXT32Q"
+  },
+  "helpUrl": "https://silentvoid13.github.io/Templater/",
+  "isDesktopOnly": false
+ },
+ "omnisearch": {
+  "id": "omnisearch",
+  "name": "Omnisearch",
+  "version": "1.32.0",
+  "minAppVersion": "1.13.3",
+  "description": "A search engine that just works.",
+  "author": "Simon Cambier",
+  "authorUrl": "https://scambier.xyz",
+  "fundingUrl": {
+   "Github": "https://github.com/sponsors/scambier",
+   "Ko-fi": "https://ko-fi.com/scambier"
+  },
+  "isDesktopOnly": false
+ },
+ "obsidian-git": {
+  "author": "Vinzent",
+  "authorUrl": "https://github.com/Vinzent03",
+  "id": "obsidian-git",
+  "name": "Git",
+  "description": "Integrate Git version control with automatic backup and other advanced features.",
+  "isDesktopOnly": false,
+  "fundingUrl": "https://ko-fi.com/vinzent",
+  "version": "2.44.0",
+  "minAppVersion": "1.13.0"
+ }
+}

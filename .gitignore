@@ -1,0 +1,26 @@
+# ---- 运行时用户数据（卡组/白板/设置/日志/裁剪缓存/用户图片）----
+# 不进版本库：每次使用都会变、体积大；靠 data/backups（每日 7 份 + 手动 7 份）与 06_归档 备份。
+05_KARDS 工作台/data/
+
+# ---- 可再生 / 生成物 ----
+05_KARDS 工作台/design/app-shots/
+05_KARDS 工作台/design/theme-shots/
+04_导出/thumbs/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# ---- 归档（迁移备份、旧版、旧图；约 27MB，单独保管）----
+06_归档/
+
+# ---- Obsidian 本机状态与第三方插件 ----
+.obsidian/plugins/
+.obsidian/workspace.json
+.obsidian/cache
+
+# ---- 系统垃圾 ----
+.DS_Store
+Thumbs.db
+desktop.ini
+*.tmp
+*.log

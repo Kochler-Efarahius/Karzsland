@@ -1,0 +1,38 @@
+/* tokens.css —— 与主题无关的尺寸/字体/动效令牌 */
+:root{
+  --font-ui: "Microsoft YaHei", "PingFang SC", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", Consolas, "SFMono-Regular", monospace;
+
+  --topbar-h: 50px;
+  --quick-w: 196px;
+
+  --r-lg: 14px;
+  --r-md: 10px;
+  --r-sm: 7px;
+  --r-xs: 5px;
+
+  --sp-1: 4px;
+  --sp-2: 6px;
+  --sp-3: 8px;
+  --sp-4: 10px;
+  --sp-5: 12px;
+  --sp-6: 14px;
+  --sp-7: 16px;
+  --sp-8: 20px;
+  --sp-9: 24px;
+
+  --fs-9: 9.5px;
+  --fs-10: 10.5px;
+  --fs-11: 11.5px;
+  --fs-12: 12.5px;
+  --fs-13: 13px;
+  --fs-15: 15px;
+  --fs-18: 18px;
+  --fs-22: 22px;
+  --fs-h1: 44px;
+
+  --dur: 140ms;
+  --ease: cubic-bezier(.2,.7,.2,1);
+  --shadow-1: 0 1px 2px rgba(24,26,20,.06), 0 8px 24px -18px rgba(24,26,20,.35);
+  --shadow-2: 0 24px 60px -30px rgba(0,0,0,.5);
+}

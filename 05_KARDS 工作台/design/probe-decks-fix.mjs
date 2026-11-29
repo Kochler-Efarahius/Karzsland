@@ -1,0 +1,46 @@
+import { spawn } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+const EDGE='C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
+const PORT=9630; const PROFILE=join(tmpdir(),'kz-fix-'+Date.now()); mkdirSync(PROFILE,{recursive:true});
+const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
+const child=spawn(EDGE,['--headless=new','--disable-gpu','--hide-scrollbars','--no-first-run','--remote-debugging-port='+PORT,'--user-data-dir='+PROFILE,'--window-size=1440,900','about:blank'],{stdio:'ignore'});
+async function wsUrl(){for(let i=0;i<100;i++){try{const l=await(await fetch('http://127.0.0.1:'+PORT+'/json/list')).json();const p=l.find(t=>t.type==='page');if(p&&p.webSocketDebuggerUrl)return p.webSocketDebuggerUrl;}catch(e){}await sleep(250);}throw new Error('no devtools');}
+const ws=new WebSocket(await wsUrl());await new Promise((res,rej)=>{ws.onopen=res;ws.onerror=rej;});
+let id=0;const pending=new Map();const problems=[];const results=[];
+ws.onmessage=(ev)=>{const m=JSON.parse(ev.data);if(m.id&&pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);m.error?p.reject(new Error(JSON.stringify(m.error))):p.resolve(m.result);return;}if(m.method==='Runtime.exceptionThrown')problems.push(m.params.exceptionDetails.exception?.description||m.params.exceptionDetails.text);};
+const send=(method,params={})=>new Promise((resolve,reject)=>{const mid=++id;pending.set(mid,{resolve,reject});ws.send(JSON.stringify({id:mid,method,params}));});
+const evl=async(expression)=>{const r=await send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw new Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);return r.result.value;};
+const check=(name,ok,extra)=>results.push((ok?'PASS ':'FAIL ')+name+' :: '+JSON.stringify(extra));
+await send('Page.enable');await send('Runtime.enable');await send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
+await send('Page.navigate',{url:'http://127.0.0.1:8787/#/decks'});await sleep(1300);
+const created=[];
+for (const name of ['测试甲','测试乙','测试丙']) { const d=await evl("fetch('/api/decks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:'official',mainNation:'04苏联',allyNation:'05美国',name:'" + name + "'})}).then(r=>r.json())"); if (d && d.id) created.push(d.id); }
+await send('Page.reload'); await sleep(1500);
+await evl("document.querySelector('[data-view=\"list\"]').click()"); await sleep(600);
+const rows0=await evl("document.querySelectorAll('.deck-row').length");
+await evl("document.querySelectorAll('.deck-row:not(.deck-row-head)')[0].click()"); await sleep(400);
+const rows1=await evl("document.querySelectorAll('.deck-row').length");
+await evl("document.querySelectorAll('.deck-row:not(.deck-row-head)')[1].click()"); await sleep(400);
+const rows2=await evl("document.querySelectorAll('.deck-row').length");
+check('列表点击不复制卡组行', rows1===rows0 && rows2===rows0, {rows0,rows1,rows2});
+const before=await evl("fetch('/api/decks').then(r=>r.json()).then(d=>d.total)");
+await evl("document.querySelector('.dp-delete').click()"); await sleep(400);
+await evl("document.querySelector('.modal-foot .btn:last-child').click()"); await sleep(1000);
+const after=await evl("fetch('/api/decks').then(r=>r.json()).then(d=>d.total)");
+const rows3=await evl("document.querySelectorAll('.deck-row').length");
+check('列表视图删除卡组', after===before-1 && rows3===after+1, {before,after,rows3});
+await evl("document.querySelector('[data-view=\"grid\"]').click()"); await sleep(500);
+await evl("document.querySelectorAll('.deck-tile')[1].click()"); await sleep(400);
+await evl("document.querySelector('.dp-delete').click()"); await sleep(400);
+await evl("document.querySelector('.modal-foot .btn:last-child').click()"); await sleep(1000);
+const after2=await evl("fetch('/api/decks').then(r=>r.json()).then(d=>d.total)");
+check('卡图视图删除卡组', after2===after-1, {after,after2});
+// 清理：包括已软删的测试卡组，避免 trash 残留
+for (const did of created) await evl("fetch('/api/decks/'+ '" + did + "' + '/purge',{method:'DELETE'}).then(r=>r.status)");
+const ids=await evl("fetch('/api/decks').then(r=>r.json()).then(d=>d.items.map(x=>x.id))");
+for (const did of ids) await evl("fetch('/api/decks/'+ '" + did + "' + '/purge',{method:'DELETE'}).then(r=>r.status)");
+console.log(results.join('\n'));console.log('summary: '+results.filter(x=>x.startsWith('PASS')).length+'/'+results.length);
+if(problems.length)console.log('PROBLEMS:\n'+problems.join('\n'));
+ws.close();child.kill();process.exit(results.some(x=>x.startsWith('FAIL'))?1:0);

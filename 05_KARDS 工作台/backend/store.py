@@ -1,0 +1,384 @@
+# -*- coding: utf-8 -*-
+"""store.py —— user.db 建库、迁移、事务、每日备份。
+
+原则：官方库只读；所有用户数据只写 data/user.db。
+每个连接单独打开（请求线程各自持有），写操作经 transaction() 串行。
+"""
+import json
+import math
+import os
+import sqlite3
+import threading
+from contextlib import contextmanager
+from datetime import datetime
+
+import locations as loc
+
+SCHEMA_VERSION = 1
+
+_WRITE_LOCK = threading.RLock()
+_INIT_LOCK = threading.Lock()
+_initialized = False
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  version INTEGER PRIMARY KEY,
+  applied_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS decks (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'official',
+  main_nation TEXT,
+  ally_nation TEXT,
+  hq_code TEXT,
+  format TEXT,
+  code TEXT,
+  notes TEXT,
+  highlighted INTEGER NOT NULL DEFAULT 0,
+  main_cap INTEGER,
+  ally_cap INTEGER,
+  ally_gold_allowed INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT
+);
+CREATE TABLE IF NOT EXISTS deck_cards (
+  deck_id TEXT NOT NULL,
+  card_id TEXT NOT NULL,
+  count INTEGER NOT NULL,
+  missing INTEGER NOT NULL DEFAULT 0,
+  cart_order INTEGER,
+  PRIMARY KEY (deck_id, card_id)
+);
+CREATE TABLE IF NOT EXISTS boards (
+  id TEXT PRIMARY KEY,
+  type TEXT,
+  title TEXT,
+  data_json TEXT,
+  sort_order INTEGER,
+  created_at TEXT,
+  updated_at TEXT,
+  deleted_at TEXT
+);
+CREATE TABLE IF NOT EXISTS board_links (
+  id TEXT PRIMARY KEY,
+  board_id TEXT,
+  from_note TEXT,
+  to_note TEXT,
+  bidirectional INTEGER,
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS board_assets (
+  id TEXT PRIMARY KEY,
+  board_id TEXT,
+  kind TEXT,
+  ref TEXT,
+  sha256 TEXT,
+  path TEXT,
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS analysis_states (
+  deck_id TEXT PRIMARY KEY,
+  params_json TEXT,
+  updated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS diy_cards (
+  id TEXT PRIMARY KEY,
+  name TEXT,
+  nation TEXT,
+  cost REAL,
+  action_cost REAL,
+  attack REAL,
+  defense REAL,
+  hq_defense REAL,
+  rarity TEXT,
+  type TEXT,
+  series TEXT,
+  "text" TEXT,
+  keywords_json TEXT,
+  triggers_json TEXT,
+  effects_json TEXT,
+  targets_json TEXT,
+  playable INTEGER,
+  image_path TEXT,
+  template TEXT,
+  version INTEGER,
+  created_at TEXT,
+  updated_at TEXT,
+  deleted_at TEXT
+);
+CREATE TABLE IF NOT EXISTS diy_codes (
+  code TEXT PRIMARY KEY,
+  card_id TEXT,
+  issued_at TEXT,
+  note TEXT
+);
+CREATE TABLE IF NOT EXISTS diy_versions (
+  id TEXT PRIMARY KEY,
+  card_id TEXT,
+  version INTEGER,
+  fields_json TEXT,
+  created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS diy_nations (
+  code TEXT PRIMARY KEY,
+  name TEXT,
+  color TEXT,
+  icon_path TEXT,
+  is_official INTEGER
+);
+CREATE TABLE IF NOT EXISTS diy_keywords (
+  key TEXT PRIMARY KEY,
+  definition TEXT,
+  kind TEXT,
+  icon_path TEXT
+);
+CREATE TABLE IF NOT EXISTS diy_packs (
+  id TEXT PRIMARY KEY,
+  name TEXT,
+  author TEXT,
+  version TEXT,
+  schema_version INTEGER,
+  imported_at TEXT,
+  manifest_json TEXT
+);
+CREATE TABLE IF NOT EXISTS trash (
+  id TEXT PRIMARY KEY,
+  entity_type TEXT,
+  entity_id TEXT,
+  snapshot_json TEXT,
+  deleted_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_decks_mode ON decks(mode, deleted_at);
+CREATE INDEX IF NOT EXISTS idx_decks_nation ON decks(main_nation, ally_nation);
+CREATE INDEX IF NOT EXISTS idx_decks_highlight ON decks(highlighted, updated_at);
+CREATE INDEX IF NOT EXISTS idx_deck_cards_deck ON deck_cards(deck_id);
+CREATE INDEX IF NOT EXISTS idx_boards_sort ON boards(deleted_at, sort_order);
+CREATE INDEX IF NOT EXISTS idx_board_links_board ON board_links(board_id);
+CREATE INDEX IF NOT EXISTS idx_board_assets_board ON board_assets(board_id, sha256);
+CREATE INDEX IF NOT EXISTS idx_trash_entity ON trash(entity_type, entity_id);
+"""
+
+
+def _now():
+    return datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def connect():
+    """打开一个 user.db 连接（调用方负责关闭）。"""
+    conn = sqlite3.connect(str(loc.USER_DB), timeout=5.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 5000")
+    return conn
+
+
+@contextmanager
+def transaction():
+    """写事务：串行 + 失败回滚 + 自动关闭。"""
+    with _WRITE_LOCK:
+        conn = connect()
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+
+def query(sql, args=()):
+    conn = connect()
+    try:
+        return [dict(r) for r in conn.execute(sql, args).fetchall()]
+    finally:
+        conn.close()
+
+
+def one(sql, args=()):
+    conn = connect()
+    try:
+        row = conn.execute(sql, args).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def init():
+    """建库 + 迁移 + 每日备份。可重复调用。"""
+    global _initialized
+    with _INIT_LOCK:
+        if _initialized:
+            return
+        loc.ensure_dirs()
+        conn = connect()
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            conn.executescript(SCHEMA_SQL)
+            row = conn.execute("SELECT MAX(version) AS v FROM schema_migrations").fetchone()
+            current = row["v"] or 0
+            if current < 1:
+                conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (1, ?)",
+                    (_now(),),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+        _initialized = True
+        try:
+            backup_daily()
+        except Exception:
+            pass
+
+
+def health():
+    try:
+        conn = connect()
+        try:
+            tables = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+                )
+            ]
+            version = conn.execute(
+                "SELECT MAX(version) AS v FROM schema_migrations"
+            ).fetchone()["v"]
+        finally:
+            conn.close()
+        daily = sorted(loc.BACKUPS.glob("user-*.db")) if loc.BACKUPS.exists() else []
+        manual = sorted(loc.BACKUPS.glob("backup-*.db")) if loc.BACKUPS.exists() else []
+        return {
+            "exists": loc.USER_DB.exists(),
+            "version": version or 0,
+            "tables": tables,
+            "backup": {
+                "lastDaily": daily[-1].name if daily else None,
+                "dailyCount": len(daily),
+                "manualCount": len(manual),
+            },
+        }
+    except Exception as exc:  # pragma: no cover - health 不应抛错
+        return {"path": str(loc.USER_DB), "exists": False, "version": 0, "error": str(exc)}
+
+
+def _backup_to(path):
+    """原子备份：先写 .tmp，校验可打开后 replace，避免半成品被当成有效备份。"""
+    tmp = path.with_name(path.name + ".tmp")
+    src = connect()
+    dst = sqlite3.connect(str(tmp))
+    try:
+        with dst:
+            src.backup(dst)
+        # 备份要是单文件：切回 DELETE 日志模式以合并 WAL
+        dst.execute("PRAGMA journal_mode=DELETE")
+        dst.commit()
+    finally:
+        dst.close()
+        src.close()
+    for side in (tmp.with_name(tmp.name + "-wal"), tmp.with_name(tmp.name + "-shm")):
+        try:
+            side.unlink()
+        except OSError:
+            pass
+    check = sqlite3.connect(str(tmp))
+    try:
+        check.execute("PRAGMA schema_version").fetchone()
+    finally:
+        check.close()
+    os.replace(tmp, path)
+
+
+def _backup_valid(path):
+    if not path.exists():
+        return False
+    try:
+        conn = sqlite3.connect("file:%s?mode=ro" % path.as_posix(), uri=True)
+        try:
+            conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()
+        finally:
+            conn.close()
+        return True
+    except sqlite3.Error:
+        return False
+
+
+def backup_daily(keep=7):
+    loc.BACKUPS.mkdir(parents=True, exist_ok=True)
+    target = loc.BACKUPS / ("user-%s.db" % datetime.now().strftime("%Y%m%d"))
+    if not _backup_valid(target):
+        try:
+            _backup_to(target)
+        except (OSError, sqlite3.Error):
+            return None
+    dailies = sorted(loc.BACKUPS.glob("user-*.db"))
+    for old in dailies[:-keep]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    return str(target)
+
+
+def backup_now():
+    loc.BACKUPS.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    target = loc.BACKUPS / ("backup-%s.db" % stamp)
+    n = 1
+    while target.exists():
+        target = loc.BACKUPS / ("backup-%s-%d.db" % (stamp, n))
+        n += 1
+    _backup_to(target)
+    manuals = sorted(loc.BACKUPS.glob("backup-*.db"))
+    for old in manuals[:-7]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    return str(target)
+
+
+# ---------- settings ----------
+
+def get_settings():
+    out = {}
+    for row in query("SELECT key, value FROM settings"):
+        try:
+            out[row["key"]] = json.loads(row["value"])
+        except (ValueError, TypeError):
+            out[row["key"]] = row["value"]
+    return out
+
+
+def put_settings(values):
+    if not isinstance(values, dict):
+        raise ValueError("settings payload must be an object")
+    encoded = {}
+    for key, value in values.items():
+        try:
+            encoded[str(key)] = json.dumps(value, ensure_ascii=False, allow_nan=False)
+        except (TypeError, ValueError):
+            raise ValueError("设置项 %s 的值不是合法 JSON" % key)
+    with transaction() as conn:
+        for key, raw in encoded.items():
+            conn.execute(
+                "INSERT INTO settings(key, value) VALUES(?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (key, raw),
+            )
+    return get_settings()
+
+
+def delete_settings(keys):
+    with transaction() as conn:
+        for key in keys:
+            conn.execute("DELETE FROM settings WHERE key=?", (str(key),))
+    return get_settings()

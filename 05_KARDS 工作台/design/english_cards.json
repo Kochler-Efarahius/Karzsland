@@ -1,0 +1,1289 @@
+[
+ {
+  "id": "a_bridge_too_far",
+  "name": "遥远的桥",
+  "category": "官方",
+  "series": "秘密行动",
+  "nation": "01德国",
+  "cjk": 4,
+  "latin": 91
+ },
+ {
+  "id": "front_formation",
+  "name": "方面军",
+  "category": "官方",
+  "series": "血与铁",
+  "nation": "04苏联",
+  "cjk": 4,
+  "latin": 80
+ },
+ {
+  "id": "seaborne_invasion",
+  "name": "海上入侵",
+  "category": "官方",
+  "series": "基础",
+  "nation": "05美国",
+  "cjk": 4,
+  "latin": 79
+ },
+ {
+  "id": "order_of_the_day",
+  "name": "动员令",
+  "category": "官方",
+  "series": "血与铁",
+  "nation": "09芬兰",
+  "cjk": 4,
+  "latin": 77
+ },
+ {
+  "id": "exhaust_all_options",
+  "name": "竭尽全力",
+  "category": "官方",
+  "series": "血与铁",
+  "nation": "03日本",
+  "cjk": 4,
+  "latin": 74
+ },
+ {
+  "id": "surprise_engagement",
+  "name": "突发交战",
+  "category": "官方",
+  "series": "澳新风暴",
+  "nation": "05美国",
+  "cjk": 4,
+  "latin": 74
+ },
+ {
+  "id": "entanglement",
+  "name": "障碍",
+  "category": "官方",
+  "series": "血与铁",
+  "nation": "02英国",
+  "cjk": 2,
+  "latin": 71
+ },
+ {
+  "id": "wolfhounds",
+  "name": "猎狼犬团",
+  "category": "官方",
+  "series": "澳新风暴",
+  "nation": "05美国",
+  "cjk": 0,
+  "latin": 71
+ },
+ {
+  "id": "heartland_defense",
+  "name": "腹地防御",
+  "category": "官方",
+  "series": "海战",
+  "nation": "09芬兰",
+  "cjk": 4,
+  "latin": 70
+ },
+ {
+  "id": "motherland_calls",
+  "name": "祖国在召唤！",
+  "category": "官方",
+  "series": "国土阵线",
+  "nation": "04苏联",
+  "cjk": 6,
+  "latin": 69
+ },
+ {
+  "id": "escaut_plan",
+  "name": "埃斯科计划",
+  "category": "官方",
+  "series": "血与铁",
+  "nation": "06法国",
+  "cjk": 7,
+  "latin": 69
+ },
+ {
+  "id": "strong_bond",
+  "name": "戮力同心",
+  "category": "官方",
+  "series": "战友",
+  "nation": "02英国",
+  "cjk": 5,
+  "latin": 68
+ },
+ {
+  "id": "uusimaa_regiment",
+  "name": "新地团",
+  "category": "官方",
+  "series": "澳新风暴",
+  "nation": "09芬兰",
+  "cjk": 0,
+  "latin": 67
+ },
+ {
+  "id": "g4m1_betty",
+  "name": "G4M1 一式陆攻",
+  "category": "官方",
+  "series": "基础",
+  "nation": "03日本",
+  "cjk": 0,
+  "latin": 66
+ },
+ {
+  "id": "3rd_maizuru_snlf",
+  "name": "舞镇第三特别陆战队",
+  "category": "官方",
+  "series": "冬季战争",
+  "nation": "03日本",
+  "cjk": 2,
+  "latin": 66
+ },
+ {
+  "id": "bp43_armored_train",
+  "name": "BP-43 装甲列车",
+  "category": "官方",
+  "series": "基础",
+  "nation": "04苏联",
+  "cjk": 4,
+  "latin": 66
+ },
+ {
+  "id": "stand_together",
+  "name": "同仇敌忾",
+  "category": "官方",
+  "series": "战友",
+  "nation": "04苏联",
+  "cjk": 8,
+  "latin": 65
+ },
+ {
+  "id": "radar_alert",
+  "name": "雷达警报",
+  "category": "官方",
+  "series": "基础",
+  "nation": "02英国",
+  "cjk": 4,
+  "latin": 64
+ },
+ {
+  "id": "first_responders",
+  "name": "第一响应",
+  "category": "官方",
+  "series": "秘密行动",
+  "nation": "02英国",
+  "cjk": 5,
+  "latin": 64
+ },
+ {
+  "id": "ural_factories",
+  "name": "乌拉尔工厂",
+  "category": "官方",
+  "series": "基础",
+  "nation": "04苏联",
+  "cjk": 5,
+  "latin": 64
+ },
+ {
+  "id": "red_banner",
+  "name": "红色旗帜",
+  "category": "官方",
+  "series": "基础",
+  "nation": "04苏联",
+  "cjk": 4,
+  "latin": 64
+ },
+ {
+  "id": "wolfhounds_vet",
+  "name": "猎狼犬团（老兵）",
+  "category": "老兵",
+  "series": "澳新风暴",
+  "nation": "05美国",
+  "cjk": 2,
+  "latin": 64
+ },
+ {
+  "id": "screening_force",
+  "name": "掩护部队",
+  "category": "官方",
+  "series": "海战",
+  "nation": "05美国",
+  "cjk": 5,
+  "latin": 63
+ },
+ {
+  "id": "hold_the_line",
+  "name": "坚守阵线",
+  "category": "官方",
+  "series": "世纪大战",
+  "nation": "08波兰",
+  "cjk": 7,
+  "latin": 63
+ },
+ {
+  "id": "decisive_defense",
+  "name": "关键防御",
+  "category": "官方",
+  "series": "军团",
+  "nation": "07意大利",
+  "cjk": 5,
+  "latin": 62
+ },
+ {
+  "id": "1st_infantry_regiment",
+  "name": "永先者团",
+  "category": "官方",
+  "series": "澳新风暴",
+  "nation": "05美国",
+  "cjk": 2,
+  "latin": 61
+ },
+ {
+  "id": "first_to_fight",
+  "name": "冲锋在前",
+  "category": "官方",
+  "series": "军团",
+  "nation": "08波兰",
+  "cjk": 4,
+  "latin": 61
+ },
+ {
+  "id": "momentum",
+  "name": "破竹之势",
+  "category": "官方",
+  "series": "战友",
+  "nation": "01德国",
+  "cjk": 6,
+  "latin": 60
+ },
+ {
+  "id": "upgrade",
+  "name": "改装",
+  "category": "官方",
+  "series": "军团",
+  "nation": "04苏联",
+  "cjk": 2,
+  "latin": 60
+ },
+ {
+  "id": "36_kradschtzen",
+  "name": "第 36 摩托化步兵营",
+  "category": "官方",
+  "series": "国土阵线",
+  "nation": "01德国",
+  "cjk": 0,
+  "latin": 59
+ },
+ {
+  "id": "1st_marines",
+  "name": "第 1 陆战团",
+  "category": "官方",
+  "series": "忠诚",
+  "nation": "05美国",
+  "cjk": 2,
+  "latin": 58
+ },
+ {
+  "id": "pz_befehlswagen_35t",
+  "name": "35(t) 指挥车",
+  "category": "官方",
+  "series": "突破",
+  "nation": "01德国",
+  "cjk": 0,
+  "latin": 57
+ },
+ {
+  "id": "atlantic_convoy",
+  "name": "大西洋护航队",
+  "category": "官方",
+  "series": "基础",
+  "nation": "02英国",
+  "cjk": 6,
+  "latin": 57
+ },
+ {
+  "id": "area_bombardment",
+  "name": "区域轰炸",
+  "category": "官方",
+  "series": "澳新风暴",
+  "nation": "02英国",
+  "cjk": 7,
+  "latin": 57
+ },
+ {
+  "id": "336th_guards_naval",
+  "name": "近卫海军步兵第 336 旅",
+  "category": "官方",
+  "series": "海战",
+  "nation": "04苏联",
+  "cjk": 0,
+  "latin": 57
+ },
+ {
+  "id": "pb2y_coronado",
+  "name": "PB2Y 科罗纳多",
+  "category": "官方",
+  "series": "海战",
+  "nation": "05美国",
+  "cjk": 0,
+  "latin": 56
+ },
+ {
+  "id": "139_gebirgsjger",
+  "name": "第 139 山地猎兵团",
+  "category": "官方",
+  "series": "冬季战争",
+  "nation": "01德国",
+  "cjk": 3,
+  "latin": 55
+ },
+ {
+  "id": "audacity",
+  "name": "无所畏惧",
+  "category": "官方",
+  "series": "世纪大战",
+  "nation": "03日本",
+  "cjk": 4,
+  "latin": 55
+ },
+ {
+  "id": "3rd_morskoi_pekhoty",
+  "name": "海军步兵第 3 旅",
+  "category": "官方",
+  "series": "澳新风暴",
+  "nation": "04苏联",
+  "cjk": 2,
+  "latin": 55
+ },
+ {
+  "id": "tactical_retreat",
+  "name": "暂避锋芒",
+  "category": "官方",
+  "series": "国土阵线",
+  "nation": "01德国",
+  "cjk": 5,
+  "latin": 54
+ },
+ {
+  "id": "line_of_engagement",
+  "name": "交战线",
+  "category": "官方",
+  "series": "冬季战争",
+  "nation": "04苏联",
+  "cjk": 5,
+  "latin": 54
+ },
+ {
+  "id": "36th_cavalry",
+  "name": "骑兵第 36 师",
+  "category": "官方",
+  "series": "秘密行动",
+  "nation": "04苏联",
+  "cjk": 3,
+  "latin": 54
+ },
+ {
+  "id": "1st_airborne",
+  "name": "第 1 伞兵旅",
+  "category": "官方",
+  "series": "忠诚",
+  "nation": "02英国",
+  "cjk": 9,
+  "latin": 53
+ },
+ {
+  "id": "is_ii_1944_early",
+  "name": "IS-2 1944 早期型",
+  "category": "官方",
+  "series": "国土阵线",
+  "nation": "04苏联",
+  "cjk": 6,
+  "latin": 53
+ },
+ {
+  "id": "312th_novgorod",
+  "name": "诺夫哥罗德第 312 团",
+  "category": "官方",
+  "series": "海战",
+  "nation": "04苏联",
+  "cjk": 3,
+  "latin": 53
+ },
+ {
+  "id": "industrial_might",
+  "name": "工业力量",
+  "category": "官方",
+  "series": "基础",
+  "nation": "05美国",
+  "cjk": 4,
+  "latin": 53
+ },
+ {
+  "id": "panther_a",
+  "name": "豹式坦克 A 型",
+  "category": "官方",
+  "series": "忠诚",
+  "nation": "01德国",
+  "cjk": 2,
+  "latin": 52
+ },
+ {
+  "id": "77th_guards",
+  "name": "近卫步兵第 77 团",
+  "category": "官方",
+  "series": "国土阵线",
+  "nation": "04苏联",
+  "cjk": 7,
+  "latin": 52
+ },
+ {
+  "id": "gambit",
+  "name": "博弈",
+  "category": "官方",
+  "series": "战友",
+  "nation": "04苏联",
+  "cjk": 2,
+  "latin": 52
+ },
+ {
+  "id": "16th_tarnow_regiment",
+  "name": "塔尔努夫第 16 步兵团",
+  "category": "官方",
+  "series": "军团",
+  "nation": "08波兰",
+  "cjk": 0,
+  "latin": 52
+ },
+ {
+  "id": "dark_deeds",
+  "name": "阴谋",
+  "category": "官方",
+  "series": "血与铁",
+  "nation": "09芬兰",
+  "cjk": 7,
+  "latin": 52
+ },
+ {
+  "id": "77th_regiment",
+  "name": "步兵第七十七联队",
+  "category": "官方",
+  "series": "血与铁",
+  "nation": "03日本",
+  "cjk": 4,
+  "latin": 51
+ },
+ {
+  "id": "home_defense",
+  "name": "本土决战",
+  "category": "官方",
+  "series": "基础",
+  "nation": "03日本",
+  "cjk": 4,
+  "latin": 51
+ },
+ {
+  "id": "hasty_reinforcements",
+  "name": "急速增援",
+  "category": "官方",
+  "series": "世纪大战",
+  "nation": "04苏联",
+  "cjk": 7,
+  "latin": 51
+ },
+ {
+  "id": "mass_deployment",
+  "name": "大规模部署",
+  "category": "官方",
+  "series": "军团",
+  "nation": "05美国",
+  "cjk": 6,
+  "latin": 51
+ },
+ {
+  "id": "danuta",
+  "name": "达努塔装甲列车",
+  "category": "官方",
+  "series": "血与铁",
+  "nation": "08波兰",
+  "cjk": 6,
+  "latin": 51
+ },
+ {
+  "id": "emergency_measures",
+  "name": "紧急措施",
+  "category": "官方",
+  "series": "军团",
+  "nation": "02英国",
+  "cjk": 7,
+  "latin": 50
+ },
+ {
+  "id": "slashers",
+  "name": "砍杀者团",
+  "category": "官方",
+  "series": "血与铁",
+  "nation": "02英国",
+  "cjk": 5,
+  "latin": 50
+ },
+ {
+  "id": "ki61ii_tony",
+  "name": "Ki-61 三式战改 飞燕",
+  "category": "官方",
+  "series": "忠诚",
+  "nation": "03日本",
+  "cjk": 4,
+  "latin": 50
+ },
+ {
+  "id": "57th_rifles",
+  "name": "步兵第 57 旅",
+  "category": "官方",
+  "series": "血与铁",
+  "nation": "04苏联",
+  "cjk": 1,
+  "latin": 50
+ },
+ {
+  "id": "75th_rifle_regiment",
+  "name": "步兵第 75 团",
+  "category": "官方",
+  "series": "战区",
+  "nation": "04苏联",
+  "cjk": 2,
+  "latin": 50
+ },
+ {
+  "id": "25th_infantry_regiment",
+  "name": "步兵第 25 团",
+  "category": "官方",
+  "series": "突破",
+  "nation": "04苏联",
+  "cjk": 3,
+  "latin": 50
+ },
+ {
+  "id": "ski_troops",
+  "name": "滑雪部队",
+  "category": "官方",
+  "series": "澳新风暴",
+  "nation": "09芬兰",
+  "cjk": 10,
+  "latin": 50
+ },
+ {
+  "id": "342_fsiliers",
+  "name": "第 342 燧发枪兵营",
+  "category": "官方",
+  "series": "秘密行动",
+  "nation": "01德国",
+  "cjk": 2,
+  "latin": 49
+ },
+ {
+  "id": "night_raid",
+  "name": "夜袭",
+  "category": "官方",
+  "series": "基础",
+  "nation": "02英国",
+  "cjk": 4,
+  "latin": 49
+ },
+ {
+  "id": "uss_yorktown",
+  "name": "USS 约克城号",
+  "category": "官方",
+  "series": "海战",
+  "nation": "05美国",
+  "cjk": 4,
+  "latin": 49
+ },
+ {
+  "id": "air_cover",
+  "name": "空中掩护",
+  "category": "官方",
+  "series": "海战",
+  "nation": "05美国",
+  "cjk": 6,
+  "latin": 48
+ },
+ {
+  "id": "stretch_the_line",
+  "name": "延长战线",
+  "category": "官方",
+  "series": "秘密行动",
+  "nation": "08波兰",
+  "cjk": 6,
+  "latin": 48
+ },
+ {
+  "id": "rapid_response",
+  "name": "迅速响应",
+  "category": "官方",
+  "series": "战友",
+  "nation": "08波兰",
+  "cjk": 6,
+  "latin": 48
+ },
+ {
+  "id": "sissiosasto_5_d",
+  "name": "第 5 师独立游击支队",
+  "category": "官方",
+  "series": "冬季战争",
+  "nation": "09芬兰",
+  "cjk": 3,
+  "latin": 48
+ },
+ {
+  "id": "mobile_defense",
+  "name": "机动防御",
+  "category": "官方",
+  "series": "忠诚",
+  "nation": "04苏联",
+  "cjk": 4,
+  "latin": 47
+ },
+ {
+  "id": "m3_lee",
+  "name": "M3 李",
+  "category": "官方",
+  "series": "国土阵线",
+  "nation": "05美国",
+  "cjk": 6,
+  "latin": 47
+ },
+ {
+  "id": "179th_tomahawks",
+  "name": "第 179 战斧步兵团",
+  "category": "官方",
+  "series": "战友",
+  "nation": "05美国",
+  "cjk": 0,
+  "latin": 47
+ },
+ {
+  "id": "frozen_assets",
+  "name": "强制冻结",
+  "category": "官方",
+  "series": "冬季战争",
+  "nation": "09芬兰",
+  "cjk": 9,
+  "latin": 47
+ },
+ {
+  "id": "unexpected_resistance",
+  "name": "意外反抗",
+  "category": "官方",
+  "series": "基础",
+  "nation": "02英国",
+  "cjk": 8,
+  "latin": 46
+ },
+ {
+  "id": "c47_skytrain",
+  "name": "C-47 空中列车",
+  "category": "官方",
+  "series": "突破",
+  "nation": "05美国",
+  "cjk": 0,
+  "latin": 46
+ },
+ {
+  "id": "m24_chaffee",
+  "name": "M24 霞飞",
+  "category": "官方",
+  "series": "基础",
+  "nation": "05美国",
+  "cjk": 0,
+  "latin": 46
+ },
+ {
+  "id": "47th_infantry_regiment_vet",
+  "name": "第 47 步兵团（老兵）",
+  "category": "老兵",
+  "series": "突破",
+  "nation": "05美国",
+  "cjk": 4,
+  "latin": 46
+ },
+ {
+  "id": "rally_caledonia",
+  "name": "喀里多尼亚归附",
+  "category": "官方",
+  "series": "澳新风暴",
+  "nation": "06法国",
+  "cjk": 8,
+  "latin": 46
+ },
+ {
+  "id": "3rd_carpathian",
+  "name": "喀尔巴阡第 3 步兵营",
+  "category": "官方",
+  "series": "海战",
+  "nation": "08波兰",
+  "cjk": 2,
+  "latin": 46
+ },
+ {
+  "id": "f4f4_wildcat",
+  "name": "F4F-4 野猫",
+  "category": "官方",
+  "series": "基础",
+  "nation": "05美国",
+  "cjk": 5,
+  "latin": 45
+ },
+ {
+  "id": "manpower",
+  "name": "人力",
+  "category": "官方",
+  "series": "战友",
+  "nation": "05美国",
+  "cjk": 7,
+  "latin": 45
+ },
+ {
+  "id": "envelop",
+  "name": "合围",
+  "category": "官方",
+  "series": "军团",
+  "nation": "01德国",
+  "cjk": 1,
+  "latin": 44
+ },
+ {
+  "id": "ilyushin_il10",
+  "name": "伊尔-10",
+  "category": "官方",
+  "series": "海战",
+  "nation": "04苏联",
+  "cjk": 0,
+  "latin": 44
+ },
+ {
+  "id": "form_battle_line",
+  "name": "形成战线",
+  "category": "官方",
+  "series": "澳新风暴",
+  "nation": "04苏联",
+  "cjk": 5,
+  "latin": 44
+ },
+ {
+  "id": "bocage_warfare",
+  "name": "篱墙之战",
+  "category": "官方",
+  "series": "血与铁",
+  "nation": "05美国",
+  "cjk": 4,
+  "latin": 44
+ },
+ {
+  "id": "caproni_ca_133",
+  "name": "卡普罗尼 Ca.133",
+  "category": "官方",
+  "series": "国土阵线",
+  "nation": "07意大利",
+  "cjk": 0,
+  "latin": 44
+ },
+ {
+  "id": "cold_trap",
+  "name": "极寒陷阱",
+  "category": "官方",
+  "series": "冬季战争",
+  "nation": "09芬兰",
+  "cjk": 6,
+  "latin": 44
+ },
+ {
+  "id": "mountain_offensive",
+  "name": "山地攻势",
+  "category": "官方",
+  "series": "冬季战争",
+  "nation": "01德国",
+  "cjk": 4,
+  "latin": 43
+ },
+ {
+  "id": "38th_guard_rifles",
+  "name": "近卫步兵第 38 团",
+  "category": "官方",
+  "series": "秘密行动",
+  "nation": "04苏联",
+  "cjk": 3,
+  "latin": 43
+ },
+ {
+  "id": "109th_combat_engineers",
+  "name": "第 109 战斗工兵营",
+  "category": "官方",
+  "series": "忠诚",
+  "nation": "05美国",
+  "cjk": 2,
+  "latin": 43
+ },
+ {
+  "id": "361_afrika_regiment",
+  "name": "第 361 非洲兵团",
+  "category": "官方",
+  "series": "战区",
+  "nation": "01德国",
+  "cjk": 2,
+  "latin": 42
+ },
+ {
+  "id": "aichi_d3a1",
+  "name": "D3A1 九九舰爆",
+  "category": "官方",
+  "series": "基础",
+  "nation": "03日本",
+  "cjk": 0,
+  "latin": 42
+ },
+ {
+  "id": "tupolev_tb3",
+  "name": "特勃-3",
+  "category": "官方",
+  "series": "国土阵线",
+  "nation": "04苏联",
+  "cjk": 1,
+  "latin": 42
+ },
+ {
+  "id": "duck",
+  "name": "J2F 鸭式",
+  "category": "官方",
+  "series": "澳新风暴",
+  "nation": "05美国",
+  "cjk": 2,
+  "latin": 42
+ },
+ {
+  "id": "199th_rifle_regiment",
+  "name": "步兵第 199 团",
+  "category": "官方",
+  "series": "国土阵线",
+  "nation": "04苏联",
+  "cjk": 6,
+  "latin": 41
+ },
+ {
+  "id": "covert_operation",
+  "name": "秘密行动",
+  "category": "官方",
+  "series": "秘密行动",
+  "nation": "04苏联",
+  "cjk": 4,
+  "latin": 41
+ },
+ {
+  "id": "60th_infantry_regiment",
+  "name": "第 60 步兵团",
+  "category": "官方",
+  "series": "突破",
+  "nation": "05美国",
+  "cjk": 0,
+  "latin": 41
+ },
+ {
+  "id": "tigercat",
+  "name": "F7F 虎猫",
+  "category": "官方",
+  "series": "海战",
+  "nation": "05美国",
+  "cjk": 0,
+  "latin": 41
+ },
+ {
+  "id": "underground_state",
+  "name": "地下国",
+  "category": "官方",
+  "series": "军团",
+  "nation": "08波兰",
+  "cjk": 5,
+  "latin": 41
+ },
+ {
+  "id": "178th_guard_rifles",
+  "name": "近卫步兵第 178 团",
+  "category": "官方",
+  "series": "国土阵线",
+  "nation": "04苏联",
+  "cjk": 4,
+  "latin": 40
+ },
+ {
+  "id": "machines_of_war",
+  "name": "全民参战",
+  "category": "官方",
+  "series": "世纪大战",
+  "nation": "04苏联",
+  "cjk": 4,
+  "latin": 40
+ },
+ {
+  "id": "infantry_regiment_56",
+  "name": "第 56 步兵团",
+  "category": "官方",
+  "series": "血与铁",
+  "nation": "09芬兰",
+  "cjk": 8,
+  "latin": 40
+ },
+ {
+  "id": "panzerzug_61_bp42",
+  "name": "BP-42 装甲列车",
+  "category": "官方",
+  "series": "基础",
+  "nation": "01德国",
+  "cjk": 4,
+  "latin": 39
+ },
+ {
+  "id": "stirling_mk_i_s3",
+  "name": "斯特林 Mk I S3",
+  "category": "官方",
+  "series": "基础",
+  "nation": "02英国",
+  "cjk": 0,
+  "latin": 39
+ },
+ {
+  "id": "carrier_cover",
+  "name": "航母掩护",
+  "category": "官方",
+  "series": "忠诚",
+  "nation": "05美国",
+  "cjk": 4,
+  "latin": 39
+ },
+ {
+  "id": "provence_landing",
+  "name": "普罗旺斯登陆",
+  "category": "官方",
+  "series": "澳新风暴",
+  "nation": "06法国",
+  "cjk": 6,
+  "latin": 39
+ },
+ {
+  "id": "exiled_forces",
+  "name": "流亡部队",
+  "category": "官方",
+  "series": "国土阵线",
+  "nation": "08波兰",
+  "cjk": 5,
+  "latin": 39
+ },
+ {
+  "id": "13_gebirgsjger",
+  "name": "第 13 山地猎兵团",
+  "category": "官方",
+  "series": "冬季战争",
+  "nation": "01德国",
+  "cjk": 4,
+  "latin": 38
+ },
+ {
+  "id": "oxford",
+  "name": "牛津",
+  "category": "官方",
+  "series": "世纪大战",
+  "nation": "02英国",
+  "cjk": 0,
+  "latin": 38
+ },
+ {
+  "id": "5e_chasseurs",
+  "name": "第 5 猎兵营",
+  "category": "官方",
+  "series": "秘密行动",
+  "nation": "06法国",
+  "cjk": 2,
+  "latin": 38
+ },
+ {
+  "id": "pzl_p_7",
+  "name": "PZL P.7",
+  "category": "官方",
+  "series": "军团",
+  "nation": "08波兰",
+  "cjk": 5,
+  "latin": 38
+ },
+ {
+  "id": "the_white_death",
+  "name": "白色死神",
+  "category": "官方",
+  "series": "冬季战争",
+  "nation": "09芬兰",
+  "cjk": 7,
+  "latin": 38
+ },
+ {
+  "id": "western_allies",
+  "name": "西方盟友",
+  "category": "官方",
+  "series": "忠诚",
+  "nation": "06法国",
+  "cjk": 4,
+  "latin": 37
+ },
+ {
+  "id": "37mm_bofors_gun",
+  "name": "博福斯 37 毫米炮",
+  "category": "官方",
+  "series": "军团",
+  "nation": "08波兰",
+  "cjk": 2,
+  "latin": 37
+ },
+ {
+  "id": "35th_infantry_regiment",
+  "name": "第 35 步兵团",
+  "category": "官方",
+  "series": "战友",
+  "nation": "08波兰",
+  "cjk": 4,
+  "latin": 37
+ },
+ {
+  "id": "salpa_line",
+  "name": "萨尔帕防线",
+  "category": "官方",
+  "series": "澳新风暴",
+  "nation": "09芬兰",
+  "cjk": 12,
+  "latin": 37
+ },
+ {
+  "id": "3_panzergrenadier",
+  "name": "第 3 装甲掷弹兵团",
+  "category": "官方",
+  "series": "澳新风暴",
+  "nation": "01德国",
+  "cjk": 5,
+  "latin": 36
+ },
+ {
+  "id": "argyllshire_highlanders",
+  "name": "阿盖尔和萨瑟兰高地人团",
+  "category": "官方",
+  "series": "基础",
+  "nation": "02英国",
+  "cjk": 0,
+  "latin": 36
+ },
+ {
+  "id": "p40b_tomahawk",
+  "name": "P-40B 战斧",
+  "category": "官方",
+  "series": "忠诚",
+  "nation": "04苏联",
+  "cjk": 0,
+  "latin": 36
+ },
+ {
+  "id": "6th_airborne",
+  "name": "近卫空降第 6 团",
+  "category": "官方",
+  "series": "基础",
+  "nation": "04苏联",
+  "cjk": 1,
+  "latin": 36
+ },
+ {
+  "id": "desert_dust",
+  "name": "沙尘满目",
+  "category": "官方",
+  "series": "血与铁",
+  "nation": "02英国",
+  "cjk": 4,
+  "latin": 35
+ },
+ {
+  "id": "321st_rifle_regiment",
+  "name": "步兵第 321 团",
+  "category": "官方",
+  "series": "基础",
+  "nation": "04苏联",
+  "cjk": 5,
+  "latin": 35
+ },
+ {
+  "id": "commando_raid",
+  "name": "突击队突击",
+  "category": "官方",
+  "series": "秘密行动",
+  "nation": "02英国",
+  "cjk": 5,
+  "latin": 34
+ },
+ {
+  "id": "fiat_br_20",
+  "name": "菲亚特 BR.20",
+  "category": "官方",
+  "series": "冬季战争",
+  "nation": "07意大利",
+  "cjk": 1,
+  "latin": 33
+ },
+ {
+  "id": "siberian_transfer",
+  "name": "西伯利亚转移",
+  "category": "官方",
+  "series": "基础",
+  "nation": "04苏联",
+  "cjk": 6,
+  "latin": 32
+ },
+ {
+  "id": "654th_rifles",
+  "name": "步兵第 654 团",
+  "category": "官方",
+  "series": "血与铁",
+  "nation": "04苏联",
+  "cjk": 4,
+  "latin": 32
+ },
+ {
+  "id": "hms_illustrious",
+  "name": "HMS 光辉号",
+  "category": "官方",
+  "series": "基础",
+  "nation": "02英国",
+  "cjk": 4,
+  "latin": 30
+ },
+ {
+  "id": "272nd_guards",
+  "name": "近卫步兵第 272 团",
+  "category": "官方",
+  "series": "军团",
+  "nation": "04苏联",
+  "cjk": 3,
+  "latin": 29
+ },
+ {
+  "id": "7th_regiment",
+  "name": "第 7 步兵团",
+  "category": "官方",
+  "series": "基础",
+  "nation": "05美国",
+  "cjk": 2,
+  "latin": 29
+ },
+ {
+  "id": "sykes_regulars",
+  "name": "赛克斯正规军",
+  "category": "官方",
+  "series": "海战",
+  "nation": "05美国",
+  "cjk": 0,
+  "latin": 29
+ },
+ {
+  "id": "strike_from_the_woods",
+  "name": "林间袭击",
+  "category": "官方",
+  "series": "冬季战争",
+  "nation": "09芬兰",
+  "cjk": 5,
+  "latin": 29
+ },
+ {
+  "id": "18_infantry_regiment",
+  "name": "第 18 步兵团",
+  "category": "官方",
+  "series": "国土阵线",
+  "nation": "01德国",
+  "cjk": 6,
+  "latin": 28
+ },
+ {
+  "id": "50_infantry_regiment",
+  "name": "第 50 步兵团",
+  "category": "官方",
+  "series": "战友",
+  "nation": "01德国",
+  "cjk": 1,
+  "latin": 28
+ },
+ {
+  "id": "special_assignment",
+  "name": "特别任务",
+  "category": "官方",
+  "series": "突破",
+  "nation": "05美国",
+  "cjk": 4,
+  "latin": 28
+ },
+ {
+  "id": "chasing_shadows",
+  "name": "捕风捉影",
+  "category": "官方",
+  "series": "世纪大战",
+  "nation": "06法国",
+  "cjk": 4,
+  "latin": 28
+ },
+ {
+  "id": "74th_silesian_regiment",
+  "name": "西里西亚第 74 步兵团",
+  "category": "官方",
+  "series": "军团",
+  "nation": "08波兰",
+  "cjk": 2,
+  "latin": 28
+ },
+ {
+  "id": "i15_chaika",
+  "name": "伊-15 海鸥",
+  "category": "官方",
+  "series": "基础",
+  "nation": "04苏联",
+  "cjk": 1,
+  "latin": 27
+ },
+ {
+  "id": "missing",
+  "name": "失踪",
+  "category": "官方",
+  "series": "基础",
+  "nation": "01德国",
+  "cjk": 2,
+  "latin": 26
+ },
+ {
+  "id": "iosef_stalin_ii",
+  "name": "IS-2",
+  "category": "官方",
+  "series": "基础",
+  "nation": "04苏联",
+  "cjk": 2,
+  "latin": 26
+ },
+ {
+  "id": "1st_rifles",
+  "name": "近卫步兵第 1 团",
+  "category": "官方",
+  "series": "基础",
+  "nation": "04苏联",
+  "cjk": 2,
+  "latin": 26
+ },
+ {
+  "id": "28_jger_regiment",
+  "name": "第 28 猎兵团",
+  "category": "官方",
+  "series": "军团",
+  "nation": "01德国",
+  "cjk": 2,
+  "latin": 25
+ },
+ {
+  "id": "573rd_rifles",
+  "name": "步兵第 573 团",
+  "category": "官方",
+  "series": "国土阵线",
+  "nation": "04苏联",
+  "cjk": 6,
+  "latin": 25
+ }
+]

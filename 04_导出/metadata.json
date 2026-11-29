@@ -1,0 +1,12 @@
+{
+ "schema_version": 1,
+ "card_count": 1646,
+ "category_counts": {
+  "衍生物": 85,
+  "官方": 1517,
+  "老兵": 44
+ },
+ "official_version": "v54",
+ "build_time": "2026-11-26",
+ "relation_count": 382
+}

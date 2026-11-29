@@ -1,0 +1,1028 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<title>卡兹大陆 · 页面布局总览（核对稿 v0.2）</title>
+<link rel="stylesheet" href="mockup.css">
+<style>
+/* ---------- 首页专属 ---------- */
+.home{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--bg)}
+.hero{flex:1;display:flex;min-height:0}
+.hero-txt{width:52%;padding:42px 40px 30px;display:flex;flex-direction:column;justify-content:center;gap:14px}
+.eyebrow{font-size:10.5px;letter-spacing:.22em;color:var(--accent);text-transform:uppercase}
+.hero-txt h1{margin:0;font-size:52px;line-height:1.05;letter-spacing:.02em;font-weight:800}
+.hero-txt h1 em{font-style:normal;color:var(--accent)}
+.hero-txt p{margin:0;font-size:13px;line-height:1.85;color:var(--ink-2);max-width:430px}
+.cta{display:flex;gap:9px;margin-top:4px}
+.cta .big{height:40px;padding:0 20px;border-radius:9px;display:flex;align-items:center;gap:8px;font-size:12.5px}
+.cta .big.dark{background:var(--ink);color:var(--role-light);border:1px solid var(--ink)}
+.cta .big.line{background:#fff;border:1px solid var(--line);color:var(--ink)}
+.hero-meta{display:flex;gap:16px;margin-top:10px;font-size:10.5px;color:var(--muted-2);letter-spacing:.04em}
+.hero-meta b{color:var(--ink-2);font-variant-numeric:tabular-nums;font-weight:600}
+.hero-art{flex:1;position:relative;background:var(--role-dark);overflow:hidden;margin:14px 16px 14px 0;border-radius:14px}
+.hero-art::after{content:"";position:absolute;inset:0;background:
+  radial-gradient(120% 90% at 80% 10%, rgba(168,129,58,.30), transparent 60%),
+  linear-gradient(90deg, rgba(30,33,28,.92) 0%, rgba(30,33,28,.25) 38%, rgba(30,33,28,.05) 70%)}
+.hero-art .mark{position:absolute;left:22px;bottom:18px;z-index:3;color:#EFE9D6;font-size:9.5px;letter-spacing:.30em;opacity:.7}
+.hero-art .wm{position:absolute;right:18px;top:16px;z-index:3;color:#EFE9D6;font-size:10px;letter-spacing:.26em;opacity:.55;text-align:right;line-height:1.9}
+.promo{position:absolute;width:196px;aspect-ratio:208/292;border-radius:8px;overflow:hidden;
+  box-shadow:0 30px 50px -22px rgba(0,0,0,.85),0 0 0 1px rgba(255,255,255,.10);z-index:2}
+.promo img{width:100%;height:100%;object-fit:cover;display:block}
+.promo.p1{left:9%;top:44px;transform:rotate(-7deg)}
+.promo.p2{left:33%;top:76px;transform:rotate(1deg);z-index:3}
+.promo.p3{left:57%;top:52px;transform:rotate(8deg);z-index:2}
+.home-strip{height:104px;flex:0 0 104px;display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:0 16px 14px}
+.hs{border:1px solid var(--line-soft);border-radius:11px;background:var(--surface);padding:10px 12px;
+  display:flex;flex-direction:column;gap:5px;justify-content:center}
+.hs .t{font-size:11.5px;font-weight:600;display:flex;align-items:center;gap:7px}
+.hs .t svg{width:14px;height:14px;color:var(--accent)}
+.hs .d{font-size:10.5px;color:var(--muted);line-height:1.6}
+.hs .m{font-family:var(--mono);font-size:9.5px;color:var(--muted-2)}
+/* ---------- 标注 / 内嵌态 ---------- */
+.inset{position:absolute;z-index:4;background:rgba(255,255,255,.97);border:1px dashed var(--accent);
+  border-radius:11px;box-shadow:0 20px 44px -26px rgba(0,0,0,.55);padding:9px;width:250px}
+.inset .il{font-size:9px;letter-spacing:.12em;color:var(--accent-ink);margin-bottom:6px;display:flex;align-items:center;gap:5px}
+.inset .il i{width:5px;height:5px;border-radius:50%;background:var(--accent);display:block}
+.toast{position:absolute;left:12px;top:57px;z-index:7;background:var(--ink);color:var(--role-light);
+  font-size:11px;border-radius:8px;padding:6px 10px;display:flex;align-items:center;gap:7px;box-shadow:var(--shadow)}
+.toast .ok{width:6px;height:6px;border-radius:50%;background:#7FBF8C}
+.panes{display:flex;flex:1;min-height:0}
+.hdline{display:flex;align-items:center;gap:9px;padding:0 12px;height:44px;flex:0 0 44px;
+  border-bottom:1px solid var(--line-soft);background:var(--surface)}
+.hdline .crumb{font-size:11px;color:var(--muted)}
+.hdline .crumb b{color:var(--ink);font-weight:600}
+.hdline h2{margin:0;font-size:14px}
+.meta-chips{display:flex;gap:5px;margin-left:10px}
+.big-num{font-family:var(--mono)}
+.vline-label{position:absolute}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.4 15.4 21 21"/></symbol>
+<symbol id="i-card" viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="2"/><path d="M9.5 7h5M9.5 10.5h5"/></symbol>
+<symbol id="i-deck" viewBox="0 0 24 24"><rect x="4" y="7" width="13" height="13" rx="2"/><path d="M8 4h10a2 2 0 0 1 2 2v10"/></symbol>
+<symbol id="i-board" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="15" rx="2"/><path d="M7 15l4-4 3 3 3-3"/></symbol>
+<symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V4M4 20h16"/><path d="M7 15l4-5 3 3 4-6"/></symbol>
+<symbol id="i-diy" viewBox="0 0 24 24"><rect x="3" y="4" width="12" height="16" rx="2"/><path d="M18 8l3 3-6 6-3 .8.8-3z"/></symbol>
+<symbol id="i-set" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></symbol>
+<symbol id="i-up" viewBox="0 0 24 24"><path d="M12 16V5M8 9l4-4 4 4"/><path d="M4 16v3.5h16V16"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v11M8 12l4 4 4-4"/><path d="M4 16v3.5h16V16"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+<symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L20 8l-4-4L4 16z"/><path d="M14 6l4 4"/></symbol>
+<symbol id="i-data" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6"/><path d="M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/></symbol>
+<symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l2.3-2.3a4 4 0 1 0-5.7-5.7L11 7.3"/><path d="M14 10a4 4 0 0 0-5.7 0L6 12.3a4 4 0 1 0 5.7 5.7L13 16.7"/></symbol>
+<symbol id="i-pen" viewBox="0 0 24 24"><path d="M3 21l4-1 12-12-3-3L4 17z"/></symbol>
+<symbol id="i-text" viewBox="0 0 24 24"><path d="M5 6h14M12 6v13M9 19h6"/></symbol>
+<symbol id="i-line" viewBox="0 0 24 24"><path d="M5 19L19 5"/></symbol>
+<symbol id="i-shape" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="9" height="9" rx="1.5"/><circle cx="16" cy="16" r="4.5"/></symbol>
+<symbol id="i-export" viewBox="0 0 24 24"><path d="M12 3v11M8 10l4 4 4-4"/><path d="M4 17v3h16v-3"/></symbol>
+<symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9.5" r="1.6"/><path d="M4 18l5-5 4 4 3-2 4 4"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+<symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.6 6.1.7-4.5 4.2 1.2 6-5.4-3-5.4 3 1.2-6L3.3 9.8l6.1-.7z"/></symbol>
+<symbol id="i-note" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h5"/></symbol>
+<symbol id="i-clip" viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V2.8h6V4"/></symbol>
+</defs></svg>
+
+<div class="board">
+
+<!-- ================= P-01 首页 ================= -->
+<section class="shot">
+  <p class="cap"><b>首页</b><span class="num">P-01</span><span class="note">宣传落地页；顶栏可整体收起；左侧快捷栏可调比例/隐藏</span></p>
+  <div class="app">
+    <div class="topbar">
+      <div class="iconbtn"><svg><use href="#i-panel"/></svg></div>
+      <div class="status"><span class="dot"></span>本地模式 · 无网络请求</div>
+      <div class="stats">
+        <div class="stat"><b>1646</b><span>总卡牌</span></div>
+        <div class="stat"><b>12</b><span>DIY 卡牌</span></div>
+        <div class="searchmini"><svg style="width:13px;height:13px"><use href="#i-search"/></svg>搜索卡牌 / 卡组<kbd>Ctrl K</kbd></div>
+      </div>
+    </div>
+    <div class="shell">
+      <div class="quick">
+        <div class="qblock">
+          <div class="lbl">DIY 压缩包</div>
+          <div class="qrow"><div class="qbtn"><svg><use href="#i-up"/></svg>导入</div><div class="qbtn"><svg><use href="#i-down"/></svg>导出</div></div>
+        </div>
+        <div class="qblock">
+          <div class="lbl">卡组库压缩包</div>
+          <div class="qrow"><div class="qbtn"><svg><use href="#i-up"/></svg>导入</div><div class="qbtn"><svg><use href="#i-down"/></svg>导出</div></div>
+        </div>
+        <div class="nav">
+          <div class="navbtn"><svg><use href="#i-card"/></svg>卡牌库<span class="k">Ctrl 1</span></div>
+          <div class="navbtn"><svg><use href="#i-deck"/></svg>卡组库<span class="k">Ctrl 2</span></div>
+          <div class="navbtn"><svg><use href="#i-board"/></svg>卡牌测评白板<span class="k">Ctrl 3</span></div>
+          <div class="navbtn"><svg><use href="#i-chart"/></svg>卡组数据分析<span class="k">Ctrl 4</span></div>
+          <div class="navbtn"><svg><use href="#i-diy"/></svg>DIY 编辑器<span class="k">Ctrl 5</span></div>
+        </div>
+        <div class="spacer"></div>
+        <div class="navbtn"><svg><use href="#i-set"/></svg>设置<span class="k">Ctrl ,</span></div>
+        <div class="grip"></div>
+      </div>
+      <div class="home">
+        <div class="hero">
+          <div class="hero-txt">
+            <div class="eyebrow">KARDS · 卡兹大陆 0.2</div>
+            <h1>卡兹<em>大陆</em><br>本地卡组工作台</h1>
+            <p>1646 张官方卡牌、15 个总部与全部关系数据都在本地。组卡、测评、概率分析、DIY 制卡，一个窗口完成，不联网、不依赖云。</p>
+            <div class="cta">
+              <div class="big dark">进入卡牌库<svg style="width:14px;height:14px"><use href="#i-card"/></svg></div>
+              <div class="big line">打开卡组库<svg style="width:14px;height:14px"><use href="#i-deck"/></svg></div>
+            </div>
+            <div class="hero-meta"><span><b>1646</b> 官方卡</span><span><b>382</b> 关系</span><span><b>15</b> 总部</span><span><b>0</b> 网络请求</span></div>
+          </div>
+          <div class="hero-art">
+            <div class="wm">KARDS CONTINENT<br>PAGE CONFIG v0.2</div>
+            <div class="mark">卡牌 · 总部 · 测评 · DIY</div>
+            <div class="promo p1"><img src="assets/thumbs/kv1.jpg" alt=""></div>
+            <div class="promo p2"><img src="assets/thumbs/t3485.jpg" alt=""></div>
+            <div class="promo p3"><img src="assets/thumbs/fmj.jpg" alt=""></div>
+          </div>
+        </div>
+        <div class="home-strip">
+          <div class="hs">
+            <div class="t"><svg><use href="#i-card"/></svg>卡牌库</div>
+            <div class="d">官方 / 混合 / DIY 三态模式与折叠筛选，一张卡的全部关系都能翻到。</div>
+            <div class="m">1646 卡 · 11 国 · 7 类型</div>
+          </div>
+          <div class="hs">
+            <div class="t"><svg><use href="#i-deck"/></svg>卡组库</div>
+            <div class="d">主国 → 盟国树筛选，点开即编辑；导出代码、卡表或 4×10 图片。</div>
+            <div class="m">18 套卡组 · 3 套高亮</div>
+          </div>
+          <div class="hs">
+            <div class="t"><svg><use href="#i-chart"/></svg>卡组数据分析</div>
+            <div class="d">起手、达标回合、风险率与瓶颈，点一张卡就能出全部图。</div>
+            <div class="m">F1–F36 公式 · 本地计算</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= P-02 卡牌库 ================= -->
+<section class="shot">
+  <p class="cap"><b>卡牌库</b><span class="num">P-02</span><span class="note">左侧折叠筛选（模式→视图→测评→筛选项）；右侧详情抽屉</span></p>
+  <div class="app">
+    <div class="topbar">
+      <div class="iconbtn"><svg><use href="#i-panel"/></svg></div>
+      <div class="status"><span class="dot"></span>已选 <b>KV-1 1939</b> · 可送入测评白板</div>
+      <div class="stats">
+        <div class="stat"><b>1646</b><span>总卡牌</span></div>
+        <div class="stat"><b>12</b><span>DIY 卡牌</span></div>
+        <div class="searchmini"><svg style="width:13px;height:13px"><use href="#i-search"/></svg>搜索卡牌 / 卡组<kbd>Ctrl K</kbd></div>
+      </div>
+    </div>
+    <div class="shell">
+      <div class="quick">
+        <div class="qblock"><div class="lbl">DIY 压缩包</div>
+          <div class="qrow"><div class="qbtn"><svg><use href="#i-up"/></svg>导入</div><div class="qbtn"><svg><use href="#i-down"/></svg>导出</div></div></div>
+        <div class="qblock"><div class="lbl">卡组库压缩包</div>
+          <div class="qrow"><div class="qbtn"><svg><use href="#i-up"/></svg>导入</div><div class="qbtn"><svg><use href="#i-down"/></svg>导出</div></div></div>
+        <div class="nav">
+          <div class="navbtn on"><svg><use href="#i-card"/></svg>卡牌库</div>
+          <div class="navbtn"><svg><use href="#i-deck"/></svg>卡组库</div>
+          <div class="navbtn"><svg><use href="#i-board"/></svg>卡牌测评白板</div>
+          <div class="navbtn"><svg><use href="#i-chart"/></svg>卡组数据分析</div>
+          <div class="navbtn"><svg><use href="#i-diy"/></svg>DIY 编辑器</div>
+        </div>
+        <div class="spacer"></div>
+        <div class="navbtn"><svg><use href="#i-set"/></svg>设置</div>
+      </div>
+      <div class="main">
+        <div class="panel">
+          <div class="panel-h">模式与呈现<span class="pill">3 态</span></div>
+          <div class="flat light"><span class="sw" style="background:#F7F5EF"></span>官方模式<span class="tag">仅官方卡</span></div>
+          <div class="flat light" style="border-color:var(--line-soft)"><span class="sw" style="background:linear-gradient(90deg,#fff,#CFC6AD 55%,#1E211C)"></span>卡图形式<span class="tag">切换为紧凑列表</span></div>
+          <div class="flat accent"><svg style="width:13px;height:13px"><use href="#i-board"/></svg>测评 · 送入白板<span class="tag">KV-1 1939</span></div>
+          <div class="sep"></div>
+          <div class="fgroup">
+            <div class="ftitle">筛选项<svg style="width:11px;height:11px;transform:rotate(180deg);color:var(--muted)"><use href="#i-plus"/></svg><span class="c">5 组已启用</span></div>
+            <div class="ftitle" style="font-weight:500;margin-top:3px">费用<span class="c">全部</span></div>
+            <div class="chips"><span class="chip num on">0</span><span class="chip num">1</span><span class="chip num">2</span><span class="chip num">3</span><span class="chip num">4</span><span class="chip num">5</span><span class="chip num on">6</span><span class="chip num">7</span><span class="chip num">8</span><span class="chip num">9</span><span class="chip num">10+</span></div>
+            <div class="ftitle" style="font-weight:500;margin-top:3px">套装<span class="c">12</span></div>
+            <div class="chips"><span class="chip">基础</span><span class="chip on">军团</span><span class="chip">冬季战争</span><span class="chip">忠诚</span><span class="chip">战友</span><span class="chip">血与铁</span></div>
+            <div class="ftitle" style="font-weight:500;margin-top:3px">国家<span class="c">11</span></div>
+            <div class="chips"><span class="chip icon on"><img src="assets/nations/sov_k.png" alt="">苏联</span><span class="chip icon"><img src="assets/nations/usa_k.png" alt="">美国</span><span class="chip icon"><img src="assets/nations/ger_k.png" alt="">德国</span><span class="chip icon"><img src="assets/nations/eng_k.png" alt="">英国</span><span class="chip icon"><img src="assets/nations/jap_k.png" alt="">日本</span></div>
+            <div class="ftitle" style="font-weight:500;margin-top:3px">稀有度<span class="c">4</span></div>
+            <div class="chips"><span class="chip">铁卡</span><span class="chip">铜卡</span><span class="chip on">银卡</span><span class="chip">金卡</span></div>
+            <div class="ftitle" style="font-weight:500;margin-top:3px">类型＋类别<span class="c">7</span></div>
+            <div class="chips"><span class="chip">步兵</span><span class="chip on">坦克</span><span class="chip">火炮</span><span class="chip">战斗机</span><span class="chip">轰炸机</span><span class="chip">指令</span><span class="chip">反制</span></div>
+            <div class="ftitle" style="font-weight:500;margin-top:3px">关系<span class="c">3</span></div>
+            <div class="chips"><span class="chip">从属</span><span class="chip">老兵</span><span class="chip">衍生物</span></div>
+          </div>
+        </div>
+        <div class="mainarea">
+          <div class="listbar">
+            <div class="search" style="width:196px"><svg style="width:13px;height:13px"><use href="#i-search"/></svg>卡名 / 正文 / 导入码</div>
+            <div class="count">筛出 <b>42</b> / 1646</div>
+            <div class="toolbar"><div class="minibtn"><svg style="width:11px;height:11px"><use href="#i-star"/></svg>可构筑</div></div>
+          </div>
+          <div class="scroll">
+            <div class="grid c4">
+              <div class="card sel"><img src="assets/thumbs/kv1.jpg" alt=""><div class="m"><div class="nm">KV-1 1939</div><div class="row"><img src="assets/nations/sov_k.png" alt="">银卡 · 坦克<span class="rt">6K</span></div></div></div>
+              <div class="card"><img src="assets/thumbs/t3485.jpg" alt=""><div class="m"><div class="nm">T-34-85 1945</div><div class="row"><img src="assets/nations/sov_k.png" alt="">金卡 · 坦克<span class="rt">6K</span></div></div></div>
+              <div class="card"><img src="assets/thumbs/gvd6.jpg" alt=""><div class="m"><div class="nm">近卫空降第 6 团</div><div class="row"><img src="assets/nations/sov_k.png" alt="">金卡 · 步兵<span class="rt">6K</span></div></div></div>
+              <div class="card"><img src="assets/thumbs/buye.jpg" alt=""><div class="m"><div class="nm">布良斯克游击队</div><div class="row"><img src="assets/nations/sov_k.png" alt="">铜卡 · 步兵<span class="rt">2K</span></div></div></div>
+              <div class="card"><img src="assets/thumbs/zlzx.jpg" alt=""><div class="m"><div class="nm">战略重心</div><div class="row"><img src="assets/nations/sov_k.png" alt="">金卡 · 指令<span class="rt">7K</span></div></div></div>
+              <div class="card"><img src="assets/thumbs/tljc.jpg" alt=""><div class="m"><div class="nm">拖拉机厂</div><div class="row"><img src="assets/nations/sov_k.png" alt="">金卡 · 指令<span class="rt">8K</span></div></div></div>
+              <div class="card"><img src="assets/thumbs/fqxl.jpg" alt=""><div class="m"><div class="nm">反潜巡逻</div><div class="row"><img src="assets/nations/usa_k.png" alt="">铜卡 · 指令<span class="rt">7K</span></div></div></div>
+              <div class="card"><img src="assets/thumbs/xgcy.jpg" alt=""><div class="m"><div class="nm">小国成员</div><div class="row"><img src="assets/nations/sov_k.png" alt="">金卡 · 指令<span class="rt">10K</span></div></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="drawer">
+          <div class="hd">
+            <img src="assets/thumbs/kv1.jpg" alt="">
+            <div>
+              <h3>KV-1 1939</h3>
+              <div class="meta-line"><span>04苏联</span><span>6 费</span><span>银卡</span><span>坦克单位</span></div>
+              <div class="meta-line" style="margin-top:6px"><span class="pill">守护</span><span class="pill">重甲 1</span><span class="pill gold">可构筑</span></div>
+            </div>
+          </div>
+          <div class="txt">部署：无。守护。重甲 1。行动花费 2。攻击 6 / 防御 5。</div>
+          <div>
+            <div class="panel-h" style="padding-left:0">关系</div>
+            <div class="chips"><span class="chip icon">从属 · KV-1</span><span class="chip icon">老兵 · KV-1 1941</span></div>
+          </div>
+          <div class="hr"></div>
+          <div class="btnrow"><div class="btn gold">加入卡组</div><div class="btn">送入白板</div></div>
+          <div class="tiny">导入码 <span class="mono">6257</span> · 来源 基础 · 图 v54</div>
+          <div class="mt"></div>
+          <div class="panel-h" style="padding-left:0">相关卡</div>
+          <div class="chips"><span class="chip">KV-1 1941</span><span class="chip">近卫空降第 6 团</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= P-03 卡组库 ================= -->
+<section class="shot">
+  <p class="cap"><b>卡组库</b><span class="num">P-03</span><span class="note">筛选集成在左面板（不弹窗）；高亮＝置顶＋星标＋边框</span></p>
+  <div class="app">
+    <div class="topbar">
+      <div class="iconbtn"><svg><use href="#i-panel"/></svg></div>
+      <div class="status"><span class="dot"></span>已复制卡组代码 · <b>%%45|</b>…</div>
+      <div class="stats">
+        <div class="stat"><b>18</b><span>卡组</span></div>
+        <div class="stat"><b>12</b><span>DIY 卡牌</span></div>
+        <div class="searchmini"><svg style="width:13px;height:13px"><use href="#i-search"/></svg>搜索卡牌 / 卡组<kbd>Ctrl K</kbd></div>
+      </div>
+    </div>
+    <div class="shell">
+      <div class="quick">
+        <div class="qblock"><div class="lbl">DIY 压缩包</div>
+          <div class="qrow"><div class="qbtn"><svg><use href="#i-up"/></svg>导入</div><div class="qbtn"><svg><use href="#i-down"/></svg>导出</div></div></div>
+        <div class="qblock"><div class="lbl">卡组库压缩包</div>
+          <div class="qrow"><div class="qbtn"><svg><use href="#i-up"/></svg>导入</div><div class="qbtn"><svg><use href="#i-down"/></svg>导出</div></div></div>
+        <div class="nav">
+          <div class="navbtn"><svg><use href="#i-card"/></svg>卡牌库</div>
+          <div class="navbtn on"><svg><use href="#i-deck"/></svg>卡组库</div>
+          <div class="navbtn"><svg><use href="#i-board"/></svg>卡牌测评白板</div>
+          <div class="navbtn"><svg><use href="#i-chart"/></svg>卡组数据分析</div>
+          <div class="navbtn"><svg><use href="#i-diy"/></svg>DIY 编辑器</div>
+        </div>
+        <div class="spacer"></div>
+        <div class="navbtn"><svg><use href="#i-set"/></svg>设置</div>
+      </div>
+      <div class="main">
+        <div class="panel">
+          <div class="panel-h">模式与呈现</div>
+          <div class="flat light"><span class="sw" style="background:#F7F5EF"></span>官方模式<span class="tag">仅官方卡组</span></div>
+          <div class="flat light" style="border-color:var(--line-soft)"><span class="sw" style="background:linear-gradient(90deg,#fff,#CFC6AD 55%,#1E211C)"></span>卡图形式<span class="tag">切换为列表</span></div>
+          <div class="sep"></div>
+          <div class="fgroup">
+            <div class="ftitle">主国<span class="c">5 选 1</span></div>
+            <div class="mini-grid">
+              <div class="mini-nat"><img src="assets/nations/ger_k.png" alt=""><span>德国</span></div>
+              <div class="mini-nat"><img src="assets/nations/eng_k.png" alt=""><span>英国</span></div>
+              <div class="mini-nat"><img src="assets/nations/jap_k.png" alt=""><span>日本</span></div>
+              <div class="mini-nat on"><img src="assets/nations/sov_k.png" alt=""><span>苏联</span></div>
+              <div class="mini-nat"><img src="assets/nations/usa_k.png" alt=""><span>美国</span></div>
+            </div>
+          </div>
+          <div class="fgroup">
+            <div class="ftitle">盟国<span class="c">主国除外</span></div>
+            <div class="mini-grid">
+              <div class="mini-nat"><img src="assets/nations/ger_k.png" alt=""><span>德国</span></div>
+              <div class="mini-nat"><img src="assets/nations/eng_k.png" alt=""><span>英国</span></div>
+              <div class="mini-nat"><img src="assets/nations/jap_k.png" alt=""><span>日本</span></div>
+              <div class="mini-nat off"><img src="assets/nations/sov_k.png" alt=""><span>苏联</span></div>
+              <div class="mini-nat ally"><img src="assets/nations/usa_k.png" alt=""><span>美国</span></div>
+              <div class="mini-nat"><img src="assets/nations/fra_k.png" alt=""><span>法国</span></div>
+              <div class="mini-nat"><img src="assets/nations/ita_k.png" alt=""><span>意大利</span></div>
+              <div class="mini-nat"><img src="assets/nations/pol_k.png" alt=""><span>波兰</span></div>
+              <div class="mini-nat"><img src="assets/nations/fin_k.png" alt=""><span>芬兰</span></div>
+              <div class="mini-nat"><img src="assets/nations/usa_k.png" alt=""><span>澳新</span></div>
+            </div>
+            <div class="tiny" style="line-height:1.6">先主国后盟国；主国卡置灰 · 命中 37 套 · 重置</div>
+          </div>
+          <div class="sep"></div>
+          <div class="fgroup">
+            <div class="ftitle">高亮 / 回收站<span class="c">3 / 1</span></div>
+            <div class="flat" style="height:30px"><svg style="width:12px;height:12px"><use href="#i-star"/></svg>只看高亮<span class="tag">3 套</span></div>
+            <div class="flat ghost" style="height:28px"><svg style="width:12px;height:12px"><use href="#i-trash"/></svg>回收站<span class="tag">1 套</span></div>
+          </div>
+        </div>
+        <div class="mainarea">
+          <div class="hdline">
+            <h2>卡组库</h2>
+            <span class="crumb">卡图形式 · 高亮置顶</span>
+            <div class="meta-chips"><span class="pill">18 套</span><span class="pill gold">高亮 3</span></div>
+            <div class="toolbar"><div class="minibtn"><svg style="width:11px;height:11px"><use href="#i-plus"/></svg>新建卡组</div><div class="minibtn"><svg style="width:11px;height:11px"><use href="#i-clip"/></svg>粘贴代码导入</div></div>
+          </div>
+          <div class="scroll">
+            <div class="deckgrid">
+              <div class="tile new"><div class="plus">+</div><div class="tiny" style="color:var(--muted)">新建卡组</div></div>
+              <div class="tile hl"><div class="hlstar">★</div><img class="nat" src="assets/nations/sov_k.png" alt=""><div class="dn">卫国战争</div><div class="da">盟国 · 美国</div></div>
+              <div class="tile"><img class="nat" src="assets/nations/sov_k.png" alt=""><div class="dn">斯大林格勒防线</div><div class="da">盟国 · 英国</div></div>
+              <div class="tile hl"><div class="hlstar">★</div><img class="nat" src="assets/nations/usa_k.png" alt=""><div class="dn">瓜岛海军</div><div class="da">盟国 · 苏联</div></div>
+              <div class="tile"><img class="nat" src="assets/nations/ger_k.png" alt=""><div class="dn">但泽闪击</div><div class="da">盟国 · 日本</div></div>
+              <div class="tile"><img class="nat" src="assets/nations/eng_k.png" alt=""><div class="dn">伦敦空战</div><div class="da">盟国 · 美国</div></div>
+              <div class="tile"><img class="nat" src="assets/nations/jap_k.png" alt=""><div class="dn">特鲁克机动</div><div class="da">盟国 · 德国</div></div>
+              <div class="tile hl"><div class="hlstar">★</div><img class="nat" src="assets/nations/sov_k.png" alt=""><div class="dn">自制 · 钢铁洪流</div><div class="da">盟国 · 美国 · DIY</div></div>
+              <div class="tile"><img class="nat" src="assets/nations/fra_k.png" alt=""><div class="dn">自由法国</div><div class="da">盟国 · 英国</div></div>
+              <div class="tile"><img class="nat" src="assets/nations/fin_k.png" alt=""><div class="dn">冬季防线</div><div class="da">盟国 · 德国</div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="inset" style="right:16px;bottom:16px;width:320px">
+        <div class="il"><i></i>选中卡组后：左面板切换为 7 个按钮的数据面板</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px">
+          <div class="flat" style="height:26px;font-size:10.5px"><svg style="width:11px;height:11px"><use href="#i-trash"/></svg>删除</div>
+          <div class="flat" style="height:26px;font-size:10.5px"><svg style="width:11px;height:11px"><use href="#i-copy"/></svg>克隆</div>
+          <div class="flat" style="height:26px;font-size:10.5px;background:var(--accent-soft);border-color:var(--accent-line)"><svg style="width:11px;height:11px"><use href="#i-clip"/></svg>导入</div>
+          <div class="flat" style="height:26px;font-size:10.5px"><svg style="width:11px;height:11px"><use href="#i-export"/></svg>导出</div>
+          <div class="flat" style="height:26px;font-size:10.5px"><svg style="width:11px;height:11px"><use href="#i-star"/></svg>高亮</div>
+          <div class="flat" style="height:26px;font-size:10.5px"><svg style="width:11px;height:11px"><use href="#i-edit"/></svg>编辑</div>
+          <div class="flat" style="height:26px;font-size:10.5px;grid-column:1/-1"><svg style="width:11px;height:11px"><use href="#i-data"/></svg>数据 · 送入分析</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= P-04 新建卡组 ================= -->
+<section class="shot">
+  <p class="cap"><b>新建卡组 · 选主国与盟国</b><span class="num">P-04</span><span class="note">沿用简单版：一块国家网格；选主国时盟国卡置灰不可按，选完主国后解锁</span></p>
+  <div class="app">
+    <div class="topbar">
+      <div class="iconbtn"><svg><use href="#i-panel"/></svg></div>
+      <div class="status"><span class="dot"></span>新建卡组 · 已预选苏联 / 美国</div>
+      <div class="stats"><div class="stat"><b>18</b><span>卡组</span></div><div class="stat"><b>12</b><span>DIY 卡牌</span></div></div>
+    </div>
+    <div class="shell">
+      <div class="quick">
+        <div class="qblock"><div class="lbl">DIY 压缩包</div>
+          <div class="qrow"><div class="qbtn"><svg><use href="#i-up"/></svg>导入</div><div class="qbtn"><svg><use href="#i-down"/></svg>导出</div></div></div>
+        <div class="qblock"><div class="lbl">卡组库压缩包</div>
+          <div class="qrow"><div class="qbtn"><svg><use href="#i-up"/></svg>导入</div><div class="qbtn"><svg><use href="#i-down"/></svg>导出</div></div></div>
+        <div class="nav">
+          <div class="navbtn"><svg><use href="#i-card"/></svg>卡牌库</div>
+          <div class="navbtn on"><svg><use href="#i-deck"/></svg>卡组库</div>
+          <div class="navbtn"><svg><use href="#i-board"/></svg>卡牌测评白板</div>
+          <div class="navbtn"><svg><use href="#i-chart"/></svg>卡组数据分析</div>
+          <div class="navbtn"><svg><use href="#i-diy"/></svg>DIY 编辑器</div>
+        </div>
+        <div class="spacer"></div>
+        <div class="navbtn"><svg><use href="#i-set"/></svg>设置</div>
+      </div>
+      <div class="mainarea">
+        <div class="hdline"><h2>卡组库</h2><span class="crumb">新建卡组</span></div>
+        <div class="scroll" style="background:var(--bg)">
+          <div class="deckgrid" style="opacity:.45">
+            <div class="tile new"><div class="plus">+</div><div class="tiny">新建卡组</div></div>
+            <div class="tile"><img class="nat" src="assets/nations/sov_k.png" alt=""><div class="dn">卫国战争</div><div class="da">盟国 · 美国</div></div>
+            <div class="tile"><img class="nat" src="assets/nations/sov_k.png" alt=""><div class="dn">斯大林格勒防线</div><div class="da">盟国 · 英国</div></div>
+            <div class="tile"><img class="nat" src="assets/nations/usa_k.png" alt=""><div class="dn">瓜岛海军</div><div class="da">盟国 · 苏联</div></div>
+            <div class="tile"><img class="nat" src="assets/nations/ger_k.png" alt=""><div class="dn">但泽闪击</div><div class="da">盟国 · 日本</div></div>
+          </div>
+        </div>
+        <div class="blurback"></div>
+        <div class="modal" style="width:900px">
+          <div>
+            <h2>新建卡组 · 选择主国与盟国</h2>
+            <div class="sub" style="margin-top:4px">点主国 → 盟国卡解锁，再点即作盟国；选主国阶段盟国卡置灰、按不动；主国自身不可作盟国。</div>
+          </div>
+          <div class="grid5">
+            <div class="natpick"><img src="assets/nations/ger_k.png" alt=""><div class="n">德国</div><div class="s">GERMANY</div></div>
+            <div class="natpick"><img src="assets/nations/eng_k.png" alt=""><div class="n">英国</div><div class="s">BRITAIN</div></div>
+            <div class="natpick"><img src="assets/nations/jap_k.png" alt=""><div class="n">日本</div><div class="s">JAPAN</div></div>
+            <div class="natpick main"><img src="assets/nations/sov_k.png" alt=""><div class="n">苏联</div><div class="badge">主国</div></div>
+            <div class="natpick ally"><img src="assets/nations/usa_k.png" alt=""><div class="n">美国</div><div class="badge">盟国</div></div>
+            <div class="natpick"><img src="assets/nations/fra_k.png" alt=""><div class="n">法国</div><div class="s">FRANCE</div></div>
+            <div class="natpick"><img src="assets/nations/ita_k.png" alt=""><div class="n">意大利</div><div class="s">ITALY</div></div>
+            <div class="natpick"><img src="assets/nations/pol_k.png" alt=""><div class="n">波兰</div><div class="s">POLAND</div></div>
+            <div class="natpick"><img src="assets/nations/fin_k.png" alt=""><div class="n">芬兰</div><div class="s">FINLAND</div></div>
+            <div class="natpick"><img src="assets/nations/usa_k.png" alt=""><div class="n">澳新</div><div class="s">ANZAC</div></div>
+          </div>
+          <div class="foot">
+            <div class="hint"><svg style="width:13px;height:13px;color:var(--accent)"><use href="#i-check"/></svg>默认名称 <b>苏联卡组 1</b> · HQ 布良斯克（自动）</div>
+            <div style="margin-left:auto;display:flex;gap:8px">
+              <div class="btn" style="height:32px;padding:0 18px;flex:0 0 auto">取消</div>
+              <div class="btn dark" style="height:32px;padding:0 20px;flex:0 0 auto;font-size:11px">创建并进入编辑器</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= P-05 卡组编辑器 ================= -->
+<section class="shot">
+  <p class="cap"><b>卡组编辑器</b><span class="num">P-05</span><span class="note">左栏加卡组命名；卡牌可拖入/拖出；合规统计锚定在卡牌大览下方</span></p>
+  <div class="app">
+    <div class="topbar">
+      <div class="iconbtn"><svg><use href="#i-panel"/></svg></div>
+      <div class="status"><span class="dot"></span>自动保存 · <b>苏联卡组 1</b> · 40/40 合规</div>
+      <div class="stats"><div class="stat"><b>40</b><span>本卡组</span></div><div class="stat"><b>12</b><span>盟国</span></div><div class="stat"><b>3</b><span>高亮</span></div></div>
+    </div>
+    <div class="shell">
+      <div class="quick">
+        <div class="qblock"><div class="lbl">DIY 压缩包</div>
+          <div class="qrow"><div class="qbtn"><svg><use href="#i-up"/></svg>导入</div><div class="qbtn"><svg><use href="#i-down"/></svg>导出</div></div></div>
+        <div class="qblock"><div class="lbl">卡组库压缩包</div>
+          <div class="qrow"><div class="qbtn"><svg><use href="#i-up"/></svg>导入</div><div class="qbtn"><svg><use href="#i-down"/></svg>导出</div></div></div>
+        <div class="nav">
+          <div class="navbtn"><svg><use href="#i-card"/></svg>卡牌库</div>
+          <div class="navbtn on"><svg><use href="#i-deck"/></svg>卡组库</div>
+          <div class="navbtn"><svg><use href="#i-board"/></svg>卡牌测评白板</div>
+          <div class="navbtn"><svg><use href="#i-chart"/></svg>卡组数据分析</div>
+          <div class="navbtn"><svg><use href="#i-diy"/></svg>DIY 编辑器</div>
+        </div>
+        <div class="spacer"></div>
+        <div class="navbtn"><svg><use href="#i-set"/></svg>设置</div>
+      </div>
+      <div class="main">
+        <div class="panel">
+          <div class="panel-h">卡组名称<span class="pill">可改</span></div>
+          <div class="namefield"><span>苏联卡组 1</span><svg style="width:12px;height:12px;color:var(--muted)"><use href="#i-edit"/></svg></div>
+          <div class="tiny">默认：主国 + 卡组 + 连续序号（苏联卡组 1、苏联卡组 2…）</div>
+          <div class="sep"></div>
+          <div class="panel-h">卡组内筛选<span class="pill">国家锁定</span></div>
+          <div class="flat light" style="height:30px"><span class="sw" style="background:#F7F5EF"></span>苏联 · 美国 · 中立</div>
+          <div class="flat ghost" style="height:28px;font-size:11px"><svg style="width:12px;height:12px"><use href="#i-search"/></svg>搜索卡组内卡牌</div>
+          <div class="fgroup">
+            <div class="ftitle">费用<span class="c">组内</span></div>
+            <div class="chips"><span class="chip num on">6</span><span class="chip num on">7</span><span class="chip num on">8</span><span class="chip num">9</span><span class="chip num on">10+</span></div>
+            <div class="ftitle" style="font-weight:500;margin-top:3px">类型＋类别<span class="c">7</span></div>
+            <div class="chips"><span class="chip">步兵</span><span class="chip on">坦克</span><span class="chip">火炮</span><span class="chip">战斗机</span><span class="chip">轰炸机</span><span class="chip on">指令</span><span class="chip">反制</span></div>
+            <div class="ftitle" style="font-weight:500;margin-top:3px">稀有度<span class="c">4</span></div>
+            <div class="chips"><span class="chip">铁卡</span><span class="chip">铜卡</span><span class="chip on">银卡</span><span class="chip">金卡</span></div>
+            <div class="ftitle" style="font-weight:500;margin-top:3px">关系<span class="c">3</span></div>
+            <div class="chips"><span class="chip">从属</span><span class="chip">老兵</span><span class="chip">衍生物</span></div>
+            <div class="tiny">其他国家筛选项不出现。</div>
+          </div>
+        </div>
+        <div class="mainarea">
+          <div class="listbar">
+            <div class="search" style="width:150px"><svg style="width:13px;height:13px"><use href="#i-search"/></svg>搜索苏联 / 美国 / 中立</div>
+            <div class="count">候选 <b>143</b> · 已选 <b>40</b></div>
+            <div class="toolbar"><div class="minibtn">按费用</div><div class="minibtn"><svg style="width:11px;height:11px"><use href="#i-hand"/></svg>按住卡牌拖入/拖出</div></div>
+          </div>
+          <div class="scroll">
+            <div class="grid c4">
+              <div class="card"><div class="add">+</div><img src="assets/thumbs/kv1.jpg" alt=""><div class="m"><div class="nm">KV-1 1939</div><div class="row"><img src="assets/nations/sov_k.png" alt="">银卡 · 已 1<span class="rt">6K</span></div></div></div>
+              <div class="card dragging"><div class="add">+</div><img src="assets/thumbs/t3485.jpg" alt=""><div class="m"><div class="nm">T-34-85 1945</div><div class="row"><img src="assets/nations/sov_k.png" alt="">金卡 · 拖入中<span class="rt">6K</span></div></div></div>
+              <div class="card"><div class="add">+</div><img src="assets/thumbs/gvd6.jpg" alt=""><div class="m"><div class="nm">近卫空降第 6 团</div><div class="row"><img src="assets/nations/sov_k.png" alt="">金卡 · 已 1<span class="rt">6K</span></div></div></div>
+              <div class="card"><div class="add">+</div><img src="assets/thumbs/zlzx.jpg" alt=""><div class="m"><div class="nm">战略重心</div><div class="row"><img src="assets/nations/sov_k.png" alt="">金卡 · 已 1<span class="rt">7K</span></div></div></div>
+              <div class="card"><div class="add">+</div><img src="assets/thumbs/fqxl.jpg" alt=""><div class="m"><div class="nm">反潜巡逻</div><div class="row"><img src="assets/nations/usa_k.png" alt="">铜卡 · 已 3<span class="rt">7K</span></div></div></div>
+              <div class="card"><div class="add">+</div><img src="assets/thumbs/tljc.jpg" alt=""><div class="m"><div class="nm">拖拉机厂</div><div class="row"><img src="assets/nations/sov_k.png" alt="">金卡 · 已 1<span class="rt">8K</span></div></div></div>
+              <div class="card"><div class="add">+</div><img src="assets/thumbs/fmj.jpg" alt=""><div class="m"><div class="nm">方面军</div><div class="row"><img src="assets/nations/sov_k.png" alt="">金卡 · 已 1<span class="rt">9K</span></div></div></div>
+              <div class="card"><div class="add">+</div><img src="assets/thumbs/xgcy.jpg" alt=""><div class="m"><div class="nm">小国成员</div><div class="row"><img src="assets/nations/sov_k.png" alt="">金卡 · 已 1<span class="rt">10K</span></div></div></div>
+            </div>
+            <div class="dragtip"><svg style="width:12px;height:12px"><use href="#i-hand"/></svg>拖到右侧卡牌大览＝加入；在大览里向外拖＝移除</div>
+          </div>
+        </div>
+        <div class="ov">
+          <div class="ovh"><div class="t">卡牌大览</div><div class="pill">40 张</div><div class="c">费用升序 · 缩略仅卡图</div></div>
+          <div class="ovlist">
+            <div class="orow"><div class="cost"><b>6</b><i>K</i><span class="ac">2</span></div><div class="nm">KV-1 1939</div><div class="star"><svg style="width:12px;height:12px"><use href="#i-star"/></svg></div><img class="art" src="assets/art/art_kv1.png" alt=""><div class="cnt">1</div><div class="grip">⋮⋮</div></div>
+            <div class="orow"><div class="cost"><b>6</b><i>K</i><span class="ac">2</span></div><div class="nm">T-34-85 1945</div><div class="star"><svg style="width:12px;height:12px"><use href="#i-star"/></svg></div><img class="art" src="assets/art/art_t34.png" alt=""><div class="cnt">1</div><div class="grip">⋮⋮</div></div>
+            <div class="orow"><div class="cost"><b>6</b><i>K</i><span class="ac">1</span></div><div class="nm">近卫空降第 6 团</div><div class="star"><svg style="width:12px;height:12px"><use href="#i-star"/></svg></div><img class="art" src="assets/art/art_gvd.png" alt=""><div class="cnt">1</div><div class="grip">⋮⋮</div></div>
+            <div class="orow"><div class="cost"><b>6</b><i>K</i><span class="ac">2</span></div><div class="nm">KV-1 1941</div><div class="star"><svg style="width:12px;height:12px"><use href="#i-star"/></svg></div><img class="art" src="assets/art/art_kv11941.png" alt=""><div class="cnt">1</div><div class="grip">⋮⋮</div></div>
+            <div class="orow"><div class="cost"><b>6</b><i>K</i></div><div class="nm">游击队</div><div class="star"><svg style="width:12px;height:12px"><use href="#i-star"/></svg></div><img class="art" src="assets/art/art_youji.png" alt=""><div class="cnt">2</div><div class="grip">⋮⋮</div></div>
+            <div class="orow"><div class="cost"><b>7</b><i>K</i></div><div class="nm">战略重心</div><div class="star"><svg style="width:12px;height:12px"><use href="#i-star"/></svg></div><img class="art" src="assets/art/art_zlzx.png" alt=""><div class="cnt">1</div><div class="grip">⋮⋮</div></div>
+            <div class="orow"><div class="allybadge"><img src="assets/nations/usa_w.png" alt=""></div><div class="cost"><b>7</b><i>K</i></div><div class="nm">反潜巡逻</div><div class="star" style="color:var(--muted-2)"><svg style="width:12px;height:12px"><use href="#i-star"/></svg></div><img class="art" src="assets/art/art_fqxl.png" alt=""><div class="cnt">3</div><div class="grip">⋮⋮</div></div>
+            <div class="orow"><div class="cost"><b>8</b><i>K</i></div><div class="nm">拖拉机厂</div><div class="star"><svg style="width:12px;height:12px"><use href="#i-star"/></svg></div><img class="art" src="assets/art/art_tljc.png" alt=""><div class="cnt">1</div><div class="grip">⋮⋮</div></div>
+            <div class="orow"><div class="cost"><b>8</b><i>K</i></div><div class="nm">修道院行动</div><div class="star"><svg style="width:12px;height:12px"><use href="#i-star"/></svg></div><img class="art" src="assets/art/art_xy.png" alt=""><div class="cnt">1</div><div class="grip">⋮⋮</div></div>
+            <div class="orow"><div class="cost"><b>9</b><i>K</i></div><div class="nm">方面军</div><div class="star"><svg style="width:12px;height:12px"><use href="#i-star"/></svg></div><img class="art" src="assets/art/art_fmj.png" alt=""><div class="cnt">1</div><div class="grip">⋮⋮</div></div>
+            <div class="orow"><div class="cost"><b>10</b><i>K</i></div><div class="nm">小国成员</div><div class="star"><svg style="width:12px;height:12px"><use href="#i-star"/></svg></div><img class="art" src="assets/art/art_xgcy.png" alt=""><div class="cnt">1</div><div class="grip">⋮⋮</div></div>
+            <div class="orow diy"><div class="cost"><b>6</b><i>K</i><span class="ac">2</span></div><div class="nm">自制 · T-34-76 1942</div><div class="star" style="color:#E0B24E"><svg style="width:12px;height:12px"><use href="#i-star"/></svg></div><img class="art" src="assets/art/art_t34.png" alt=""><div class="cnt">1</div><div class="grip">⋮⋮</div></div>
+          </div>
+          <div class="ovfoot">
+            <div class="flat ghost" style="height:26px;font-size:10.5px"><svg style="width:11px;height:11px"><use href="#i-edit"/></svg>自定义上限<span class="tag">仅 DIY 模式显示</span></div>
+            <div class="legline">
+              <span class="lg"><img src="assets/nations/sov_k.png" alt="">主国 <b>28</b><em>/ 28</em></span>
+              <span class="lg"><img src="assets/nations/usa_k.png" alt="">盟国 <b>12</b><em>/ 12</em></span>
+              <span class="lg"><svg style="width:12px;height:12px;color:var(--muted)"><use href="#i-deck"/></svg>总计 <b class="ok">40</b><em>/ 40</em></span>
+            </div>
+            <div class="ovfoot-row">
+              <div class="chips"><span class="chip" style="font-size:9.5px">盟国无金卡 ✓</span><span class="chip" style="font-size:9.5px">同名上限 ✓</span></div>
+              <span class="tiny" style="margin-left:auto">保存并退出</span>
+              <div class="capbtn done" style="margin-left:0">√</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= P-06 卡牌测评白板 ================= -->
+<section class="shot">
+  <p class="cap"><b>卡牌测评白板</b><span class="num">P-06</span><span class="note">新增：外部图片导入、橡皮擦（只擦画笔/文字/直线/图形）</span></p>
+  <div class="app">
+    <div class="topbar">
+      <div class="iconbtn"><svg><use href="#i-panel"/></svg></div>
+      <div class="status"><span class="dot"></span>已保存 · 5 个对象 · 2 条链接</div>
+      <div class="stats"><div class="stat"><b>1</b><span>白板</span></div><div class="stat"><b>12</b><span>DIY 卡牌</span></div></div>
+    </div>
+    <div class="shell">
+      <div class="quick">
+        <div class="qblock"><div class="lbl">DIY 压缩包</div>
+          <div class="qrow"><div class="qbtn"><svg><use href="#i-up"/></svg>导入</div><div class="qbtn"><svg><use href="#i-down"/></svg>导出</div></div></div>
+        <div class="qblock"><div class="lbl">卡组库压缩包</div>
+          <div class="qrow"><div class="qbtn"><svg><use href="#i-up"/></svg>导入</div><div class="qbtn"><svg><use href="#i-down"/></svg>导出</div></div></div>
+        <div class="nav">
+          <div class="navbtn"><svg><use href="#i-card"/></svg>卡牌库</div>
+          <div class="navbtn"><svg><use href="#i-deck"/></svg>卡组库</div>
+          <div class="navbtn on"><svg><use href="#i-board"/></svg>卡牌测评白板</div>
+          <div class="navbtn"><svg><use href="#i-chart"/></svg>卡组数据分析</div>
+          <div class="navbtn"><svg><use href="#i-diy"/></svg>DIY 编辑器</div>
+        </div>
+        <div class="spacer"></div>
+        <div class="navbtn"><svg><use href="#i-set"/></svg>设置</div>
+      </div>
+      <div class="main" style="flex-direction:column">
+        <div class="tabs">
+          <div class="tab on">苏联金卡测评<span class="x">×</span></div>
+          <div class="tab">KV-1 单卡<span class="x">×</span></div>
+          <div class="tab" style="color:var(--muted)"><span class="plus">+</span>新白板</div>
+          <div class="right"><div class="minibtn">100%</div><div class="minibtn"><svg style="width:11px;height:11px"><use href="#i-image"/></svg>导出 PNG</div></div>
+        </div>
+        <div style="display:flex;flex:1;min-height:0">
+          <div class="tools">
+            <div class="tool"><svg><use href="#i-up"/></svg>导入卡牌</div>
+            <div class="tool on2"><svg><use href="#i-image"/></svg>导入图片<span class="tiny" style="margin-left:auto">文件/拖入</span></div>
+            <div class="tool"><svg><use href="#i-trash"/></svg>删除选中</div>
+            <div class="sep"></div>
+            <div class="tool"><svg><use href="#i-text"/></svg>文字</div>
+            <div class="tool"><svg><use href="#i-pen"/></svg>画笔</div>
+            <div class="tool"><svg><use href="#i-eraser"/></svg>橡皮擦<span class="tiny" style="margin-left:auto">新</span></div>
+            <div class="tool"><svg><use href="#i-line"/></svg>直线</div>
+            <div class="tool"><svg><use href="#i-shape"/></svg>基本图形</div>
+            <div class="tool"><svg><use href="#i-link"/></svg>链接<span class="tiny" style="margin-left:auto">便签</span></div>
+            <div class="sep"></div>
+            <div class="tool" style="background:var(--surface-2);border:1px solid var(--line-soft);height:34px"><svg><use href="#i-note"/></svg>便签<span class="tiny" style="margin-left:auto">长扁按钮</span></div>
+            <div class="tool" style="background:var(--ink);color:var(--role-light);height:34px"><svg style="color:var(--role-light)"><use href="#i-export"/></svg>白板导出</div>
+            <div class="eraserhint">橡皮擦只擦除画笔、文字、直线与基本图形；<b>便签与图片不受影响</b>。</div>
+          </div>
+          <div class="canvas">
+            <div class="cv-item" style="left:52px;top:48px;width:104px;height:146px"><img src="assets/thumbs/t3485.jpg" alt=""></div>
+            <div class="cv-item" style="left:172px;top:48px;width:104px;height:146px"><img src="assets/thumbs/tljc.jpg" alt=""></div>
+            <div class="imgobj" style="left:300px;top:56px;width:196px;height:132px">
+              <img src="assets/art/art_kv11941.png" alt="">
+              <span class="imtag">外部图片 · 可拖入</span>
+            </div>
+            <div class="cv-txt" style="left:52px;top:206px">T-34-85：起手保留，6 费节奏点</div>
+            <div class="sticky" style="left:512px;top:46px">
+              <div class="sh" style="color:#A8813A"><span class="sw"></span>结论 · 金卡</div>
+              核心是 6 费曲线，先手留 T-34-85 与近卫空降；对手解牌多时改留战略重心。
+            </div>
+            <div class="sticky s2" style="left:512px;top:186px">
+              <div class="sh" style="color:#A33B33"><span class="sw"></span>风险</div>
+              盟国 12 张已满，反潜巡逻 ×3 占位较多，需减少一张以留出换牌空间。
+            </div>
+            <div class="sticky s3" style="left:196px;top:300px">
+              <div class="sh" style="color:#3E7D4E"><span class="sw"></span>换牌</div>
+              起手换掉 5 费以上的指令；参考链接里的对局记录。
+            </div>
+            <svg class="linklayer" viewBox="0 0 872 710" preserveAspectRatio="none">
+              <defs>
+                <marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M0 0L10 5L0 10z" fill="#A8813A"/>
+                </marker>
+                <marker id="ar2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M0 0L10 5L0 10z" fill="#A33B33"/>
+                </marker>
+              </defs>
+              <path d="M512 120 C 460 120, 452 140, 400 150" stroke="#A8813A" stroke-width="4" fill="none" marker-end="url(#ar)" stroke-dasharray="9 6"/>
+              <path d="M512 250 C 470 250, 430 320, 390 344" stroke="#A33B33" stroke-width="4" fill="none" marker-end="url(#ar2)" stroke-dasharray="9 6"/>
+            </svg>
+            <div class="cvhint"><span>链接视图</span><span class="switch"></span><span style="color:var(--ink-2)">开 · 加粗 + 动态箭头</span></div>
+            <div class="cvhint" style="left:auto;right:292px"><span>把图片文件拖到画布可直接导入</span></div>
+            <div class="notedlg">
+              <div class="h"><svg style="width:13px;height:13px;color:var(--accent)"><use href="#i-note"/></svg>便签<div class="x">×</div></div>
+              <div class="note-body">输入便签内容…</div>
+              <div class="swatches"><span class="swatch on" style="background:#A33B33"></span><span class="swatch" style="background:#A8813A"></span><span class="swatch" style="background:#3E7D4E"></span><span class="swatch" style="background:#3B5C7E"></span><span class="swatch" style="background:#1E211C"></span></div>
+              <div class="size2"><div class="small">宽 180.00</div><div class="small">高 120.00</div></div>
+              <div class="btn dark wide" style="height:27px;font-size:10.5px">确定 · 放入白板</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= P-07 卡组数据分析 ================= -->
+<section class="shot">
+  <p class="cap"><b>卡组数据分析</b><span class="num">P-07</span><span class="note">卡组面板底部新增「清空导入」；三栏与回合竖线不变</span></p>
+  <div class="app">
+    <div class="topbar">
+      <div class="iconbtn"><svg><use href="#i-panel"/></svg></div>
+      <div class="status"><span class="dot"></span>已计算 · 先手 <b>S₄ = 48.00%</b> · 期望 4.62 回合</div>
+      <div class="stats"><div class="stat"><b>40</b><span>卡组张数</span></div><div class="stat"><b>3</b><span>目标种类</span></div><div class="stat"><b>4</b><span>回合游标 t</span></div></div>
+    </div>
+    <div class="shell">
+      <div class="quick">
+        <div class="qblock"><div class="lbl">DIY 压缩包</div>
+          <div class="qrow"><div class="qbtn"><svg><use href="#i-up"/></svg>导入</div><div class="qbtn"><svg><use href="#i-down"/></svg>导出</div></div></div>
+        <div class="qblock"><div class="lbl">卡组库压缩包</div>
+          <div class="qrow"><div class="qbtn"><svg><use href="#i-up"/></svg>导入</div><div class="qbtn"><svg><use href="#i-down"/></svg>导出</div></div></div>
+        <div class="nav">
+          <div class="navbtn"><svg><use href="#i-card"/></svg>卡牌库</div>
+          <div class="navbtn"><svg><use href="#i-deck"/></svg>卡组库</div>
+          <div class="navbtn"><svg><use href="#i-board"/></svg>卡牌测评白板</div>
+          <div class="navbtn on"><svg><use href="#i-chart"/></svg>卡组数据分析</div>
+          <div class="navbtn"><svg><use href="#i-diy"/></svg>DIY 编辑器</div>
+        </div>
+        <div class="spacer"></div>
+        <div class="navbtn"><svg><use href="#i-set"/></svg>设置</div>
+      </div>
+      <div class="main">
+        <div class="deckpanel">
+          <div class="dp-head"><b>卫国战争</b><span class="pill">40</span><span class="tiny" style="margin-left:auto">苏联 / 美国</span></div>
+          <div class="dp-list">
+            <div class="drow on"><span class="c">6</span><img src="assets/nations/sov_k.png" alt=""><span class="n">T-34-85 1945</span><span class="q">×1</span></div>
+            <div class="drow"><span class="c">6</span><img src="assets/nations/sov_k.png" alt=""><span class="n">近卫空降第 6 团</span><span class="q">×1</span></div>
+            <div class="drow"><span class="c">7</span><img src="assets/nations/sov_k.png" alt=""><span class="n">战略重心</span><span class="q">×1</span></div>
+            <div class="drow"><span class="c">7</span><img src="assets/nations/usa_k.png" alt=""><span class="n">反潜巡逻</span><span class="q">×3</span></div>
+            <div class="drow"><span class="c">6</span><img src="assets/nations/sov_k.png" alt=""><span class="n">KV-1 1939</span><span class="q">×1</span></div>
+            <div class="drow"><span class="c">2</span><img src="assets/nations/sov_k.png" alt=""><span class="n">布良斯克游击队</span><span class="q">×2</span></div>
+            <div class="drow"><span class="c">8</span><img src="assets/nations/sov_k.png" alt=""><span class="n">拖拉机厂</span><span class="q">×1</span></div>
+            <div class="drow"><span class="c">8</span><img src="assets/nations/sov_k.png" alt=""><span class="n">修道院行动</span><span class="q">×1</span></div>
+            <div class="drow"><span class="c">9</span><img src="assets/nations/sov_k.png" alt=""><span class="n">方面军</span><span class="q">×1</span></div>
+            <div class="drow"><span class="c">10</span><img src="assets/nations/sov_k.png" alt=""><span class="n">小国成员</span><span class="q">×1</span></div>
+            <div class="drow"><span class="c">6</span><img src="assets/nations/sov_k.png" alt=""><span class="n">游击队</span><span class="q">×2</span></div>
+            <div class="drow"><span class="c">6</span><img src="assets/nations/sov_k.png" alt=""><span class="n">KV-1 1941</span><span class="q">×1</span></div>
+            <div class="drow"><span class="c">4</span><img src="assets/nations/sov_k.png" alt=""><span class="n">…</span><span class="q">×1</span></div>
+          </div>
+          <div class="deckfoot">
+            <div class="clear"><svg><use href="#i-trash"/></svg>清空导入<span class="tiny" style="margin-left:6px">清除卡组与参数</span></div>
+            <div class="tiny" style="text-align:center">清空后可重新从卡组库导入</div>
+          </div>
+        </div>
+        <div class="params">
+          <div class="pgroup">
+            <div class="pt">1 模型输入<span class="v">来自卡组</span></div>
+            <div class="prow"><div class="lbl">总张数 M</div><div class="numedit"><div class="stepb">−1</div><div class="stepb">−.1</div><div class="track"><div class="fill" style="width:80%"></div><div class="knob" style="left:78%"></div></div><div class="stepb">+.1</div><div class="stepb">+1</div><div class="numbox">40.00</div></div></div>
+            <div class="prow"><div class="lbl">目标种类 n</div><div class="numedit"><div class="stepb">−1</div><div class="stepb">−.1</div><div class="track"><div class="fill" style="width:33%"></div><div class="knob" style="left:31%"></div></div><div class="stepb">+.1</div><div class="stepb">+1</div><div class="numbox">3.00</div></div></div>
+            <div class="prow"><div class="lbl">起手 先/后</div><div class="numedit"><div class="stepb">−1</div><div class="track"><div class="fill" style="width:40%"></div><div class="knob" style="left:38%"></div></div><div class="stepb">+1</div><div class="numbox" style="width:80px;flex:0 0 80px">4.00 / 4.00</div></div></div>
+          </div>
+          <div class="pgroup">
+            <div class="pt">2 起手与调度<span class="v">点卡设置</span></div>
+            <div class="prow"><div class="lbl">T-34-85 y₁<span>6 费</span></div><div class="numedit"><div class="stepb">−1</div><div class="stepb">−.1</div><div class="track"><div class="fill" style="width:25%"></div><div class="knob" style="left:23%"></div></div><div class="stepb">+.1</div><div class="stepb">+1</div><div class="numbox">1.00</div></div></div>
+            <div class="prow"><div class="lbl">阈值 c₁</div><div class="numedit"><div class="stepb">−1</div><div class="stepb">−.1</div><div class="track"><div class="fill" style="width:50%"></div><div class="knob" style="left:48%"></div></div><div class="stepb">+.1</div><div class="stepb">+1</div><div class="numbox">1.00</div></div></div>
+            <div class="prow"><div class="lbl">反潜巡逻 y₂</div><div class="numedit"><div class="stepb">−1</div><div class="stepb">−.1</div><div class="track"><div class="fill" style="width:75%"></div><div class="knob" style="left:73%"></div></div><div class="stepb">+.1</div><div class="stepb">+1</div><div class="numbox">3.00</div></div></div>
+            <div class="prow"><div class="lbl">战略重心 y₃</div><div class="numedit"><div class="stepb">−1</div><div class="stepb">−.1</div><div class="track"><div class="fill" style="width:25%"></div><div class="knob" style="left:23%"></div></div><div class="stepb">+.1</div><div class="stepb">+1</div><div class="numbox">1.00</div></div></div>
+          </div>
+          <div class="pgroup">
+            <div class="pt">3 时间轴与指标<span class="v">关键回合 t*=4</span></div>
+            <div class="prow"><div class="lbl">抽牌速度 k</div><div class="numedit"><div class="stepb">−1</div><div class="track"><div class="fill" style="width:10%"></div><div class="knob" style="left:8%"></div></div><div class="stepb">+1</div><div class="numbox">1.00</div></div></div>
+            <div class="prow"><div class="lbl">关键回合 t*</div><div class="numedit"><div class="stepb">−1</div><div class="track"><div class="fill" style="width:28%"></div><div class="knob" style="left:26%"></div></div><div class="stepb">+1</div><div class="numbox">4.00</div></div></div>
+            <div class="prow"><div class="lbl">分位 q</div><div class="numedit"><div class="stepb">−1</div><div class="track"><div class="fill" style="width:90%"></div><div class="knob" style="left:88%"></div></div><div class="stepb">+1</div><div class="numbox">90.00%</div></div></div>
+            <div class="prow"><div class="lbl">开局额外 b</div><div class="numedit"><div class="stepb">−1</div><div class="track"><div class="fill" style="width:2%"></div><div class="knob" style="left:1%"></div></div><div class="stepb">+1</div><div class="numbox">0.00</div></div></div>
+          </div>
+          <div class="pgroup">
+            <div class="pt">4 模式扩展<span class="v">默认关闭</span></div>
+            <div class="seg"><span class="chip">检索 关</span><span class="chip on">单路线</span><span class="chip">多路线</span></div>
+            <div class="tiny">概率一律百分比、两位小数；滑块两侧支持 ±1 / ±0.1。</div>
+          </div>
+          <div class="kpi" style="grid-template-columns:repeat(4,1fr)">
+            <div class="k"><b>4.62</b><span>E[D] 回合</span></div>
+            <div class="k"><b>48.0%</b><span>S₄ 达标</span></div>
+            <div class="k"><b>6.8%</b><span>CV 稳定</span></div>
+            <div class="k"><b>0.71</b><span>η*抽牌</span></div>
+          </div>
+        </div>
+        <div class="charts">
+          <div class="ch-head"><svg style="width:12px;height:12px"><use href="#i-chart"/></svg>图表 · 6 张 · 点击放大<span class="pill">横轴为回合时画 x=t 竖线</span><div class="toolbar"><div class="minibtn">先手</div><div class="minibtn">对照后手</div></div></div>
+          <div class="chartgrid">
+            <div class="chartcard zoom"><div class="ct">达标概率 S_t （先手）<span class="u">%</span></div><svg class="c-line" data-vals="0,6,19,34,48,60,70,78,85,90,94,97,99,100" data-mark="4"></svg></div>
+            <div class="chartcard"><div class="ct">恰好达标 f_t<span class="u">%</span></div><svg class="c-bar" data-vals="6,13,15,14,12,10,8,7,5,4,3,2,1"></svg></div>
+            <div class="chartcard"><div class="ct">条件达标率 h_t<span class="u">%</span></div><svg class="c-line" data-vals="6,14,19,21,22,22,23,25,29,33,40,55,100"></svg></div>
+            <div class="chartcard"><div class="ct">条件剩余回合 R_t<span class="u">t</span></div><svg class="c-line" data-vals="100,72,55,42,33,26,21,17,14,12,10,9,8"></svg></div>
+            <div class="chartcard"><div class="ct">阈值瓶颈贡献 β_i<span class="u">%</span></div><svg class="c-bars" data-vals="56,29,15" data-labels="T-34-85,反潜巡逻,战略重心"></svg></div>
+            <div class="chartcard" style="border:1px dashed var(--accent);background:var(--accent-soft)">
+              <div class="ct">点击任意图表 → 放大预览<span class="u">示例</span></div>
+              <svg class="c-line" data-vals="0,6,19,34,48,60,70,78,85,90,94,97,99,100" data-mark="4"></svg>
+              <div class="tiny" style="margin-top:2px">放大页保留参数，并画竖线 x = t* = 4；S₄ = 48.00%</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= P-08 DIY 编辑器 ================= -->
+<section class="shot">
+  <p class="cap"><b>DIY 编辑器</b><span class="num">P-08</span><span class="note">国家图标保留原版（不单色化）；其余数值仍在左面板</span></p>
+  <div class="app">
+    <div class="topbar">
+      <div class="iconbtn"><svg><use href="#i-panel"/></svg></div>
+      <div class="status"><span class="dot"></span>DIY · 导入码 <b>202611280901ST</b> · 本地保存</div>
+      <div class="stats"><div class="stat"><b>12</b><span>DIY 卡牌</span></div><div class="stat"><b>1000×1404</b><span>画布</span></div></div>
+    </div>
+    <div class="shell">
+      <div class="quick">
+        <div class="qblock"><div class="lbl">DIY 压缩包</div>
+          <div class="qrow"><div class="qbtn"><svg><use href="#i-up"/></svg>导入</div><div class="qbtn"><svg><use href="#i-down"/></svg>导出</div></div></div>
+        <div class="qblock"><div class="lbl">卡组库压缩包</div>
+          <div class="qrow"><div class="qbtn"><svg><use href="#i-up"/></svg>导入</div><div class="qbtn"><svg><use href="#i-down"/></svg>导出</div></div></div>
+        <div class="nav">
+          <div class="navbtn"><svg><use href="#i-card"/></svg>卡牌库</div>
+          <div class="navbtn"><svg><use href="#i-deck"/></svg>卡组库</div>
+          <div class="navbtn"><svg><use href="#i-board"/></svg>卡牌测评白板</div>
+          <div class="navbtn"><svg><use href="#i-chart"/></svg>卡组数据分析</div>
+          <div class="navbtn on"><svg><use href="#i-diy"/></svg>DIY 编辑器</div>
+        </div>
+        <div class="spacer"></div>
+        <div class="navbtn"><svg><use href="#i-set"/></svg>设置</div>
+      </div>
+      <div class="main">
+        <div class="diy-left">
+          <div class="seg" style="gap:3px"><span class="chip on" style="flex:1;justify-content:center">单位</span><span class="chip" style="flex:1;justify-content:center">指令</span><span class="chip" style="flex:1;justify-content:center">总部</span><span class="chip" style="flex:1;justify-content:center">闪卡</span></div>
+          <div class="pgroup">
+            <div class="pt">数值调整<span class="v">左面板</span></div>
+            <div class="prow"><div class="lbl">费用</div><div class="numedit"><div class="stepb">−1</div><div class="stepb">−.1</div><div class="track"><div class="fill" style="width:55%"></div><div class="knob" style="left:53%"></div></div><div class="stepb">+.1</div><div class="stepb">+1</div><div class="numbox">6.00</div></div></div>
+            <div class="prow"><div class="lbl">行动费用</div><div class="numedit"><div class="stepb">−1</div><div class="stepb">−.1</div><div class="track"><div class="fill" style="width:20%"></div><div class="knob" style="left:18%"></div></div><div class="stepb">+.1</div><div class="stepb">+1</div><div class="numbox">2.00</div></div></div>
+            <div class="prow"><div class="lbl">攻击</div><div class="numedit"><div class="stepb">−1</div><div class="stepb">−.1</div><div class="track"><div class="fill" style="width:60%"></div><div class="knob" style="left:58%"></div></div><div class="stepb">+.1</div><div class="stepb">+1</div><div class="numbox">6.00</div></div></div>
+            <div class="prow"><div class="lbl">防御</div><div class="numedit"><div class="stepb">−1</div><div class="stepb">−.1</div><div class="track"><div class="fill" style="width:50%"></div><div class="knob" style="left:48%"></div></div><div class="stepb">+.1</div><div class="stepb">+1</div><div class="numbox">5.00</div></div></div>
+          </div>
+          <div class="pgroup">
+            <div class="pt">位置与符号</div>
+            <div class="prow"><div class="lbl">水平偏移 dx</div><div class="numedit"><div class="stepb">−1</div><div class="track"><div class="fill" style="width:50%"></div><div class="knob" style="left:48%"></div></div><div class="stepb">+1</div><div class="numbox">0.00</div></div></div>
+            <div class="prow"><div class="lbl">竖直偏移 dy</div><div class="numedit"><div class="stepb">−1</div><div class="track"><div class="fill" style="width:50%"></div><div class="knob" style="left:48%"></div></div><div class="stepb">+1</div><div class="numbox">0.00</div></div></div>
+            <div class="prow"><div class="lbl">符号高度</div><div class="numedit"><div class="stepb">−1</div><div class="track"><div class="fill" style="width:50%"></div><div class="knob" style="left:48%"></div></div><div class="stepb">+1</div><div class="numbox">1.00</div></div></div>
+            <div class="prow"><div class="lbl">整体高度</div><div class="numedit"><div class="stepb">−1</div><div class="track"><div class="fill" style="width:50%"></div><div class="knob" style="left:48%"></div></div><div class="stepb">+1</div><div class="numbox">1.00</div></div></div>
+          </div>
+          <div class="pgroup">
+            <div class="pt">稀有度 · 词条</div>
+            <div class="seg"><span class="chip">铁</span><span class="chip">铜</span><span class="chip">银</span><span class="chip on">金</span></div>
+            <div class="chips"><span class="chip on">闪击</span><span class="chip">守护</span><span class="chip on">冲击</span><span class="chip">烟幕</span><span class="chip">重甲 1</span><span class="chip">+ 词条</span></div>
+          </div>
+          <div class="pgroup">
+            <div class="pt">正文与标签</div>
+            <div class="note-body" style="min-height:38px;font-size:10px">闪击。冲击。重甲 1。部署：抽 1 张牌。</div>
+            <div class="seg2" style="margin-top:2px"><span class="on">触发 · 部署</span><span class="on">效果 · 抽牌</span><span>目标 · 无</span></div>
+          </div>
+          <div class="pgroup" style="border-bottom:0">
+            <div class="prow"><div class="lbl">可构筑</div><div class="seg" style="flex:1"><span class="chip on" style="flex:1;justify-content:center">是</span><span class="chip" style="flex:1;justify-content:center">否</span></div></div>
+            <div class="prow"><div class="lbl">卡号 #:</div><div class="seg" style="flex:1"><span class="chip on" style="flex:1;justify-content:center">显示</span><span class="chip" style="flex:1;justify-content:center">隐藏</span></div></div>
+          </div>
+        </div>
+        <div class="diy-mid">
+          <div class="diy-card">
+            <img class="frame" src="assets/frames/unit.png" alt="">
+            <img class="art" src="assets/art/art_t34.png" alt="">
+            <div class="cst">6</div>
+            <div class="atk">6</div>
+            <div class="hp">5</div>
+            <div class="cnm">T-34-76 1942</div>
+            <div class="ctxt">闪击。冲击。重甲 1。<br>部署：抽 1 张牌。</div>
+            <div class="badge2" style="width:34px;height:34px;background:rgba(255,255,255,.10)"><img src="assets/nations/sov_w.png" alt=""></div>
+          </div>
+          <div class="cvhint" style="left:14px;bottom:14px"><span>画布</span><span class="mono">1000 × 1404</span><span class="pill gold">国家图标保留原版</span></div>
+          <div style="position:absolute;right:14px;bottom:14px;display:flex;gap:6px"><div class="minibtn">适应窗口</div><div class="minibtn">100%</div><div class="minibtn">200%</div></div>
+        </div>
+        <div class="diy-right">
+          <div class="panel-h" style="padding-left:0">导入码 · 自动生成<span class="pill gold">唯一</span></div>
+          <div class="codebox"><svg style="width:12px;height:12px"><use href="#i-clip"/></svg><b>202611280901ST</b><span style="margin-left:auto;font-size:9px">复制</span></div>
+          <div class="tiny">系统时钟 YYYYMMDDHHmm + 2 位随机字母数字；导入压缩包时自动识别重复并改号。</div>
+          <div class="hr"></div>
+          <div class="panel-h" style="padding-left:0">卡牌信息</div>
+          <div class="small">名称 · T-34-76 1942</div>
+          <div class="small">国家 · 苏联 <span class="tiny" style="margin-left:auto">自定义国家 +</span></div>
+          <div class="small">套装 · 军团</div>
+          <div class="small">卡组代码段 · |DIY| 16 字符码</div>
+          <div class="panel-h" style="padding-left:0;margin-top:2px">国家 · 原版图标<span class="pill">不单色化</span></div>
+          <div class="nationstrip">
+            <img src="assets/nations/ger_k.png" alt="">
+            <img src="assets/nations/eng_k.png" alt="">
+            <img src="assets/nations/jap_k.png" alt="">
+            <img class="ns-on" src="assets/nations/sov_k.png" alt="">
+            <img src="assets/nations/usa_k.png" alt="">
+            <img src="assets/nations/fra_k.png" alt="">
+            <img src="assets/nations/ita_k.png" alt="">
+            <img src="assets/nations/pol_k.png" alt="">
+            <img src="assets/nations/fin_k.png" alt="">
+          </div>
+          <div class="hr"></div>
+          <div class="panel-h" style="padding-left:0">DIY 库<span class="pill">12</span></div>
+          <div class="diy-list">
+            <div class="diyrow"><img src="assets/thumbs/t3485.jpg" alt=""><span class="cn">T-34-76 1942</span><span class="cc">202611280901ST</span></div>
+            <div class="diyrow"><img src="assets/thumbs/gvd6.jpg" alt=""><span class="cn">近卫空降 1943</span><span class="cc">202611271844KA</span></div>
+            <div class="diyrow"><img src="assets/thumbs/fqxl.jpg" alt=""><span class="cn">反潜巡逻 · 改</span><span class="cc">202611251022B7</span></div>
+          </div>
+          <div class="mt"></div>
+          <div class="btnrow"><div class="btn">导出 PNG</div><div class="btn gold">保存到库</div></div>
+          <div class="btn dark wide" style="height:32px"><svg style="width:12px;height:12px"><use href="#i-export"/></svg>打包导出 DIY zip</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= P-09 设置 ================= -->
+<section class="shot">
+  <p class="cap"><b>设置</b><span class="num">P-09</span><span class="note">主题 / 顶栏数据 / 快捷栏 / 删除确认 / 导出默认 / DIY 上限 / 备份</span></p>
+  <div class="app">
+    <div class="topbar">
+      <div class="iconbtn"><svg><use href="#i-panel"/></svg></div>
+      <div class="status"><span class="dot"></span>设置已保存 · 主题「暖白墨金」</div>
+      <div class="stats"><div class="stat"><b>6</b><span>主题</span></div><div class="stat"><b>12</b><span>DIY 卡牌</span></div></div>
+    </div>
+    <div class="shell">
+      <div class="quick">
+        <div class="qblock"><div class="lbl">DIY 压缩包</div>
+          <div class="qrow"><div class="qbtn"><svg><use href="#i-up"/></svg>导入</div><div class="qbtn"><svg><use href="#i-down"/></svg>导出</div></div></div>
+        <div class="qblock"><div class="lbl">卡组库压缩包</div>
+          <div class="qrow"><div class="qbtn"><svg><use href="#i-up"/></svg>导入</div><div class="qbtn"><svg><use href="#i-down"/></svg>导出</div></div></div>
+        <div class="nav">
+          <div class="navbtn"><svg><use href="#i-card"/></svg>卡牌库</div>
+          <div class="navbtn"><svg><use href="#i-deck"/></svg>卡组库</div>
+          <div class="navbtn"><svg><use href="#i-board"/></svg>卡牌测评白板</div>
+          <div class="navbtn"><svg><use href="#i-chart"/></svg>卡组数据分析</div>
+          <div class="navbtn"><svg><use href="#i-diy"/></svg>DIY 编辑器</div>
+        </div>
+        <div class="spacer"></div>
+        <div class="navbtn on"><svg><use href="#i-set"/></svg>设置</div>
+      </div>
+      <div class="main" style="flex-direction:column">
+        <div class="hdline"><h2>设置</h2><span class="crumb">全部本地生效 · 无网络请求</span><div class="toolbar"><div class="minibtn">恢复默认</div></div></div>
+        <div class="settings">
+          <div class="scard">
+            <h4><svg style="width:13px;height:13px"><use href="#i-image"/></svg>主题<span class="tag">6 套 · 取消自定义背景</span></h4>
+            <div class="themes">
+              <div class="theme on"><div class="prev"><i style="background:#F4F1EA"></i><i style="background:#FFFFFF"></i><i style="background:#A8813A"></i></div><div class="tn">暖白墨金</div></div>
+              <div class="theme"><div class="prev"><i style="background:#12140F"></i><i style="background:#1A1C16"></i><i style="background:#C9A24D"></i></div><div class="tn">墨黑鎏金</div></div>
+              <div class="theme"><div class="prev"><i style="background:#0E1620"></i><i style="background:#16222E"></i><i style="background:#4E8FA3"></i></div><div class="tn">深海青</div></div>
+              <div class="theme"><div class="prev"><i style="background:#101A15"></i><i style="background:#17241D"></i><i style="background:#4F9B78"></i></div><div class="tn">松石绿</div></div>
+              <div class="theme"><div class="prev"><i style="background:#1A1113"></i><i style="background:#241619"></i><i style="background:#B4736A"></i></div><div class="tn">酒红灰</div></div>
+              <div class="theme"><div class="prev"><i style="background:#F5EFE3"></i><i style="background:#FFFDF7"></i><i style="background:#8C6B34"></i></div><div class="tn">沙金棕</div></div>
+            </div>
+            <div class="tiny">模式按钮颜色 = 主题的浅色角色 → 过渡 → 深色角色（对应配置里的白 / 过渡 / 黑）。</div>
+          </div>
+          <div class="scard">
+            <h4><svg style="width:13px;height:13px"><use href="#i-panel"/></svg>顶栏与快捷栏<span class="tag">布局</span></h4>
+            <div class="setrow">顶栏数据 1<div class="r"><span class="cbx on">✓</span>总卡牌数</div></div>
+            <div class="setrow">顶栏数据 2<div class="r"><span class="cbx on">✓</span>DIY 卡牌数</div></div>
+            <div class="setrow">顶栏数据 3<div class="r"><span class="cbx"></span>卡组数</div></div>
+            <div class="setrow">顶栏数据 4<div class="r"><span class="cbx"></span>白板数</div></div>
+            <div class="hr"></div>
+            <div class="setrow">快捷栏宽度<div class="r"><div style="width:96px"><div class="track"><div class="fill" style="width:52%"></div><div class="knob" style="left:50%"></div></div></div><span class="mono">196.00</span></div></div>
+            <div class="setrow">隐藏快捷栏<div class="r"><span class="switch off"></span></div></div>
+            <div class="setrow">顶栏默认收起<div class="r"><span class="switch off"></span></div></div>
+          </div>
+          <div class="scard">
+            <h4><svg style="width:13px;height:13px"><use href="#i-export"/></svg>导出与删除<span class="tag">默认行为</span></h4>
+            <div class="setrow">卡组导出默认</div>
+            <div class="seg2"><span class="on">仅代码</span><span>图片</span><span>两者</span></div>
+            <div class="setrow">删除卡组前确认<div class="r"><span class="switch"></span></div></div>
+            <div class="setrow">删除卡牌/便签前确认<div class="r"><span class="switch"></span></div></div>
+            <div class="setrow">导出图片规格<div class="r"><span class="pill">4×10 · 费用降序</span></div></div>
+            <div class="tiny">官方卡组固定 4 行 × 10 列；DIY 卡组每行 10 个。</div>
+          </div>
+          <div class="scard">
+            <h4><svg style="width:13px;height:13px"><use href="#i-diy"/></svg>DIY 上限<span class="tag">仅 DIY 模式</span></h4>
+            <div class="setrow">主国上限<div class="r"><div class="numedit" style="width:150px"><div class="stepb">−1</div><div class="track"><div class="fill" style="width:70%"></div><div class="knob" style="left:68%"></div></div><div class="stepb">+1</div><div class="numbox">28.00</div></div></div></div>
+            <div class="setrow">盟国上限<div class="r"><div class="numedit" style="width:150px"><div class="stepb">−1</div><div class="track"><div class="fill" style="width:30%"></div><div class="knob" style="left:28%"></div></div><div class="stepb">+1</div><div class="numbox">12.00</div></div></div></div>
+            <div class="setrow">盟国金卡限制<div class="r"><span class="switch"></span></div></div>
+            <div class="tiny">官方模式始终 40 张（39 + HQ）、盟国 ≤12、盟国无金卡。</div>
+          </div>
+          <div class="scard">
+            <h4><svg style="width:13px;height:13px"><use href="#i-data"/></svg>数据与备份<span class="tag">本地</span></h4>
+            <div class="pathbox">D:\桌面\卡兹陆\卡牌数据库\05_KARDS 工作台\data\user.db</div>
+            <div class="btnrow"><div class="btn">导出备份</div><div class="btn">从备份恢复</div></div>
+            <div class="setrow">回收站<div class="r"><span class="pill">1 项</span><span class="pill">清空</span></div></div>
+            <div class="setrow">完全本地<div class="r"><span class="pill gold">已确认 · 0 请求</span></div></div>
+          </div>
+          <div class="scard">
+            <h4><svg style="width:13px;height:13px"><use href="#i-set"/></svg>关于<span class="tag">v0.2</span></h4>
+            <div class="about">卡兹大陆 0.2 · 本地卡组工作台<br>官方库 v54 · 1646 卡 · 15 总部<br>数据只读：04_导出 / 02_卡牌图片库<br>用户数据：data/user.db<br>Python 标准库 + 本地静态前端</div>
+            <div class="setrow">检查数据完整性<div class="r"><span class="pill">通过</span></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+</div>
+<script>
+(function(){
+  var ACC='#A8813A', INK='#1B1D19', GRID='#E9E5D8', TXT='#9B9F93', MARK='#A33B33';
+  function pts(vals, W, H, padL, padR, padT, padB, maxV){
+    var n = vals.length, mx = maxV || Math.max.apply(null, vals) || 1;
+    var out = [];
+    for (var i=0;i<n;i++){
+      var x = padL + (n===1?0:(i/(n-1))*(W-padL-padR));
+      var y = padT + (1 - vals[i]/mx)*(H-padT-padB);
+      out.push([x,y]);
+    }
+    return out;
+  }
+  function frame(W,H,padL,padR,padT,padB){
+    var s = '';
+    for (var g=0; g<=3; g++){
+      var yy = padT + g*(H-padT-padB)/3;
+      s += '<line x1="'+padL+'" y1="'+yy+'" x2="'+(W-padR)+'" y2="'+yy+'" stroke="'+GRID+'" stroke-width="1" stroke-dasharray="3 3"/>';
+    }
+    s += '<line x1="'+padL+'" y1="'+(H-padB)+'" x2="'+(W-padR)+'" y2="'+(H-padB)+'" stroke="'+GRID+'"/>';
+    return s;
+  }
+  function lineChart(svg){
+    var vals = svg.getAttribute('data-vals').split(',').map(Number);
+    var mark = parseInt(svg.getAttribute('data-mark')||'0',10);
+    var W = parseInt(svg.getAttribute('width')||'240',10), H = parseInt(svg.getAttribute('height')||'150',10);
+    var big = svg.classList.contains('c-big');
+    W = big?640:240; H = big?230:150;
+    var padL=22,padR=8,padT=10,padB=18;
+    var p = pts(vals, W, H, padL, padR, padT, padB, 100);
+    var d = p.map(function(q,i){return (i?'L':'M')+q[0].toFixed(1)+' '+q[1].toFixed(1);}).join(' ');
+    var area = d + ' L'+p[p.length-1][0].toFixed(1)+' '+(H-padB)+' L'+p[0][0].toFixed(1)+' '+(H-padB)+' Z';
+    var s = '<svg viewBox="0 0 '+W+' '+H+'" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">';
+    s += frame(W,H,padL,padR,padT,padB);
+    s += '<path d="'+area+'" fill="'+ACC+'" opacity="0.10"/>';
+    s += '<path d="'+d+'" fill="none" stroke="'+ACC+'" stroke-width="'+(big?2.2:1.9)+'" stroke-linejoin="round" stroke-linecap="round"/>';
+    p.forEach(function(q,i){ if(i%1===0) s += '<circle cx="'+q[0].toFixed(1)+'" cy="'+q[1].toFixed(1)+'" r="'+(big?2.6:1.8)+'" fill="#fff" stroke="'+ACC+'" stroke-width="1.4"/>'; });
+    if(mark>0 && mark<=vals.length){
+      var mx = p[mark-1][0], my = p[mark-1][1];
+      s += '<line x1="'+mx.toFixed(1)+'" y1="'+padT+'" x2="'+mx.toFixed(1)+'" y2="'+(H-padB)+'" stroke="'+MARK+'" stroke-width="'+(big?1.6:1.3)+'" stroke-dasharray="4 3"/>';
+      s += '<circle cx="'+mx.toFixed(1)+'" cy="'+my.toFixed(1)+'" r="'+(big?4:2.8)+'" fill="'+MARK+'"/>';
+      s += '<text x="'+(mx+4).toFixed(1)+'" y="'+(padT+12)+'" fill="'+MARK+'" font-size="'+(big?12:8)+'" font-family="ui-monospace,Consolas,monospace">x=t='+mark+'</text>';
+    }
+    var labels = big?[1,2,4,6,8,10,12,14]:[1,4,8,12,14];
+    labels.forEach(function(t){
+      if(t>vals.length) return;
+      var q = p[t-1];
+      s += '<text x="'+q[0].toFixed(1)+'" y="'+(H-4)+'" fill="'+TXT+'" font-size="'+(big?10:7.5)+'" text-anchor="middle" font-family="ui-monospace,Consolas,monospace">'+t+'</text>';
+    });
+    s += '<text x="2" y="'+(padT+8)+'" fill="'+TXT+'" font-size="'+(big?10:7)+'" font-family="ui-monospace,Consolas,monospace">100%</text>';
+    s += '<text x="2" y="'+(H-padB-2)+'" fill="'+TXT+'" font-size="'+(big?10:7)+'" font-family="ui-monospace,Consolas,monospace">0</text>';
+    s += '</svg>';
+    svg.innerHTML = s;
+  }
+  function barChart(svg, thin){
+    var vals = svg.getAttribute('data-vals').split(',').map(Number);
+    var W=240,H=150,padL=20,padR=6,padT=8,padB=16;
+    var mx = Math.max.apply(null, vals)||1, n=vals.length;
+    var bw = (W-padL-padR)/n;
+    var s = '<svg viewBox="0 0 '+W+' '+H+'" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">';
+    s += frame(W,H,padL,padR,padT,padB);
+    vals.forEach(function(v,i){
+      var h = (v/mx)*(H-padT-padB);
+      var x = padL + i*bw + bw*0.18, w = bw*0.64;
+      var y = H-padB-h;
+      s += '<rect x="'+x.toFixed(1)+'" y="'+y.toFixed(1)+'" width="'+w.toFixed(1)+'" height="'+h.toFixed(1)+'" rx="1.5" fill="'+ACC+'" opacity="'+(i===0?0.95:0.62)+'"/>';
+      if(!thin) s += '<text x="'+(x+w/2).toFixed(1)+'" y="'+(H-4)+'" fill="'+TXT+'" font-size="7" text-anchor="middle" font-family="ui-monospace,Consolas,monospace">'+(i+1)+'</text>';
+    });
+    s += '</svg>';
+    svg.innerHTML = s;
+  }
+  function labelBars(svg){
+    var vals = svg.getAttribute('data-vals').split(',').map(Number);
+    var labels = (svg.getAttribute('data-labels')||'').split(',');
+    var W=240,H=150,padL=8,padR=8,padT=12,padB=30;
+    var mx = Math.max.apply(null, vals)||1, n=vals.length;
+    var bh = (H-padT-padB)/n;
+    var s = '<svg viewBox="0 0 '+W+' '+H+'" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">';
+    vals.forEach(function(v,i){
+      var w = (v/mx)*(W-padL-padR-40);
+      var y = padT + i*bh + bh*0.18, h = bh*0.5;
+      s += '<rect x="'+padL+'" y="'+y.toFixed(1)+'" width="'+w.toFixed(1)+'" height="'+h.toFixed(1)+'" rx="2" fill="'+ACC+'" opacity="'+(i===0?.95:.55)+'"/>';
+      s += '<text x="'+(padL+2)+'" y="'+(y+h-2).toFixed(1)+'" fill="#fff" font-size="7" font-family="ui-monospace,Consolas,monospace">'+v+'%</text>';
+      s += '<text x="'+(padL+w+5).toFixed(1)+'" y="'+(y+h-2).toFixed(1)+'" fill="'+TXT+'" font-size="7">'+(labels[i]||('#'+(i+1)))+'</text>';
+    });
+    s += '</svg>';
+    svg.innerHTML = s;
+  }
+  document.querySelectorAll('svg.c-line, svg.c-big').forEach(lineChart);
+  document.querySelectorAll('svg.c-bar').forEach(function(el){barChart(el);});
+  document.querySelectorAll('svg.c-bars').forEach(labelBars);
+})();
+</script>
+</body>
+</html>
