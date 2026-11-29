@@ -125,6 +125,22 @@ def check_data():
     record("04_导出/cards.jsonl 行数", len(rows) == EXPECT["cards"], "实际 %d" % len(rows))
     record("04_导出/cards.jsonl 含 pool/tagSource 字段", "pool" in rows[0] and "tagSource" in rows[0])
 
+    # 索引是 04_导出 的派生品：字段值必须一致，否则 AI 读到的是旧数据（B-29 费用 15 就曾这样漏过）
+    by_id = {r["id"]: r for r in rows}
+    fields = ("name", "nation", "cost", "type", "category", "variant", "playable", "importCode")
+    mismatch = []
+    for c in cards:
+        src = by_id.get(c["id"])
+        if src is None:
+            mismatch.append((c["id"], "04_导出 缺该卡"))
+            continue
+        for f in fields:
+            if c.get(f) != src.get(f):
+                mismatch.append((c["id"], "%s: 索引=%r 导出=%r" % (f, c.get(f), src.get(f))))
+    record("索引与 04_导出 字段一致", not mismatch, "%d 处不一致" % len(mismatch))
+    for item in mismatch[:5]:
+        print("        %s %s" % item)
+
 
 def check_tests():
     print("\n[2/3] 软件层（unittest，cwd=%s）" % WB.name)

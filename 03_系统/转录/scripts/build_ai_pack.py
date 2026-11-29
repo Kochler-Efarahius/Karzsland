@@ -55,7 +55,7 @@ def main():
         "pools": ["活跃", "预备", "衍生", "中立", "DIY"],
         "nations": ["01德国", "02英国", "03日本", "04苏联", "05美国", "06法国", "07意大利",
                     "08波兰", "09芬兰", "10澳新", "11中立"],
-        "import_code": "2 字符；1 张衍生物为 1 字符；衍生物不可构筑",
+        "import_code": "可构筑卡 2 字符；衍生物不占卡组代码（实际 84/85 张衍生物为 2 字符，1 张为 1 字符）",
         "relation_types": ["衍生物", "老兵", "衍生"],
         "tag_fields": ["triggers", "effects", "targets", "tagSource"],
         "hq_fields": ["code", "nation", "name", "en", "defense", "image", "is_default", "source", "image_status", "note"],
