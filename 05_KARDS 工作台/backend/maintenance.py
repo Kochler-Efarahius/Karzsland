@@ -58,7 +58,11 @@ def restore_backup(name):
     finally:
         dst.close()
         src.close()
-    return {"ok": True, "restored": name, "safety": safety}
+    # 恢复的可能是旧 schema（v3/v4）：必须重新跑迁移，否则新表/新列全 500
+    store._initialized = False
+    store.init()
+    cards.refresh_diy()
+    return {"ok": True, "restored": name, "safety": safety, "version": store.health().get("version")}
 
 
 def _deleted(row, kind, name, subtitle=""):

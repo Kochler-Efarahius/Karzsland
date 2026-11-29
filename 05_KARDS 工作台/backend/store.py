@@ -14,7 +14,7 @@ from datetime import datetime
 
 import locations as loc
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 _WRITE_LOCK = threading.RLock()
 _INIT_LOCK = threading.Lock()
@@ -118,9 +118,10 @@ CREATE TABLE IF NOT EXISTS diy_cards (
   symbol_height REAL DEFAULT 1,
   overall_height REAL DEFAULT 1,
   art_scale REAL DEFAULT 1,
+  art_height REAL DEFAULT 1,
   layout_version INTEGER DEFAULT 2,
   name_size REAL DEFAULT 72,
-  name_color TEXT DEFAULT 'dark',
+  name_color TEXT DEFAULT 'light',
   name_dday INTEGER DEFAULT 1,
   name_latin_offset REAL DEFAULT 0,
   text_size REAL DEFAULT 62,
@@ -323,6 +324,7 @@ def init():
                 # v4：原版版式字段 + 模板预设表 + 旧卡统一迁移
                 _ensure_columns(conn, "diy_cards", [
                     ("layout_version", "INTEGER DEFAULT 0"),
+                    ("art_height", "REAL DEFAULT 1"),
                     ("name_size", "REAL DEFAULT 72"),
                     ("name_color", "TEXT DEFAULT 'dark'"),
                     ("name_dday", "INTEGER DEFAULT 1"),
@@ -362,18 +364,19 @@ def init():
                     d = dict(row)
                     def _pct(v):
                         try:
-                            return max(-100.0, min(100.0, (float(v) - 1.0) * 100.0))
+                            return round(max(-100.0, min(100.0, (float(v) - 1.0) * 100.0)), 4)
                         except (TypeError, ValueError):
                             return 0.0
                     sym = _pct(d.get("symbol_height"))
-                    ovh = _pct(d.get("overall_height"))
+                    try:
+                        art_h = max(0.2, min(3.0, float(d.get("overall_height") or 1)))
+                    except (TypeError, ValueError):
+                        art_h = 1.0
                     conn.execute(
-                        "UPDATE diy_cards SET symbol_height=?, overall_height=?, layout_version=2 WHERE id=?",
-                        (sym, ovh, d["id"]),
+                        "UPDATE diy_cards SET symbol_height=?, overall_height=0, art_height=?, layout_version=2 WHERE id=?",
+                        (sym, round(art_h, 4), d["id"]),
                     )
                     snap = dict(d)
-                    snap["symbol_height"] = sym
-                    snap["overall_height"] = ovh
                     conn.execute(
                         "INSERT OR IGNORE INTO diy_versions(id, card_id, version, fields_json, created_at) VALUES(?,?,?,?,?)",
                         (d["id"] + "-v0", d["id"], 0, json.dumps(snap, ensure_ascii=False), _now()),
@@ -387,6 +390,13 @@ def init():
                 _ensure_columns(conn, "diy_cards", [("flash_text", "TEXT DEFAULT 'white'")])
                 conn.execute(
                     "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (5, ?)",
+                    (_now(),),
+                )
+            if current < 6:
+                # v6：把旧 overall_height 的“插画纵向拉伸”拆到 art_height，overall_height 归 0（正文偏移）
+                _ensure_columns(conn, "diy_cards", [("art_height", "REAL DEFAULT 1")])
+                conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (6, ?)",
                     (_now(),),
                 )
             conn.commit()

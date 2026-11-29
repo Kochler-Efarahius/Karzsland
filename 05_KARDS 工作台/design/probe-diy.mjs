@@ -34,7 +34,7 @@ await sleep(1000);
 await evl("window.__kzM=(x0,y0,w,h,t0,t1,t2,tol)=>{const c=document.querySelector('#diyCanvas');const d=c.getContext('2d').getImageData(x0,y0,w,h).data;let n=0,minX=1e9,minY=1e9,maxX=-1,maxY=-1;for(let y=0;y<h;y++){for(let x=0;x<w;x++){const i=(y*w+x)*4;if(Math.abs(d[i]-t0)<=tol&&Math.abs(d[i+1]-t1)<=tol&&Math.abs(d[i+2]-t2)<=tol&&d[i+3]>200){n++;if(x<minX)minX=x;if(x>maxX)maxX=x;if(y<minY)minY=y;if(y>maxY)maxY=y;}}}return {n,minX:minX+x0,maxX:maxX+x0,minY:minY+y0,maxY:maxY+y0,cx:minX+x0+(maxX-minX)/2,cy:minY+y0+(maxY-minY)/2};};1");
 const measure=async(x0,y0,w,h,t,tol)=>evl("window.__kzM("+[x0,y0,w,h,t[0],t[1],t[2],tol].join(",")+")");
 // 区域收窄到 300–800：右侧 895 处的国家徽记颜色接近卡名色，会把外接框拉歪
-const nm=await measure(300,50,500,110,[59,58,64],12);
+const nm=await measure(300,50,500,110,[175,174,148],12);
 check("A1/A2 卡名居中于 (521,105)", nm.n>50&&Math.abs(nm.cx-521)<=2&&Math.abs(nm.cy-105)<=4, nm);
 // 费用数字：改一个数字，只有费用框内的像素会变 —— 用差分框定位，避开卡框同色干扰
 await evl("window.__kzSnap=document.querySelector('#diyCanvas').getContext('2d').getImageData(0,0,300,300).data.slice();1");

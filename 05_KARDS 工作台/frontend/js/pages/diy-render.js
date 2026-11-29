@@ -44,6 +44,13 @@ const ASCII_LATIN = /[a-zA-Z\d!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/;
 // 正文/词条分流：额外把中文标点算作拉丁侧的“Frank”候选（原版正则如此）
 const TEXT_LATIN = /[a-zA-Z\d!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?。，、；：？！“”‘’（）【】《》…～·]/;
 const CJK_RE = /[\u4e00-\u9fff]/;
+// 原版正文关键词表：命中串用 SiYuanHeiTiBold，非 # 分支也要加粗
+const KEYWORDS = ["部署：", "闪击", "烟幕", "守护", "山地", "伏击", "老兵", "动员", "情报", "重甲",
+  "流亡", "收缴", "奋战", "冲击", "隐蔽", "精英", "钳击"];
+function keywordLen(text, i) {
+  for (const k of KEYWORDS) if (text.startsWith(k, i)) return k.length;
+  return 0;
+}
 
 const CJK_BOLD = "SiYuanHeiTiBold";
 const CJK_NORMAL = "SiYuanHeiTiNormal";
@@ -83,9 +90,9 @@ function rgbText(value, fallback = "46,51,47") {
 }
 
 // 卡名：逐字混排；拉丁字体与中文不同，拉丁基线可下移
-function drawMixed(ctx, text, x, y, size, latinFamily, latinDy) {
+function drawMixed(ctx, text, x, y, size, latinFamily, latinDy, baseline) {
   let cx = x;
-  ctx.textBaseline = "middle";
+  ctx.textBaseline = baseline || "middle";
   for (const ch of String(text || "")) {
     const latin = ASCII_LATIN.test(ch);
     ctx.font = font(size, latin ? latinFamily : CJK_BOLD);
@@ -106,12 +113,22 @@ function measureMixed(ctx, text, size, latinFamily) {
 }
 
 // 正文标记：# 切换“粗体中文”；非 # 段按字符自动分流
-function markupStyles(text) {
+function markupStyles(text, custom) {
   const chars = [];
+  const s = String(text || "");
   let bold = false;
-  for (const ch of String(text || "")) {
-    if (ch === "#") { bold = !bold; continue; }
-    chars.push({ ch, style: bold ? 1 : (TEXT_LATIN.test(ch) ? 2 : 3) });
+  for (let i = 0; i < s.length;) {
+    const ch = s[i];
+    if (ch === "#" && custom) { bold = !bold; i++; continue; }
+    if (bold) { chars.push({ ch, style: 1 }); i++; continue; }
+    const n = keywordLen(s, i);
+    if (n) {
+      for (let j = 0; j < n; j++) chars.push({ ch: s[i + j], style: 1 });
+      i += n;
+      continue;
+    }
+    chars.push({ ch, style: TEXT_LATIN.test(ch) ? 2 : 3 });
+    i++;
   }
   return chars;
 }
@@ -126,10 +143,10 @@ function lineWidth(ctx, chars, size) {
 }
 
 // 856 宽折行；保留每行的起始字符下标，供 # 标记分段
-function wrapMarkup(ctx, text, size, max = 856) {
+function wrapMarkup(ctx, text, size, max = 856, custom = false) {
   const lines = [];
   for (const para of String(text || "").split("\n")) {
-    const chars = markupStyles(para);
+    const chars = markupStyles(para, custom);
     let cur = [];
     for (const c of chars) {
       const next = cur.concat([c]);
@@ -161,7 +178,7 @@ function drawText(ctx, text, opts) {
   if (!text) return;
   const size = opts.size || 62;
   const lineH = opts.lineH || size + 10;
-  const lines = wrapMarkup(ctx, text, size);
+  const lines = wrapMarkup(ctx, text, size, 856, !!opts.custom);
   lines.forEach((chars, i) => {
     const y = opts.y + i * lineH;
     const w = lineWidth(ctx, chars, size);
@@ -227,15 +244,16 @@ function plateSquare(ctx, cx, cy, size, radius) {
 
 function drawArt(ctx, s, imgs, w, h) {
   if (!imgs.art) return;
-  const ov = pctScale(s.overallHeight, 0);
   if (imgs.placeholder) {
-    const sc = Math.max(w / imgs.art.width, (h * ov) / imgs.art.height);
+    const sc = Math.max(w / imgs.art.width, h / imgs.art.height);
     const aw = imgs.art.width * sc, ah = imgs.art.height * sc;
     ctx.drawImage(imgs.art, w / 2 - aw / 2 + num(s.offsetX), h / 2 - ah / 2 + num(s.offsetY), aw, ah);
   } else {
     const asc = clamp(num(s.artScale, 1), 0.2, 3);
-    const aw = imgs.art.width * asc, ah = imgs.art.height * ov * asc;
-    ctx.drawImage(imgs.art, w / 2 - aw / 2 + num(s.offsetX), h / 2 - ah / 2 + num(s.offsetY), aw, ah);
+    const ahs = clamp(num(s.artHeight, 1), 0.2, 3);
+    const aw = imgs.art.width * asc, ah = imgs.art.height * ahs * asc;
+    // 原版三处都是中心 (500,600)，不是画布几何中心 702
+    ctx.drawImage(imgs.art, 500 - aw / 2 + num(s.offsetX), 600 - ah / 2 + num(s.offsetY), aw, ah);
   }
 }
 
@@ -276,14 +294,17 @@ function renderCommon(ctx, s, imgs) {
   if (imgs.frame) ctx.drawImage(imgs.frame, 0, 0, CW, CH);
 
   // 国标底色条
-  if (s.barShow) {
+  if (s.barShow && t === 1) {
     ctx.fillStyle = "rgb(" + rgbText(s.barRgb) + ")";
     ctx.fillRect(192, 28, 784, 154);
   }
 
-  // 国家徽记：中心 (895,105)，符号高度/偏移
-  if (s.showCountry !== false && imgs.country) {
-    const sym = pctScale(s.symbolHeight, 0);
+  // 顶部国标条：单位原尺寸 (192,25)，指令 (844,49)；关闭时退回徽记 (895,105)
+  if (s.showCountry !== false && imgs.barCountry) {
+    if (t === 1) ctx.drawImage(imgs.barCountry, 192, 25);
+    else ctx.drawImage(imgs.barCountry, 844, 49);
+  } else if (imgs.country) {
+    const sym = pctScale(s.symbolHeight, 0) * clamp(num(s.countryScale, 1), 0.2, 3);
     const w = imgs.country.width * sym, h = imgs.country.height * sym;
     ctx.drawImage(imgs.country, 895 - w / 2 + num(s.countryOffsetX), 105 - h / 2 + num(s.countryOffsetY), w, h);
   }
@@ -291,23 +312,24 @@ function renderCommon(ctx, s, imgs) {
   // 卡号 K：<10 在 (131,56)，>=10 在 (144,68)
   const cost = Math.round(num(s.cost));
   ctx.textBaseline = "top";
-  if (imgs.number) {
+  if (s.showNumber !== false && imgs.number) {
     if (cost < 10) ctx.drawImage(imgs.number, 131, 56);
     else ctx.drawImage(imgs.number, 144, 68);
   }
 
-  // 种类底板 + 图标（仅单位）
+  // 底部合成图：单位整张 660×179 @ (163,937)，指令取中格 90×90 @ (455,909)
+  const base = imgs.baseCategory || imgs.category;
   const cat = categoryImage(s, imgs);
-  if (t === 1) {
-    plateCircle(ctx, 212, 985, 70);
-    plateSquare(ctx, 500, 1032, 62, 16);
-    plateShield(ctx, 783, 985, 70);
-    if (s.showCategory !== false && cat) {
-      const sc = clamp(num(s.categoryScale, 1), 0.2, 3);
-      const cellW = 220, cellH = 179;
-      const w = 120 * sc, h = (cellH * (120 / cellW)) * sc;
-      ctx.drawImage(cat, cellW, 0, cellW, cellH,
-        500 - w / 2 + num(s.categoryOffsetX), 1030 - h / 2 + num(s.categoryOffsetY), w, h);
+  if (s.showCategory !== false && base) {
+    if (t === 1) {
+      ctx.drawImage(base, 163, 937);
+      if (imgs.typeCustom && cat) {
+        const sc = clamp(num(s.categoryScale, 1), 0.2, 3);
+        const w = 120 * sc, h = 120 * sc;
+        ctx.drawImage(cat, 500 - w / 2 + num(s.categoryOffsetX), 1030 - h / 2 + num(s.categoryOffsetY), w, h);
+      }
+    } else {
+      ctx.drawImage(base, 220, 0, 220, 179, 455, 909, 90, 73);
     }
   }
 
@@ -350,24 +372,25 @@ function renderCommon(ctx, s, imgs) {
       drawMixed(ctx, name, 521 - w / 2, 105, nameSize, nameFamily, num(s.nameLatinOffset));
     } else {
       ctx.textBaseline = "top";
-      drawMixed(ctx, name, (CW - w) / 2, 1010, nameSize, nameFamily, num(s.nameLatinOffset));
+      drawMixed(ctx, name, (CW - w) / 2, 1010, nameSize, nameFamily, num(s.nameLatinOffset), "top");
     }
   }
 
   // 词条
   const kwY = t === 1 ? 1114 + num(s.keywordHeight) : 1010 + nameSize + num(s.keywordHeight);
+  ctx.fillStyle = "#4e4e4e";
   drawKeywords(ctx, s.keywords, kwY, 60, 0);
 
   // 正文
   if (s.text) {
-    const first = t === 1
-      ? (s.keywords && s.keywords.length ? 1177 : 1117) + num(s.textOffset)
-      : 1010 + nameSize + (s.keywords && s.keywords.length ? 60 : 0) + 5 + num(s.textOffset);
+    const first = (t === 1
+      ? (s.keywords && s.keywords.length ? 1177 : 1117)
+      : 1010 + nameSize + (s.keywords && s.keywords.length ? 60 : 0) + 5) + num(s.textOffset) + num(s.overallHeight);
     ctx.fillStyle = "#4e4e4e";
     drawText(ctx, s.text, {
       size: clamp(num(s.textSize, 62), 20, 120),
       lineH: clamp(num(s.textSize, 62), 20, 120) + 10,
-      y: first, offset: 0, latinDy: num(s.textLatinOffset, 4),
+      y: first, offset: 0, latinDy: num(s.textLatinOffset, 4) + num(s.symbolHeight), custom: !!s.textCustom,
     });
   }
 
@@ -385,26 +408,27 @@ function renderCommon(ctx, s, imgs) {
 
 function renderLocation(ctx, s, imgs) {
   drawArt(ctx, s, imgs, CW, CH);
+  const nameSize = clamp(num(s.nameSize, 62), 20, 200);
+  // 英文名在遮罩/徽记/框之前，字号 120+偏移，y=58
+  if (s.englishName) {
+    const size = clamp(nameSize + 120, 40, 300);
+    const nationFont = { "01德国": "Ger", "02英国": "Eng", "03日本": "Jap", "04苏联": "Sov", "05美国": "Usa" }[s.nation] || "FangZhengKaiTi";
+    ctx.fillStyle = "#dbd5c8";
+    ctx.textBaseline = "top";
+    const w = measureMixed(ctx, s.englishName, size, nationFont);
+    drawMixed(ctx, s.englishName, (CW - w) / 2, 58, size, nationFont, 0, "top");
+  }
   const shieldScale = clamp(num(s.countryScale, 1), 0.2, 3);
   if (s.showCountry !== false && imgs.locationShield) {
     const w = imgs.locationShield.width * shieldScale, h = imgs.locationShield.height * shieldScale;
     ctx.drawImage(imgs.locationShield, 500 - w / 2 + num(s.countryOffsetX), 100 + num(s.countryOffsetY), w, h);
   }
   if (imgs.locationEmblem) {
-    const sym = pctScale(s.symbolHeight, 0);
+    const sym = pctScale(s.symbolHeight, 0) * clamp(num(s.countryScale, 1), 0.2, 3);
     const w = imgs.locationEmblem.width * sym, h = imgs.locationEmblem.height * sym;
     ctx.drawImage(imgs.locationEmblem, 500 - w / 2 + num(s.categoryOffsetX), 202 + num(s.categoryOffsetY), w, h);
   }
   if (imgs.frame) ctx.drawImage(imgs.frame, 0, 0, CW, CH);
-
-  const nameSize = clamp(num(s.nameSize, 62), 20, 200);
-  if (s.englishName) {
-    const size = clamp(nameSize + 30, 40, 200);
-    ctx.fillStyle = "#b9b8a0";
-    ctx.textBaseline = "top";
-    const w = measureMixed(ctx, s.englishName, size, FRANK_DEMI);
-    drawMixed(ctx, s.englishName, (CW - w) / 2, 90, size, FRANK_DEMI, 0);
-  }
 
   const hp = String(Math.round(num(s.hqDefense, 20)));
   ctx.font = font(180, ROBOTO);
@@ -416,37 +440,43 @@ function renderLocation(ctx, s, imgs) {
   if (s.name) {
     ctx.fillStyle = "#4e4e4e";
     const w = measureMixed(ctx, s.name, nameSize, FRANK_DEMI);
-    drawMixed(ctx, s.name, (CW - w) / 2, 1056, nameSize, FRANK_DEMI, num(s.nameLatinOffset));
+    drawMixed(ctx, s.name, (CW - w) / 2, 1056, nameSize, FRANK_DEMI, num(s.nameLatinOffset), "top");
   }
   if (s.text) {
     ctx.fillStyle = "#4e4e4e";
     drawText(ctx, s.text, {
       size: clamp(num(s.textSize, 62), 20, 120),
-      lineH: 70, y: 1056 + nameSize + 5 + num(s.textOffset), offset: 0,
-      latinDy: num(s.textLatinOffset, 4),
+      lineH: 70, y: 1056 + nameSize + 5 + num(s.textOffset) + num(s.overallHeight), offset: 0,
+      latinDy: 0, custom: !!s.textCustom,
     });
   }
   drawFooter(ctx, s, "#4e4e4e");
 }
 
 function renderFlash(ctx, s, imgs) {
-  const order = s.template === "flash" && (s.flashBranch === "指令");
+  const order = s.type === "指令" || s.type === "反制";
   drawArt(ctx, s, imgs, CW, CH);
   if (imgs.frame) ctx.drawImage(imgs.frame, 0, 0, CW, CH);
 
-  if (s.showCountry !== false && imgs.country) {
+  const fc = imgs.flashCountry || imgs.country;
+  if (s.showCountry !== false && fc) {
     const sym = pctScale(s.symbolHeight, 0);
-    const w = imgs.country.width * sym, h = imgs.country.height * sym;
-    ctx.drawImage(imgs.country, 895 - w / 2 + num(s.countryOffsetX), 105 - h / 2 + num(s.countryOffsetY), w, h);
+    const w = fc.width * sym, h = fc.height * sym;
+    ctx.drawImage(fc, 900 - w / 2, 105 - h / 2, w, h);
   }
 
   const cat = categoryImage(s, imgs);
   if (cat) {
     const sc = clamp(num(s.categoryScale, 1), 0.2, 3);
-    const cellW = 220, cellH = 179;
-    const w = 120 * sc, h = (cellH * (120 / cellW)) * sc;
-    ctx.drawImage(cat, cellW, 0, cellW, cellH,
-      500 - w / 2 + num(s.categoryOffsetX), 1030 - h / 2 + num(s.categoryOffsetY), w, h);
+    if (imgs.typeCustom) {
+      const w = 120 * sc, h = 120 * sc;
+      ctx.drawImage(cat, 500 - w / 2 + num(s.categoryOffsetX), 1030 - h / 2 + num(s.categoryOffsetY), w, h);
+    } else {
+      const cellW = 220, cellH = 179;
+      const w = 120 * sc, h = (cellH * (120 / cellW)) * sc;
+      ctx.drawImage(cat, cellW, 0, cellW, cellH,
+        500 - w / 2 + num(s.categoryOffsetX), 1030 - h / 2 + num(s.categoryOffsetY), w, h);
+    }
   }
 
   const cost = Math.round(num(s.cost));
@@ -454,7 +484,7 @@ function renderFlash(ctx, s, imgs) {
   const color = black ? "rgb(0,0,0)" : "rgb(255,255,255)";
   ctx.fillStyle = color;
   ctx.textBaseline = "top";
-  if (imgs.number) {
+  if (s.showNumber !== false && imgs.number) {
     if (cost < 10) ctx.drawImage(imgs.number, 131, 56);
     else ctx.drawImage(imgs.number, 144, 68);
   }
@@ -489,22 +519,23 @@ function renderFlash(ctx, s, imgs) {
       drawMixed(ctx, name, 521 - w / 2, 105, nameSize, family, num(s.nameLatinOffset));
     } else {
       ctx.textBaseline = "top";
-      drawMixed(ctx, name, (CW - w) / 2, 1010, nameSize, family, num(s.nameLatinOffset));
+      drawMixed(ctx, name, (CW - w) / 2, 1010, nameSize, family, num(s.nameLatinOffset), "top");
     }
   }
 
   drawKeywords(ctx, s.keywords, order ? 1010 + num(s.nameSize, 72) + num(s.keywordHeight) : 1114 + num(s.keywordHeight), 60, 0);
   if (s.text) {
     ctx.fillStyle = color;
-    const first = order
-      ? 1010 + num(s.nameSize, 72) + (s.keywords && s.keywords.length ? 60 : 0) + 5 + num(s.textOffset)
-      : (s.keywords && s.keywords.length ? 1177 : 1117) + num(s.textOffset);
+    const first = (order
+      ? 1010 + num(s.nameSize, 72) + (s.keywords && s.keywords.length ? 60 : 0) + 5
+      : (s.keywords && s.keywords.length ? 1177 : 1117)) + num(s.textOffset) + num(s.overallHeight);
     drawText(ctx, s.text, {
       size: clamp(num(s.textSize, 62), 20, 120), lineH: 70, y: first,
-      offset: 0, latinDy: num(s.textLatinOffset, 4),
+      offset: 0, latinDy: 0, custom: !!s.textCustom,
     });
   }
 
+  if (imgs.flashBottom) ctx.drawImage(imgs.flashBottom, 0, 0);
   if (imgs.flashRarity) {
     const x = s.rarity === "精英" ? 450 : s.rarity === "特殊" ? 462 : s.rarity === "限定" ? 450 : 437;
     ctx.drawImage(imgs.flashRarity, x, 1342);

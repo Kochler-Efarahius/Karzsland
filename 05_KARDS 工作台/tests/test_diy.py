@@ -131,6 +131,13 @@ class DiyImportTest(unittest.TestCase):
         card = diy.save_card({"name": "缩略卡", "thumb": "data:image/png;base64," + base64.b64encode(png).decode()})
         self.assertTrue(card["thumb"].startswith("/user-images/diy/"))
         self.assertTrue((loc.USER_IMAGES / "diy" / (card["id"] + "_thumb.png")).exists())
+        raw = diy.export_zip()
+        self._wipe()
+        res = diy.import_zip(raw)
+        self.assertEqual(res["imported"], 1)
+        got = diy.list_cards()[0]
+        self.assertTrue(got["thumb"], got)
+        self.assertTrue((loc.USER_IMAGES / "diy" / (got["id"] + "_thumb.png")).exists())
 
 
 
@@ -183,6 +190,16 @@ class DiyV4Test(unittest.TestCase):
         self.assertAlmostEqual(got["setIconScale"], 1.4)
         diy.delete_card(card["id"])
 
+    def test_side_images_copy(self):
+        self._wipe()
+        png = "data:image/png;base64," + base64.b64encode(PNG).decode()
+        card = diy.save_card({"name": "侧图卡", "template": "unit", "type": "步兵单位", "nation": "04苏联", "cost": 1, "cornerImage": png, "typeImage": png})
+        self.assertTrue(card["cornerImage"].startswith("/user-images/diy/"))
+        self.assertTrue(card["typeImage"].startswith("/user-images/diy/"))
+        self.assertTrue((loc.USER_IMAGES / card["cornerImage"][len("/user-images/"):]).exists())
+        self.assertTrue((loc.USER_IMAGES / card["typeImage"][len("/user-images/"):]).exists())
+        diy.delete_card(card["id"])
+
     def test_templates_and_zip(self):
         self._wipe()
         png = "data:image/png;base64," + base64.b64encode(PNG).decode()
@@ -193,10 +210,29 @@ class DiyV4Test(unittest.TestCase):
         z = zipfile.ZipFile(io.BytesIO(raw))
         self.assertIn("templates.json", z.namelist())
         self.assertIn("template-images/" + tpl["image"].split("/")[-1], z.namelist())
+        diy.delete_template(tpl["id"])
         res = diy.import_zip(raw)
         self.assertEqual(res["templatesImported"], 1)
-        self.assertEqual(len(diy.list_templates("corner")), 2)
+        self.assertEqual(len(diy.list_templates("corner")), 1)
         diy.delete_template(tpl["id"])
+
+    def test_v4_migration_from_v3(self):
+        self._wipe()
+        card = diy.save_card({"name": "迁移旧卡", "template": "unit", "type": "步兵单位", "nation": "04苏联", "cost": 1})
+        import store as store_mod
+        with store_mod.transaction() as conn:
+            conn.execute("UPDATE diy_cards SET symbol_height=1.5, overall_height=0.8, layout_version=1 WHERE id=?", (card["id"],))
+            conn.execute("DELETE FROM schema_migrations WHERE version>=4")
+        store_mod._initialized = False
+        store_mod.init()
+        got = diy.get_card(card["id"])
+        self.assertAlmostEqual(got["symbolHeight"], 50)
+        self.assertAlmostEqual(got["overallHeight"], 0)
+        self.assertAlmostEqual(got["artHeight"], 0.8)
+        self.assertEqual(got["layoutVersion"], 2)
+        snap = store_mod.one("SELECT * FROM diy_versions WHERE card_id=? AND version=0", (card["id"],))
+        self.assertIsNotNone(snap)
+        diy.delete_card(card["id"])
 
     def test_revert_v0_maps_old_scale(self):
         self._wipe()
@@ -209,7 +245,8 @@ class DiyV4Test(unittest.TestCase):
             )
         got = diy.revert_version(card["id"], 0)
         self.assertAlmostEqual(got["symbolHeight"], 50)
-        self.assertAlmostEqual(got["overallHeight"], -20)
+        self.assertAlmostEqual(got["overallHeight"], 0)
+        self.assertAlmostEqual(got["artHeight"], 0.8)
         diy.delete_card(card["id"])
 
 

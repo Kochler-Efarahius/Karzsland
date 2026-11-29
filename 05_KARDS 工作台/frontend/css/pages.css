@@ -739,6 +739,11 @@
 .diy-preset-info b{font-size:8.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .diy-preset-info span{font-size:7.5px;color:var(--muted-2)}
 .diy-preset-row .btn{height:20px;padding:0 5px;font-size:7.5px}
+.diy-version-list{display:flex;flex-direction:column;gap:3px}
+.diy-version-row{display:flex;align-items:center;gap:6px;padding:4px 6px;border:1px solid var(--line-soft);border-radius:var(--r-xs);background:var(--surface);text-align:left;font-size:8.5px;color:var(--muted)}
+.diy-version-row:hover{border-color:var(--accent-line)}
+.diy-version-row b{color:var(--ink-2);font-size:9px}
+.diy-version-row span{margin-left:auto;font-size:7.5px;color:var(--muted-2)}
 
 .diy-page [hidden]{display:none!important}
 .diy-field:has(> [hidden]){display:none}

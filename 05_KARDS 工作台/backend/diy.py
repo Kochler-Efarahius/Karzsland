@@ -146,7 +146,7 @@ def _fields(row):
         "showNumber": bool(_num("show_number", 1)),
         "offsetX": _num("offset_x", 0), "offsetY": _num("offset_y", 0),
         "symbolHeight": _num("symbol_height", 1), "overallHeight": _num("overall_height", 1),
-        "artScale": _num("art_scale", 1),
+        "artScale": _num("art_scale", 1), "artHeight": _num("art_height", 1),
         "layoutVersion": _num("layout_version", 2),
         "nameSize": _num("name_size", 72), "nameColor": row.get("name_color") or "dark",
         "nameDday": bool(_num("name_dday", 1)), "nameLatinOffset": _num("name_latin_offset", 0),
@@ -332,9 +332,10 @@ def save_card(payload, card_id=None, conn=None):
         "symbol_height": _as_num(payload.get("symbolHeight"), 0, -100, 100),
         "overall_height": _as_num(payload.get("overallHeight"), 0, -100, 100),
         "art_scale": _as_num(payload.get("artScale"), 1, 0.2, 3),
+        "art_height": _as_num(payload.get("artHeight"), 1, 0.2, 3),
         "layout_version": 2,
         "name_size": _as_num(payload.get("nameSize"), 72, 20, 200),
-        "name_color": "light" if str(payload.get("nameColor") or "dark") == "light" else "dark",
+        "name_color": "dark" if str(payload.get("nameColor") or "light") == "dark" else "light",
         "name_dday": 1 if payload.get("nameDday", True) else 0,
         "name_latin_offset": _as_num(payload.get("nameLatinOffset"), 0, -20, 40),
         "text_size": _as_num(payload.get("textSize"), 62, 20, 120),
@@ -449,18 +450,18 @@ def get_template(template_id):
     return _template_fields(row) if row else None
 
 
-def save_template(payload, template_id=None):
+def save_template(payload, template_id=None, allow_create=False):
     if not isinstance(payload, dict):
         raise ValueError("需要 JSON 对象")
-    kind = payload.get("kind") or "corner"
+    existing = store.one("SELECT * FROM diy_templates WHERE id=?", (template_id,)) if template_id else None
+    if template_id and not existing and not allow_create:
+        raise ValueError("预设不存在")
+    kind = payload.get("kind") or (existing.get("kind") if existing else "corner")
     if kind not in TEMPLATE_KINDS:
         raise ValueError("模板类型非法")
-    name = str(payload.get("name") or "").strip()
+    name = str(payload.get("name") if "name" in payload else (existing.get("name") if existing else "")).strip()
     if not name or len(name) > 40:
         raise ValueError("预设名需为 1–40 字")
-    existing = store.one("SELECT * FROM diy_templates WHERE id=?", (template_id,)) if template_id else None
-    if template_id and not existing:
-        raise ValueError("预设不存在")
     new_id = template_id or _template_id()
     now = _now()
     image_path = existing.get("image_path") if existing else None
@@ -479,14 +480,19 @@ def save_template(payload, template_id=None):
                 target.write_bytes(data)
                 image_path = "diy/templates/" + target.name
         elif payload.get("removeImage"):
+            if image_path:
+                try:
+                    (loc.USER_IMAGES / image_path).unlink()
+                except OSError:
+                    pass
             image_path = None
     fields = {
         "kind": kind, "name": name, "image_path": image_path,
-        "color_rgb": _rgb(payload.get("colorRgb"), ""),
-        "offset_x": _as_num(payload.get("offsetX"), 0, -500, 500),
-        "offset_y": _as_num(payload.get("offsetY"), 0, -500, 500),
-        "scale": _as_num(payload.get("scale"), 1, 0, 3),
-        "text": str(payload.get("text") or "")[:80],
+        "color_rgb": _rgb(payload.get("colorRgb"), existing.get("color_rgb") if existing else ""),
+        "offset_x": _as_num(payload.get("offsetX"), existing.get("offset_x") if existing else 0, -500, 500),
+        "offset_y": _as_num(payload.get("offsetY"), existing.get("offset_y") if existing else 0, -500, 500),
+        "scale": _as_num(payload.get("scale"), existing.get("scale") if existing else 1, 0, 3),
+        "text": str(payload.get("text") if "text" in payload else (existing.get("text") if existing else ""))[:80],
         "updated_at": now,
     }
     with store.transaction() as cx:
@@ -526,7 +532,7 @@ def export_zip():
     payload = []
     for card in cards_list:
         item = dict(card)
-        for key in ("image", "thumb", "typeImage", "cornerImage"):
+        for key in ("image", "typeImage", "cornerImage"):
             item.pop(key, None)
         payload.append(item)
     manifest = {
@@ -634,12 +640,14 @@ def import_zip(raw):
                     "attack": item.get("attack"), "defense": item.get("defense"), "hqDefense": item.get("hqDefense"),
                     "rarity": item.get("rarity"), "series": item.get("series"), "text": item.get("text"),
                     "keywords": item.get("keywords") or [], "playable": item.get("playable", True),
+                    "triggers": item.get("triggers") or [], "effects": item.get("effects") or [],
+                    "targets": item.get("targets") or [],
                     "englishName": item.get("englishName"), "setIcon": item.get("setIcon"),
                     "flashColor": item.get("flashColor"), "flashBranch": item.get("flashBranch"),
                     "flashText": item.get("flashText"),
                     "showNumber": item.get("showNumber", True), "offsetX": item.get("offsetX"),
                     "offsetY": item.get("offsetY"), "symbolHeight": sym, "overallHeight": ovh,
-                    "layoutVersion": 2, "nameSize": item.get("nameSize"),
+                    "layoutVersion": 2, "artHeight": item.get("artHeight"), "nameSize": item.get("nameSize"),
                     "nameColor": item.get("nameColor"), "nameDday": item.get("nameDday"),
                     "nameLatinOffset": item.get("nameLatinOffset"), "textSize": item.get("textSize"),
                     "textCustom": item.get("textCustom"), "textOffset": item.get("textOffset"),
@@ -692,20 +700,26 @@ def import_zip(raw):
     except Exception as exc:
         # 事务已回滚；再清掉可能已落盘的图片，避免孤儿文件
         for cid in created:
-            for f in (loc.USER_IMAGES / "diy").glob(cid + ".*"):
-                try:
-                    f.unlink()
-                except OSError:
-                    pass
+            for pattern in (cid + ".*", cid + "_*.*"):
+                for f in (loc.USER_IMAGES / "diy").glob(pattern):
+                    try:
+                        f.unlink()
+                    except OSError:
+                        pass
         raise ValueError("导入失败，已回滚：" + str(exc))
     cards.refresh_diy()
     templates_imported = 0
+    template_failures = 0
     try:
         templates_data = json.loads(z.read("templates.json").decode("utf-8"))
     except Exception:
         templates_data = []
     for item in (templates_data if isinstance(templates_data, list) else [])[:200]:
         if not isinstance(item, dict):
+            continue
+        tid = str(item.get("id") or "")
+        if tid and get_template(tid) is not None:
+            skipped.append({"code": tid, "reason": "预设已存在，跳过"})
             continue
         tp = {
             "kind": item.get("kind") or "corner", "name": item.get("name") or "导入预设",
@@ -720,15 +734,17 @@ def import_zip(raw):
             except Exception:
                 pass
         try:
-            save_template(tp)
+            save_template(tp, template_id=(tid if tid and len(tid) <= 40 else None), allow_create=True)
             templates_imported += 1
         except Exception as exc:
+            template_failures += 1
             skipped.append({"code": "", "reason": "预设导入失败：" + str(exc)[:60]})
     truncated = max(0, len(cards_data) - 500)
     if truncated:
         skipped.append({"code": "", "reason": "包内卡数超过 500，已跳过 %d 张" % truncated})
     return {"ok": True, "imported": len(created), "mapping": mapping, "reasons": reasons,
-            "skipped": skipped, "templatesImported": templates_imported}
+            "skipped": skipped, "templatesImported": templates_imported,
+            "templateFailures": template_failures, "partial": bool(skipped)}
 
 
 def list_versions(card_id):
@@ -750,13 +766,16 @@ def revert_version(card_id, version):
         "attack": f.get("attack"), "defense": f.get("defense"), "hqDefense": f.get("hq_defense"),
         "rarity": f.get("rarity"), "series": f.get("series"), "text": f.get("text"),
         "keywords": json.loads(f.get("keywords_json") or "[]"),
+        "triggers": json.loads(f.get("triggers_json") or "[]"),
+        "effects": json.loads(f.get("effects_json") or "[]"),
+        "targets": json.loads(f.get("targets_json") or "[]"),
         "playable": bool(f.get("playable")),
         "englishName": f.get("english_name"), "setIcon": f.get("set_icon"),
         "flashColor": f.get("flash_color"), "flashBranch": f.get("flash_branch"),
         "flashText": f.get("flash_text"),
         "showNumber": bool(f.get("show_number", 1)), "offsetX": f.get("offset_x"), "offsetY": f.get("offset_y"),
         "symbolHeight": f.get("symbol_height"), "overallHeight": f.get("overall_height"),
-        "artScale": f.get("art_scale", 1), "layoutVersion": 2,
+        "artScale": f.get("art_scale", 1), "artHeight": f.get("art_height", 1), "layoutVersion": 2,
         "nameSize": f.get("name_size"), "nameColor": f.get("name_color"),
         "nameDday": bool(f.get("name_dday", 1)), "nameLatinOffset": f.get("name_latin_offset"),
         "textSize": f.get("text_size"), "textCustom": bool(f.get("text_custom", 0)),
@@ -773,14 +792,19 @@ def revert_version(card_id, version):
         "footerText": f.get("footer_text"), "footerSize": f.get("footer_size"),
         "footerOffsetX": f.get("footer_offset_x"), "footerOffsetY": f.get("footer_offset_y"),
     }
-    if version == 0:
-        # v0 快照是迁移前的旧比例（0.4–1.5），按同一公式转成 -100..100
-        for key in ("symbolHeight", "overallHeight"):
-            try:
-                v = float(payload[key])
-                if 0.1 <= v <= 3.0:
-                    payload[key] = max(-100.0, min(100.0, (v - 1.0) * 100.0))
-            except (TypeError, ValueError):
-                payload[key] = 0
+    legacy = f.get("layout_version") is None or int(f.get("layout_version") or 0) < 2
+    if legacy:
+        # 旧快照（无 layout_version 或 <2）：symbol_height 是倍数，overall_height 是插画纵向拉伸
+        try:
+            v = float(payload["symbolHeight"])
+            payload["symbolHeight"] = round(max(-100.0, min(100.0, (v - 1.0) * 100.0)), 4) if 0.1 <= v <= 3.0 else 0
+        except (TypeError, ValueError):
+            payload["symbolHeight"] = 0
+        try:
+            art = float(payload["overallHeight"])
+            payload["artHeight"] = max(0.2, min(3.0, art)) if 0.1 <= art <= 3.0 else 1
+        except (TypeError, ValueError):
+            payload["artHeight"] = 1
+        payload["overallHeight"] = 0
     # 回滚 = 用旧快照覆盖当前，并生成新版本号（历史不删）
     return save_card(payload, card_id=card_id)

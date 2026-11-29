@@ -355,6 +355,8 @@ class Handler(BaseHTTPRequestHandler):
         return {"items": items, "total": len(items)}
 
     def _api_diy_template_save(self, template_id, body):
+        if template_id and diy.get_template(template_id) is None:
+            raise ApiError(404, "template_not_found", "预设不存在")
         try:
             data = diy.save_template(body, template_id)
         except ValueError as exc:

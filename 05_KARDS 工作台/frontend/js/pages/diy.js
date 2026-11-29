@@ -45,9 +45,9 @@ const state = {
   cost: 1, actionCost: 0, attack: 1, defense: 1, hqDefense: 20,
   rarity: "特殊", series: "基础", setIcon: "基础", text: "", keywords: [],
   triggers: [], effects: [], targets: [], playable: true, showNumber: true,
-  symbolHeight: 0, overallHeight: 0, artScale: 1, offsetX: 0, offsetY: 0,
+  symbolHeight: 0, overallHeight: 0, artScale: 1, artHeight: 1, offsetX: 0, offsetY: 0,
   flashColor: "金色", flashBranch: "陆军", flashText: "white",
-  layoutVersion: 2, nameSize: 72, nameColor: "dark", nameDday: true, nameLatinOffset: 0,
+  layoutVersion: 2, nameSize: 72, nameColor: "light", nameDday: true, nameLatinOffset: 0,
   textSize: 62, textCustom: false, textOffset: 0, textLatinOffset: 4, keywordHeight: 0,
   costOffset: 0, actionOffset: 0, statOffset: 0,
   showCountry: true, countryScale: 1, countryOffsetX: 0, countryOffsetY: 0,
@@ -98,9 +98,12 @@ function typeShort(value) {
 
 function frameAsset() {
   if (state.template === "flash") {
-    const branch = FLASH_BRANCHES.find((b) => b.value === state.flashBranch) || FLASH_BRANCHES[0];
-    const suffix = branch.value;
-    return asset("flashCard/frame/" + branch.dir + "/" + state.flashColor + "框架-" + suffix + ".png");
+    // 原版由“兵种”推导框架分支，不由独立分支字段决定
+    const air = /战斗机|轰炸机/.test(state.type);
+    const command = state.type === "指令" || state.type === "反制";
+    const dir = air ? "air" : command ? "command" : "land";
+    const suffix = air ? "空军" : command ? "指令" : "陆军";
+    return asset("flashCard/frame/" + dir + "/" + state.flashColor + "框架-" + suffix + ".png");
   }
   if (state.template === "location") return asset("frame/基地边框.png");
   if (state.template === "order") return asset("frame/指令边框.png");
@@ -181,10 +184,16 @@ async function renderCanvas() {
   const flash = state.template === "flash";
   const isLoc = state.template === "location";
   const num = state.cost >= 10 ? "K_10" : "K_0_9";
-  const typeSrc = state.typeImage || (flash
+  const baseType = flash
     ? asset("flashCard/type/" + typeShort(state.type) + ".png")
-    : asset("category/" + typeShort(state.type) + ".png"));
+    : asset("category/" + typeShort(state.type) + ".png");
+  const typeSrc = state.typeImage || baseType;
   const cornerSrc = state.cornerImage || asset("playerCustomization/cornerIcon/" + (SETS.includes(state.setIcon) ? state.setIcon : "基础") + ".png");
+  const airType = /战斗机|轰炸机/.test(state.type);
+  const flashCountryFile = asset("flashCard/country/" + nation.short + (airType ? "_air" : "") + ".png");
+  const barCountryFile = flash
+    ? flashCountryFile
+    : (state.template === "order" ? asset("country/" + nationName + ".png") : asset("country/" + nationName + "陆军.png"));
   const imgs = await Promise.all([
     loadImg(artSrc()),
     loadImg(frameAsset()),
@@ -196,10 +205,13 @@ async function renderCanvas() {
     isLoc ? loadImg(asset("location/" + nationName + "_白.png")) : Promise.resolve(null),
     isLoc ? loadImg(asset("location/shields/" + nationName + "_遮罩.png")) : Promise.resolve(null),
     flash ? loadImg(asset("flashCard/bottomCountryIcon/底部_" + nation.short + ".png")) : Promise.resolve(null),
-    flash ? loadImg(asset("flashCard/rarity/" + state.rarity + "_黑.png")) : Promise.resolve(null)
+    flash ? loadImg(asset("flashCard/rarity/" + state.rarity + "_黑.png")) : Promise.resolve(null),
+    loadImg(baseType),
+    loadImg(barCountryFile),
+    flash ? loadImg(flashCountryFile) : Promise.resolve(null)
   ]);
   if (seq !== state.renderSeq) return;
-  const [artImg, frameImg, setImg, countryImg, catImg, rarityImg, numImg, emblemImg, shieldImg, bottomImg, flashRarityImg] = imgs;
+  const [artImg, frameImg, setImg, countryImg, catImg, rarityImg, numImg, emblemImg, shieldImg, bottomImg, flashRarityImg, baseCatImg, barCountryImg, flashCountryImg] = imgs;
   const ctx = refs.canvas.getContext("2d");
   renderCard(ctx, state, {
     art: artImg || null,
@@ -207,10 +219,14 @@ async function renderCanvas() {
     setIcon: setImg,
     country: countryImg,
     category: catImg,
+    baseCategory: baseCatImg,
+    barCountry: barCountryImg,
+    flashCountry: flashCountryImg,
     rarity: rarityImg,
     number: numImg,
     numberHi: numImg,
     typeImage: state.typeImage ? catImg : null,
+    typeCustom: !!state.typeImage,
     cornerImage: state.cornerImage ? setImg : null,
     locationEmblem: emblemImg,
     locationShield: shieldImg,
@@ -325,7 +341,7 @@ function payload() {
     targets: typeof state.targets === "string" ? state.targets.split(/[,，、]/).map((x) => x.trim()).filter(Boolean) : (state.targets || []),
     playable: state.playable,
     showNumber: state.showNumber, symbolHeight: state.symbolHeight, overallHeight: state.overallHeight,
-    artScale: state.artScale, layoutVersion: 2,
+    artScale: state.artScale, artHeight: state.artHeight, layoutVersion: 2,
     nameSize: state.nameSize, nameColor: state.nameColor, nameDday: state.nameDday,
     nameLatinOffset: state.nameLatinOffset, textSize: state.textSize, textCustom: state.textCustom,
     textOffset: state.textOffset, textLatinOffset: state.textLatinOffset, keywordHeight: state.keywordHeight,
@@ -362,7 +378,7 @@ async function saveCard() {
     refs.code.textContent = state.code;
     setDirty(false);
     toast("已保存到 DIY 库：" + state.code);
-    await refreshLibrary();
+    await refreshLibrary(); await refreshVersions();
   } catch (err) {
     state.saving = false; setDirty(true);
     toast("保存失败：" + err.message, "bad");
@@ -384,8 +400,8 @@ async function loadCard(id) {
     state.flashText = card.flashText || "white";
     state.showNumber = card.showNumber !== false;
     state.offsetX = card.offsetX || 0; state.offsetY = card.offsetY || 0;
-    state.symbolHeight = card.symbolHeight || 1; state.overallHeight = card.overallHeight || 1;
-    state.artScale = card.artScale || 1;
+    state.symbolHeight = card.symbolHeight ?? 0; state.overallHeight = card.overallHeight ?? 0;
+    state.artScale = card.artScale || 1; state.artHeight = card.artHeight ?? 1;
     state.layoutVersion = card.layoutVersion ?? 2;
     state.nameSize = card.nameSize ?? 72; state.nameColor = card.nameColor || "dark";
     state.nameDday = card.nameDday !== false; state.nameLatinOffset = card.nameLatinOffset ?? 0;
@@ -406,11 +422,13 @@ async function loadCard(id) {
     state.typeImage = card.typeImage || null; state.cornerImage = card.cornerImage || null;
     state.typeImageData = null; state.cornerImageData = null;
     state.mode = state.template === "location" ? "location" : state.template === "flash" ? "flash" : "common";
-    state.text = card.text || ""; state.keywords = card.keywords || []; state.playable = !!card.playable;
+    state.text = card.text || ""; state.keywords = card.keywords || []; state.playable = card.playable !== false;
+    state.triggers = card.triggers || []; state.effects = card.effects || []; state.targets = card.targets || [];
     state.artPath = card.image || null; state.art = null;
     state.artName = card.image ? "已保存插画" : "";
     state.dirty = false; state.saving = false;
     setFormValues(); updateModeVisibility(); scheduleRender(); setZoom("fit"); setDirty(false);
+    refreshVersions();
     toast("已载入 " + (card.name || card.id));
   } catch (err) { toast("载入失败：" + err.message, "bad"); }
 }
@@ -431,10 +449,10 @@ function clearState() {
   state.englishName = "";
   state.cost = 1; state.actionCost = 0; state.attack = 1; state.defense = 1; state.hqDefense = 20;
   state.rarity = "特殊"; state.series = "基础"; state.setIcon = "基础"; state.text = ""; state.keywords = [];
-  state.triggers = ""; state.effects = ""; state.targets = "";
+  state.triggers = []; state.effects = []; state.targets = [];
   state.playable = true; state.showNumber = true; state.symbolHeight = 0; state.overallHeight = 0; state.artScale = 1;
-  state.offsetX = 0; state.offsetY = 0; state.flashColor = "金色"; state.flashBranch = "陆军"; state.flashText = "white";
-  state.layoutVersion = 2; state.nameSize = 72; state.nameColor = "dark"; state.nameDday = true; state.nameLatinOffset = 0;
+  state.offsetX = 0; state.offsetY = 0; state.artHeight = 1; state.flashColor = "金色"; state.flashBranch = "陆军"; state.flashText = "white";
+  state.layoutVersion = 2; state.nameSize = 72; state.nameColor = "light"; state.nameDday = true; state.nameLatinOffset = 0;
   state.textSize = 62; state.textCustom = false; state.textOffset = 0; state.textLatinOffset = 4; state.keywordHeight = 0;
   state.costOffset = 0; state.actionOffset = 0; state.statOffset = 0;
   state.showCountry = true; state.countryScale = 1; state.countryOffsetX = 0; state.countryOffsetY = 0;
@@ -452,7 +470,7 @@ function newCard() {
   clearState();
   setFormValues(); updateModeVisibility();
   if (refs.artName) refs.artName.textContent = "未选择插画";
-  scheduleRender(); setZoom("fit"); refreshCode(); setDirty(false);
+  scheduleRender(); setZoom("fit"); refreshCode(); refreshVersions(); setDirty(false);
 }
 
 // 416×585 成品缩略：官方卡图尺寸，卡牌库与卡组图都用它
@@ -473,17 +491,22 @@ function download(blob, name) {
 }
 
 async function exportPng() {
-  await renderCanvas();
-  const stamp = Date.now();
-  const base = state.name || "DIY";
-  refs.canvas.toBlob((blob) => {
-    if (!blob) { toast("导出失败", "bad"); return; }
-    download(blob, base + "_1000x1404_" + stamp + ".png");
-    thumbCanvas().toBlob((small) => {
-      if (small) download(small, base + "_416x585_" + stamp + ".png");
-      toast("已导出 1000×1404 + 416×585 PNG");
+  try {
+    await renderCanvas();
+    const stamp = Date.now();
+    const base = state.name || "DIY";
+    refs.canvas.toBlob((blob) => {
+      if (!blob) { toast("导出失败：画布为空", "bad"); return; }
+      download(blob, base + "_1000x1404_" + stamp + ".png");
+      thumbCanvas().toBlob((small) => {
+        if (small) download(small, base + "_416x585_" + stamp + ".png");
+        toast("已导出 1000×1404 + 416×585 PNG");
+      }, "image/png");
     }, "image/png");
-  }, "image/png");
+  } catch (err) {
+    console.error(err);
+    toast("导出失败：" + err.message, "bad");
+  }
 }
 
 async function exportZip() {
@@ -637,16 +660,16 @@ function renderShell() {
       '<div class="diy-left-scroll" id="diyLeft">',
         '<div id="diyCardForm">',
           group("1", "类型", '<div class="diy-seg" id="diyCommonType"><button type="button" data-template="unit">单位</button><button type="button" data-template="order">指令</button></div>' +
-            '<div class="diy-grid2" style="margin-top:6px"><label class="diy-field">兵种<select data-field="type">' + typeOptions + '</select></label>' +
+            '<div class="diy-grid2" style="margin-top:6px"><label class="diy-field" data-only="common,flash">兵种<select data-field="type">' + typeOptions + '</select></label>' +
             '<label class="diy-field">国家<select data-field="nation">' + NATIONS.map((n) => '<option value="' + n.code + '">' + n.name + "</option>").join("") + "</select></label></div>" +
-            '<div class="diy-grid2" data-only="flash"><label class="diy-field">闪卡颜色<select data-field="flashColor">' + flashColorOptions + '</select></label><label class="diy-field">闪卡兵种<select data-field="flashBranch">' + flashBranchOptions + "</select></label></div>", "单位 / 指令 / 总部 / 闪卡"),
+            '<div class="diy-grid2" data-only="flash"><label class="diy-field">闪卡颜色<select data-field="flashColor">' + flashColorOptions + "</select></label></div>", "单位 / 指令 / 总部 / 闪卡"),
           group("2", "图片", '<button class="btn" id="diyArtBtn" type="button">选择插画</button><input id="diyArt" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden><div class="diy-hint" id="diyArtName">未选择插画</div>' +
             '<div class="diy-grid2"><label class="diy-field">水平偏移<input type="range" data-field="offsetX" min="-300" max="300" step="1"></label><label class="diy-field">竖直偏移<input type="range" data-field="offsetY" min="-500" max="300" step="1"></label></div>' +
-            '<div class="diy-grid2"><label class="diy-field">插画缩放<input type="range" data-field="artScale" min="0.2" max="3" step="0.05"></label><label class="diy-field">整体高度<input type="number" data-field="overallHeight" min="-100" max="100" step="1"></label></div>', "拖动 / 滚轮"),
+            '<div class="diy-grid2"><label class="diy-field">插画缩放<input type="range" data-field="artScale" min="0.2" max="3" step="0.05"></label><label class="diy-field">插画高度<input type="number" data-field="artHeight" min="0.2" max="3" step="0.05"></label></div>', "拖动 / 滚轮"),
           group("3", "卡名与设置",
             '<div class="diy-grid2"><label class="diy-field">卡名<input type="text" data-field="name" maxlength="60"></label><label class="diy-field" data-only="location">英文名<input type="text" data-field="englishName" maxlength="60"></label></div>' +
             '<div class="diy-grid2"><label class="diy-field">字号<input type="range" data-field="nameSize" min="20" max="200" step="1"></label><label class="diy-field">字距<input type="range" data-field="nameLatinOffset" min="-20" max="40" step="1"></label></div>' +
-            '<div class="diy-grid2"><label class="diy-field">卡名色<select data-field="nameColor"><option value="dark">深色</option><option value="light">浅色</option></select></label><label class="diy-check"><input type="checkbox" data-field="nameDday"> 英文用 D-DAY</label></div>' +
+            '<div class="diy-grid2"><label class="diy-field" data-only="common">卡名色<select data-field="nameColor"><option value="dark">深色</option><option value="light">浅色</option></select></label><label class="diy-check"><input type="checkbox" data-field="nameDday"> 英文用 D-DAY</label></div>' +
             '<div class="diy-grid2" data-only="flash"><label class="diy-field">字色<select data-field="flashText"><option value="white">白字</option><option value="black">黑字</option></select></label></div>'),
           group("4", "数值",
             '<div class="diy-grid2"><label class="diy-field" data-only="common,flash">费用<input type="number" data-field="cost" min="0" max="99"></label><label class="diy-field" data-only="common,flash">行动费<input type="number" data-field="actionCost" min="0" max="99"></label></div>' +
@@ -655,20 +678,23 @@ function renderShell() {
             "common / location / flash"),
           group("5", "正文 / 词条 / 稀有",
             '<label class="diy-field">卡牌正文<textarea data-field="text" maxlength="2000" rows="3"></textarea></label>' +
-            '<div class="diy-kw" id="diyKeywords">' + keywordChips + "</div>" +
-            '<div class="diy-grid2" style="margin-top:6px"><label class="diy-field">稀有度<select data-field="rarity">' + rarityOptions + '</select></label><label class="diy-field">词条高度<input type="number" data-field="keywordHeight" min="-50" max="50" step="1"></label></div>' +
+            '<div class="diy-grid2"><label class="diy-field">触发（逗号分隔）<input type="text" data-field="triggers" maxlength="120"></label><label class="diy-field">效果（逗号分隔）<input type="text" data-field="effects" maxlength="120"></label></div>' +
+            '<label class="diy-field">目标（逗号分隔）<input type="text" data-field="targets" maxlength="120"></label>' +
+            '<label class="diy-check"><input type="checkbox" data-field="playable"> 可构筑</label>' +
+            '<div class="diy-kw" id="diyKeywords" data-only="common,flash">' + keywordChips + "</div>" +
+            '<div class="diy-grid2" data-only="common,flash" style="margin-top:6px"><label class="diy-field">稀有度<select data-field="rarity">' + rarityOptions + '</select></label><label class="diy-field">词条高度<input type="number" data-field="keywordHeight" min="-50" max="50" step="1"></label></div>' +
             '<label class="diy-field" data-only="common,flash">扩展包角标<select data-field="setIcon">' + setOptions + "</select></label>"),
           group("6", "高级版式",
             '<details class="diy-adv"><summary>展开：位置 / 缩放 / 色条 / 正文</summary>' +
               '<div class="diy-grid2"><label class="diy-check"><input type="checkbox" data-field="showNumber"> 显示卡号</label><label class="diy-check"><input type="checkbox" data-field="textCustom"> 正文 # 标记</label></div>' +
               '<div class="diy-grid2"><label class="diy-field">正文大小<input type="number" data-field="textSize" min="20" max="120" step="1"></label><label class="diy-field">正文偏移<input type="number" data-field="textOffset" min="-200" max="200" step="1"></label></div>' +
               '<div class="diy-grid2"><label class="diy-field">符号高度<input type="number" data-field="symbolHeight" min="-100" max="100" step="1"></label><label class="diy-field">整体高度<input type="number" data-field="overallHeight" min="-100" max="100" step="1"></label></div>' +
-              '<div class="diy-grid2"><label class="diy-field">种类缩放<input type="number" data-field="categoryScale" min="0" max="3" step="0.05"></label><label class="diy-field">角标缩放<input type="number" data-field="setIconScale" min="0" max="3" step="0.05"></label></div>' +
+              '<div class="diy-grid2" data-only="common,flash"><label class="diy-field">种类缩放<input type="number" data-field="categoryScale" min="0" max="3" step="0.05"></label><label class="diy-field">角标缩放<input type="number" data-field="setIconScale" min="0" max="3" step="0.05"></label></div>' +
               '<div class="diy-grid2"><label class="diy-field">种类 H<input type="number" data-field="categoryOffsetX" min="-500" max="500" step="1"></label><label class="diy-field">种类 V<input type="number" data-field="categoryOffsetY" min="-500" max="500" step="1"></label></div>' +
               '<div class="diy-grid2"><label class="diy-field">徽记 H<input type="number" data-field="countryOffsetX" min="-500" max="500" step="1"></label><label class="diy-field">徽记 V<input type="number" data-field="countryOffsetY" min="-500" max="500" step="1"></label></div>' +
               '<div class="diy-grid2"><label class="diy-field">角标 H<input type="number" data-field="setIconOffsetX" min="-500" max="500" step="1"></label><label class="diy-field">角标 V<input type="number" data-field="setIconOffsetY" min="-500" max="500" step="1"></label></div>' +
-              '<div class="diy-grid2"><label class="diy-check"><input type="checkbox" data-field="showCountry"> 显示徽记</label><label class="diy-check"><input type="checkbox" data-field="showCategory"> 显示种类</label></div>' +
-              '<div class="diy-grid2"><label class="diy-check"><input type="checkbox" data-field="barShow"> 国标底色条</label><label class="diy-field">RGB<input type="text" data-field="barRgb" placeholder="32,40,46"></label></div>' +
+              '<div class="diy-grid2"><label class="diy-check"><input type="checkbox" data-field="showCountry"> 显示徽记</label><label class="diy-check" data-only="common,flash"><input type="checkbox" data-field="showCategory"> 显示种类</label></div>' +
+              '<div class="diy-grid2" data-only="common,flash"><label class="diy-check"><input type="checkbox" data-field="barShow"> 国标底色条</label><label class="diy-field">RGB<input type="text" data-field="barRgb" placeholder="32,40,46"></label></div><label class="diy-field" data-only="location">徽记缩放<input type="number" data-field="countryScale" min="0" max="3" step="0.05"></label>' +
             "</details>"),
           group("7", "作者署名",
             '<div class="diy-grid2"><label class="diy-check"><input type="checkbox" data-field="showFooter"> 显示署名</label><label class="diy-field">字号<input type="number" data-field="footerSize" min="8" max="40" step="1"></label></div>' +
@@ -698,10 +724,11 @@ function renderShell() {
       '<div class="diy-right-scroll">',
         '<div id="diyCardSide">',
           '<div class="diy-panel-head"><div><span class="diy-eyebrow">导出与库</span><h2>导入码</h2><p>16 位 · 服务端发号</p></div></div>',
-          '<div class="diy-code-box"><span>IMPORT CODE</span><b id="diyCode">—</b><div class="diy-code-actions"><button class="btn" id="diyCopyCode" type="button">复制</button><button class="btn" id="diyNewCode" type="button">重新发号</button></div></div>',
+          '<div class="diy-code-box"><span>IMPORT CODE</span><b id="diyCode">—</b><div class="diy-code-actions"><button class="btn" id="diyCopyCode" type="button">复制</button></div></div>',
           '<div class="diy-info" id="diyInfo"></div>',
           '<div class="diy-group"><h3>国家 · 原版图标</h3><div class="diy-nations" id="diyNations"></div></div>',
-          '<div class="diy-actions"><button class="btn primary" id="diySave" type="button">保存到 DIY 库</button><button class="btn" id="diyPng" type="button">导出 PNG（1000×1404）</button><button class="btn" id="diyZip" type="button">打包 DIY zip</button></div>',
+          '<div class="diy-actions"><button class="btn primary" id="diySave" type="button">保存到 DIY 库</button><button class="btn" id="diyPng" type="button">导出 PNG（1000×1404）</button><button class="btn" id="diyZip" type="button">打包 DIY zip</button><button class="btn" id="diyImport" type="button">导入 DIY zip</button><input id="diyImportFile" type="file" accept=".zip,application/zip" hidden></div>',
+          '<div class="diy-group"><h3>版本历史</h3><div class="diy-version-list" id="diyVersions"></div></div>',
           '<div class="diy-group"><h3>DIY 库</h3><div class="diy-lib" id="diyLib"></div></div>',
         "</div>",
         '<div id="diyPresetSide" hidden>',
@@ -747,7 +774,7 @@ function updatePresetFields() {
   if (!refs.presetKinds) return;
   for (const b of refs.presetKinds.querySelectorAll("[data-kind]")) b.classList.toggle("on", b.dataset.kind === state.presetKind);
   refs.presetBar.hidden = state.presetKind !== "bar";
-  refs.presetImageRow.hidden = !(state.presetKind === "type" || state.presetKind === "corner" || state.presetKind === "bar");
+  refs.presetImageRow.hidden = !(state.presetKind === "type" || state.presetKind === "corner");
   refs.presetKeywordRow.hidden = state.presetKind !== "keyword";
 }
 
@@ -807,8 +834,16 @@ async function applyTemplate(tpl) {
         fr.onload = () => resolve(String(fr.result));
         fr.readAsDataURL(blob);
       });
-      if (tpl.kind === "type") { state.typeImage = tpl.image; state.typeImageData = dataUrl; }
-      if (tpl.kind === "corner") { state.cornerImage = tpl.image; state.cornerImageData = dataUrl; }
+      if (tpl.kind === "type") {
+        state.typeImage = tpl.image; state.typeImageData = dataUrl;
+        state.categoryOffsetX = tpl.offsetX || 0; state.categoryOffsetY = tpl.offsetY || 0;
+        state.categoryScale = tpl.scale || 1;
+      }
+      if (tpl.kind === "corner") {
+        state.cornerImage = tpl.image; state.cornerImageData = dataUrl;
+        state.setIconOffsetX = tpl.offsetX || 0; state.setIconOffsetY = tpl.offsetY || 0;
+        state.setIconScale = tpl.scale || 1;
+      }
     }
     setFormValues(); updateModeVisibility(); scheduleRender();
     toast("已应用预设：" + (tpl.name || tpl.kind));
@@ -832,7 +867,7 @@ async function savePreset() {
     colorRgb: [refs.presetR.value, refs.presetG.value, refs.presetB.value].join(","),
     text: refs.presetKeyword.value || "",
   };
-  if (payload.kind === "bar" && !state.presetImageData) {
+  if (payload.kind === "bar") {
     payload.colorRgb = [refs.presetR.value, refs.presetG.value, refs.presetB.value].join(",");
   } else if (state.presetImageData) {
     payload.image = state.presetImageData;
@@ -845,6 +880,51 @@ async function savePreset() {
     refs.presetName.value = ""; refs.presetImageName.textContent = "未选择图片";
     await refreshTemplates(); toast("已保存预设：" + name);
   } catch (err) { toast("保存预设失败：" + err.message, "bad"); }
+}
+
+async function refreshVersions() {
+  if (!refs.versions) return;
+  refs.versions.innerHTML = "";
+  if (!state.id) { refs.versions.appendChild(el("div", "diy-lib-empty", "保存后显示版本")); return; }
+  try {
+    const data = await api("/api/diy/cards/" + encodeURIComponent(state.id) + "/versions");
+    const items = data.items || [];
+    if (!items.length) { refs.versions.appendChild(el("div", "diy-lib-empty", "暂无版本")); return; }
+    for (const v of items) {
+      const row = document.createElement("button");
+      row.type = "button"; row.className = "diy-version-row";
+      row.innerHTML = "<b>v" + v.version + "</b><span>" + (v.created_at || "") + "</span>";
+      row.addEventListener("click", () => revertVersion(v.version));
+      refs.versions.appendChild(row);
+    }
+  } catch (err) { refs.versions.appendChild(el("div", "diy-lib-empty", "版本读取失败")); }
+}
+
+async function revertVersion(version) {
+  if (!state.id) return;
+  try {
+    await api("/api/diy/cards/" + encodeURIComponent(state.id) + "/revert", { method: "POST", body: { version } });
+    await loadCard(state.id);
+    await refreshVersions();
+    toast("已回滚到 v" + version);
+  } catch (err) { toast("回滚失败：" + err.message, "bad"); }
+}
+
+async function importZipFile() {
+  const file = refs.importFile.files && refs.importFile.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    try {
+      const raw = String(reader.result || "").split(",")[1] || "";
+      const data = await api("/api/import/diy", { method: "POST", body: { data: raw } });
+      toast("已导入 " + data.imported + " 张，跳过 " + (data.skipped || []).length + " 条" + (data.templatesImported ? "，预设 " + data.templatesImported : ""));
+      await refreshLibrary(); await refreshTemplates();
+      if (state.id) await refreshVersions();
+    } catch (err) { toast("导入失败：" + err.message, "bad"); }
+    refs.importFile.value = "";
+  };
+  reader.readAsDataURL(file);
 }
 
 function bind() {
@@ -889,11 +969,12 @@ function bind() {
   refs.save.addEventListener("click", saveCard);
   refs.png.addEventListener("click", exportPng);
   refs.zip.addEventListener("click", exportZip);
+  refs.importBtn.addEventListener("click", () => refs.importFile.click());
+  refs.importFile.addEventListener("change", importZipFile);
   refs.copyCode.addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(state.code || ""); toast("已复制导入码"); }
     catch (e) { toast("复制失败：" + (state.code || ""), "warn"); }
   });
-  refs.newCode.addEventListener("click", refreshCode);
   refs.presetKinds.addEventListener("click", (ev) => {
     const b = ev.target.closest("[data-kind]"); if (!b) return;
     state.presetKind = b.dataset.kind; updatePresetFields();
@@ -934,7 +1015,9 @@ export default async function render({ view }) {
     code: shell.querySelector("#diyCode"), info: shell.querySelector("#diyInfo"), lib: shell.querySelector("#diyLib"),
     kwBox: shell.querySelector("#diyKeywords"),
     save: shell.querySelector("#diySave"), png: shell.querySelector("#diyPng"), zip: shell.querySelector("#diyZip"),
-    copyCode: shell.querySelector("#diyCopyCode"), newCode: shell.querySelector("#diyNewCode"),
+    importBtn: shell.querySelector("#diyImport"), importFile: shell.querySelector("#diyImportFile"),
+    versions: shell.querySelector("#diyVersions"),
+    copyCode: shell.querySelector("#diyCopyCode"),
     zoomHint: shell.querySelector("#diyZoomHint"), zoomBtns: [...shell.querySelectorAll("[data-zoom]")],
     presetKinds: shell.querySelector("#diyPresetKinds"), presetName: shell.querySelector("#diyPresetName"),
     presetBar: shell.querySelector("#diyPresetBar"), presetImageRow: shell.querySelector("#diyPresetImageRow"),
@@ -953,12 +1036,18 @@ export default async function render({ view }) {
   setFormValues();
   updateModeVisibility();
   updatePresetFields();
-  setDirty(false);
+  setDirty(state.dirty);
   await ensureFonts();
-  state.code = null;
-  await refreshCode();
+  if (state.id) {
+    state.code = state.id;
+    if (refs.code) refs.code.textContent = state.code;
+  } else {
+    state.code = null;
+    await refreshCode();
+  }
   await refreshLibrary();
   await renderCanvas();
+  await refreshVersions();
   if (state.zoomMode === "fit") setZoom("fit");
   const onKey = (ev) => {
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "s") { ev.preventDefault(); saveCard(); }
