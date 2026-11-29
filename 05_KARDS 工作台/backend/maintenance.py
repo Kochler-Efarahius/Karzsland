@@ -120,8 +120,16 @@ def purge_trash(kind, entity_id):
             conn.execute("DELETE FROM diy_versions WHERE card_id=?", (entity_id,))
             conn.execute("DELETE FROM diy_codes WHERE code=? OR card_id=?", (entity_id, entity_id))
             conn.execute("DELETE FROM diy_cards WHERE id=?", (entity_id,))
-        cards.refresh_diy()
-    return {"ok": True, "type": kind, "id": entity_id}
+            conn.execute("DELETE FROM trash WHERE entity_type='diy' AND entity_id=?", (entity_id,))
+        # 图片与缩略图一并清掉，别留孤儿文件
+        folder = loc.USER_IMAGES / "diy"
+        if folder.exists():
+            for f in folder.glob(entity_id + ".*"):
+                try:
+                    f.unlink()
+                except OSError:
+                    pass
+    return {"ok": True}
 
 
 def data_info():

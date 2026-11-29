@@ -77,5 +77,61 @@ class DiyTest(unittest.TestCase):
         diy.delete_card(card["id"])
 
 
+class DiyImportTest(unittest.TestCase):
+    """导入的两种主路径：换机（目标库为空）与重入（码冲突）。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.ctx = TempStore().__enter__()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.ctx.__exit__(None, None, None)
+
+    def _wipe(self):
+        for item in diy.list_cards():
+            diy.delete_card(item["id"])
+        from support import store  # noqa: F401  （TempStore 已重定向）
+        import store as store_mod
+        with store_mod.transaction() as conn:
+            conn.execute("DELETE FROM diy_versions")
+            conn.execute("DELETE FROM diy_codes")
+            conn.execute("DELETE FROM diy_cards")
+
+    def test_import_into_empty_library_keeps_codes(self):
+        self._wipe()
+        a = diy.save_card({"name": "迁移卡A", "template": "unit", "type": "步兵单位", "nation": "04苏联", "cost": 1})
+        b = diy.save_card({"name": "迁移卡B", "template": "order", "type": "指令", "nation": "03日本", "cost": 2})
+        raw = diy.export_zip()
+        self._wipe()
+        self.assertEqual(len(diy.list_cards()), 0)
+        res = diy.import_zip(raw)
+        self.assertEqual(res["imported"], 2, res)
+        ids = {c["id"] for c in diy.list_cards()}
+        self.assertIn(a["id"], ids)
+        self.assertIn(b["id"], ids)
+        self.assertEqual(res["mapping"].get(a["id"]), a["id"])
+
+    def test_import_conflict_reissues_code(self):
+        self._wipe()
+        a = diy.save_card({"name": "冲突卡", "template": "unit", "type": "步兵单位", "nation": "04苏联", "cost": 1})
+        raw = diy.export_zip()
+        res = diy.import_zip(raw)
+        self.assertEqual(res["imported"], 1, res)
+        self.assertIn(a["id"], res["mapping"])
+        self.assertNotEqual(res["mapping"][a["id"]], a["id"])
+        self.assertIn(a["id"], res["reasons"])   # reasons 以「旧码」为键
+
+    def test_thumb_saved_and_reported(self):
+        png = bytes.fromhex(
+            "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
+            "0000000d49444154789c6360000000020001e221bc330000000049454e44ae426082"
+        )
+        self._wipe()
+        card = diy.save_card({"name": "缩略卡", "thumb": "data:image/png;base64," + base64.b64encode(png).decode()})
+        self.assertTrue(card["thumb"].startswith("/user-images/diy/"))
+        self.assertTrue((loc.USER_IMAGES / "diy" / (card["id"] + "_thumb.png")).exists())
+
+
 if __name__ == "__main__":
     unittest.main()

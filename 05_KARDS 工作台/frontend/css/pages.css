@@ -757,11 +757,10 @@
 .diy-zoom{display:flex;gap:3px}
 .diy-zoom button{height:20px;padding:0 9px;font-size:8.5px;border:1px solid var(--line);border-radius:99px;background:var(--surface);color:var(--muted);cursor:pointer}
 .diy-zoom button.on{background:var(--role-dark);border-color:var(--role-dark);color:var(--role-light)}
-.diy-canvas-wrap{min-height:0;overflow:auto;display:flex;align-items:center;justify-content:center;padding:16px}
-.diy-canvas-wrap canvas{display:block;width:auto;height:auto;max-width:100%;max-height:100%;background:#fff;border-radius:6px;box-shadow:var(--shadow-2)}
-.diy-canvas-wrap.zoom-100{align-items:flex-start;justify-content:flex-start}
-.diy-canvas-wrap.zoom-100 canvas{width:1000px;height:1404px;max-width:none;max-height:none}
-.diy-canvas-wrap.zoom-200 canvas{width:2000px;height:2808px;max-width:none;max-height:none}
+/* 视图层：画布永远 1000×1404 位图，缩放/平移只作用于 CSS transform */
+.diy-canvas-wrap{position:relative;min-height:0;overflow:hidden;background:var(--bg);touch-action:none;cursor:grab}
+.diy-canvas-wrap canvas{position:absolute;left:0;top:0;display:block;width:1000px;height:1404px;max-width:none;max-height:none;transform-origin:0 0;will-change:transform;background:#fff;border-radius:6px;box-shadow:var(--shadow-2);user-select:none;-webkit-user-drag:none}
+.diy-canvas-wrap.dragging{cursor:grabbing}
 .diy-stage-foot{height:24px;display:flex;align-items:center;justify-content:space-between;padding:0 12px;font-size:8px;color:var(--muted-2);border-top:1px solid var(--line-soft);background:var(--surface)}
 .diy-code-box{margin:10px 12px 0;padding:9px 10px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface)}
 .diy-code-box>span{font-size:7.5px;letter-spacing:.14em;color:var(--muted-2)}

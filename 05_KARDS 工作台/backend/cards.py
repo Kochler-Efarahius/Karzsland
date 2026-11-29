@@ -179,6 +179,15 @@ def _load_diy():
         image = row["image_path"] or ""
         if image and not image.startswith("/"):
             image = "/user-images/" + urllib.parse.quote(image, safe="/")
+        # 成品卡缩略（416×585）优先；没有缩略时退回插画
+        thumb = ""
+        stem = row["image_path"].rsplit(".", 1)[0] if row["image_path"] else ("diy/" + row["id"])
+        if True:
+            cand = stem + "_thumb.png"
+            if (loc.USER_IMAGES / cand).exists():
+                thumb = "/user-images/" + urllib.parse.quote(cand, safe="/")
+        if not thumb:
+            thumb = image
         out.append({
             "id": row["id"],
             "name": row["name"] or "(未命名 DIY)",
@@ -198,8 +207,8 @@ def _load_diy():
             "attack": row["attack"],
             "defense": row["defense"],
             "importCode": row["id"],
-            "image": image,
-            "thumb": image,
+            "image": thumb or image,
+            "thumb": thumb or image,
             "text": row["text"] or "",
             "keywords": [],
             "relations": [],
@@ -485,19 +494,33 @@ def image_file(card_id):
             return path
     try:
         row = store.one(
-            "SELECT image_path FROM diy_cards WHERE id=? AND deleted_at IS NULL", (card_id,)
+            "SELECT id, image_path FROM diy_cards WHERE id=? AND deleted_at IS NULL", (card_id,)
         )
     except Exception:
         row = None
     if row and row.get("image_path"):
-        path = loc.IMAGES / row["image_path"]
-        if path.exists():
-            return path
-        path = loc.USER_IMAGES / row["image_path"]
-        if path.exists():
-            return path
+            path = loc.IMAGES / row["image_path"]
+            if path.exists():
+                return path
+            path = loc.USER_IMAGES / row["image_path"]
+            if path.exists():
+                return path
     return None
 
+
+def thumb_file(card_id):
+    """DIY 成品卡缩略（416×585）。卡组图/卡牌库大览用它；大览插画裁切仍走 image_file。"""
+    try:
+        row = store.one(
+            "SELECT id, image_path FROM diy_cards WHERE id=? AND deleted_at IS NULL", (card_id,)
+        )
+    except Exception:
+        return None
+    if not row:
+        return None
+    stem = row["image_path"].rsplit(".", 1)[0] if row.get("image_path") else ("diy/" + row["id"])
+    path = loc.USER_IMAGES / (stem + "_thumb.png")
+    return path if path.exists() else None
 
 def art_crop(card_id):
     """按方案 D23 裁切纯卡图：横向 7%–93%、纵向 14.5%–57.5%，缓存到 data/cache/art。"""

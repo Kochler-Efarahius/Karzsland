@@ -4,6 +4,7 @@ import { store } from "../store.js";
 import { toast } from "../ui/toast.js";
 import { el } from "../ui/empty.js";
 import { confirmDialog } from "../ui/modal.js";
+import { renderCard, ensureFonts as ensureRenderFonts } from "./diy-render.js";
 
 const CW = 1000, CH = 1404;
 const ASSET = "/diy-assets/CardMake/";
@@ -40,13 +41,14 @@ const state = {
   template: "unit", type: "步兵单位", nation: "04苏联", name: "新制卡", englishName: "",
   cost: 1, actionCost: 0, attack: 1, defense: 1, hqDefense: 20,
   rarity: "特殊", series: "基础", setIcon: "基础", text: "", keywords: [],
-  triggers: [], effects: [], targets: [], playable: true, showNumber: true, symbolHeight: 1, overallHeight: 1, offsetX: 0, offsetY: 0,
+  triggers: [], effects: [], targets: [], playable: true, showNumber: true, symbolHeight: 1, overallHeight: 1, artScale: 1, offsetX: 0, offsetY: 0,
   flashColor: "金色", flashBranch: "陆军",
-  dirty: false, saving: false, renderSeq: 0, zoom: "fit", cards: [], mounted: false
+  dirty: false, saving: false, renderSeq: 0, zoom: 0, panX: 0, panY: 0, zoomMode: "fit", cards: [], mounted: false
 };
 
 let page = null;
 let refs = {};
+let drag = null;   // 当前拖动会话：{id,x,y,panX,panY,moved}
 let imgCache = new Map();
 let fontReady = null;
 
@@ -66,10 +68,9 @@ function loadImg(src) {
 }
 
 function ensureFonts() {
+  // 字体由 diy-render 统一注册（FontFace + document.fonts.add），这里只做一次性等待
   if (fontReady) return fontReady;
-  fontReady = Promise.all(FONT_FACES.map((name) => {
-    try { return document.fonts.load('100px "' + name + '"'); } catch (e) { return Promise.resolve(); }
-  })).catch(() => null);
+  fontReady = ensureRenderFonts(asset);
   return fontReady;
 }
 
@@ -160,115 +161,43 @@ async function renderCanvas() {
   if (!refs.canvas) return;
   const seq = ++state.renderSeq;
   await ensureFonts();
+  if (seq !== state.renderSeq) return;
   const nation = nationInfo(state.nation);
+  const nationName = nation.name === "澳新" ? "英国" : nation.name;
+  const flash = state.template === "flash";
+  const isLoc = state.template === "location";
+  const num = state.cost >= 10 ? "K_10" : "K_0_9";
   const imgs = await Promise.all([
-    artSrc() ? loadImg(artSrc()) : loadImg(PLACEHOLDER),
+    loadImg(artSrc() || PLACEHOLDER),
     loadImg(frameAsset()),
     loadImg(asset("playerCustomization/cornerIcon/" + (SETS.includes(state.setIcon) ? state.setIcon : "基础") + ".png")),
-    loadImg(asset("country/" + (nation.name === "澳新" ? "英国" : nation.name) + ".png")),
+    loadImg(asset("country/" + nationName + ".png")),
     loadImg(asset("category/" + typeShort(state.type) + ".png")),
     loadImg(asset("rarity/" + state.rarity + ".png")),
-    loadImg(asset("cardNumber/" + (state.cost >= 10 ? "K_10" : "K_0_9") + ".png")),
-    state.template === "location" ? loadImg(asset("location/" + nation.name + "_白.png")) : Promise.resolve(null),
-    state.template === "location" ? loadImg(asset("location/shields/" + nation.name + "_遮罩.png")) : Promise.resolve(null),
-    state.template === "flash" ? loadImg(asset("flashCard/bottomCountryIcon/底部_" + nation.short + ".png")) : Promise.resolve(null)
+    loadImg(asset("cardNumber/" + num + ".png")),
+    isLoc ? loadImg(asset("location/" + nationName + "_白.png")) : Promise.resolve(null),
+    isLoc ? loadImg(asset("location/shields/" + nationName + "_遮罩.png")) : Promise.resolve(null),
+    flash ? loadImg(asset("flashCard/bottomCountryIcon/底部_" + nation.short + ".png")) : Promise.resolve(null),
+    flash ? loadImg(asset("flashCard/rarity/" + state.rarity + "_黑.png")) : Promise.resolve(null)
   ]);
   if (seq !== state.renderSeq) return;
-  const [artImg, frameImg, setImg, countryImg, catImg, rarityImg, numImg, emblemImg, shieldImg, bottomImg] = imgs;
-  const canvas = refs.canvas;
-  const ctx = canvas.getContext("2d");
-  ctx.clearRect(0, 0, CW, CH);
-  ctx.save();
-  roundRect(ctx, 0, 0, CW, CH, 30);
-  ctx.clip();
-  ctx.fillStyle = "#e7e2d2";
-  ctx.fillRect(0, 0, CW, CH);
-  const art = artImg || await loadImg(PLACEHOLDER);
-  const oh = Math.max(0.8, Math.min(1.15, Number(state.overallHeight) || 1));
-  drawCover(ctx, art, 0, (CH - CH * oh) / 2, CW, CH * oh, state.offsetX, state.offsetY);
-  if (frameImg) ctx.drawImage(frameImg, 0, 0, CW, CH);
-  // 扩展包角标
-  if (setImg) ctx.drawImage(setImg, 192, 24, 48, 43);
-  // 国家徽记
-  if (countryImg) {
-    const s = Math.max(0.2, Number(state.symbolHeight) || 1);
-    const w = 88 * s, h = 88 * s;
-    ctx.drawImage(countryImg, 900 - w / 2, 112 - h / 2, w, h);
-  }
-  // 卡名
-  const name = String(state.name || "新制卡");
-  if (state.template === "location") {
-    const size = fitText(ctx, name, 860, 150, "KZ-Roboto");
-    ctx.font = font(size, size > 110 ? "KZ-Roboto" : "KZ-Siyuan");
-    ctx.fillStyle = "#b9b8a0";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(name, 500, 777);
-    if (emblemImg) ctx.drawImage(emblemImg, 500 - 200, 220, 400, 264);
-    if (shieldImg) {
-      ctx.drawImage(shieldImg, 500 - 170, 870, 340, 340);
-      ctx.fillStyle = "#b9b8a0";
-      ctx.font = font(150, "KZ-Roboto");
-      ctx.textAlign = "center";
-      ctx.fillText(String(Math.round(Number(state.hqDefense) || 0)), 500, 1038);
-    }
-    if (state.text) {
-      ctx.fillStyle = "#3b3a40";
-      ctx.font = font(26, "KZ-Siyuan");
-      ctx.textAlign = "center";
-      const lines = wrapText(ctx, state.text, 820, 26).slice(0, 3);
-      lines.forEach((line, i) => ctx.fillText(line, 500, 1180 + i * 34));
-    }
-  } else {
-    ctx.fillStyle = "#3b3a40";
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-    const size = fitText(ctx, name, 700, 54, "KZ-Siyuan");
-    ctx.font = font(size, size > 40 ? "KZ-Siyuan" : "KZ-Franklin");
-    ctx.fillText(name, 210, 100);
-    // 费用
-    ctx.textAlign = "center";
-    ctx.fillStyle = "#b9b8a0";
-    const costText = String(Math.round(Number(state.cost) || 0));
-    ctx.font = font(costText.length > 1 ? 84 : 122, "KZ-Roboto");
-    ctx.fillText(costText, 100, 106);
-    // 攻/防（单位）
-    if (state.template === "unit" || state.template === "flash") {
-      ctx.fillStyle = "#b9b8a0";
-      ctx.font = font(64, "KZ-Roboto");
-      ctx.fillText(String(Math.round(Number(state.attack) || 0)), 118, 210);
-      ctx.fillText(String(Math.round(Number(state.defense) || 0)), 118, 1120);
-      ctx.font = font(28, "KZ-Siyuan");
-      ctx.fillStyle = "#3b3a40";
-      ctx.fillText("攻", 118, 254);
-      ctx.fillText("防", 118, 1164);
-    }
-    // 兵种图标：取 category 精灵的中间一格
-    if (catImg) {
-      ctx.save();
-      ctx.globalAlpha = 0.95;
-      ctx.drawImage(catImg, 220, 0, 220, 179, 440, 964, 120, 98);
-      ctx.restore();
-    }
-    // 描述
-    if (state.text) {
-      ctx.fillStyle = "#3b3a40";
-      ctx.textAlign = "left";
-      const lines = wrapText(ctx, state.text, 890, 30).slice(0, 6);
-      ctx.font = font(30, "KZ-Siyuan");
-      lines.forEach((line, i) => ctx.fillText(line, 55, 1060 + i * 42));
-    }
-    // 卡号
-    if (state.showNumber && numImg) {
-      const w = state.cost >= 10 ? 70 : 35;
-      ctx.drawImage(numImg, 163, 1352, w, 42);
-    }
-    // 稀有度
-    if (rarityImg) ctx.drawImage(rarityImg, 500 - 50, 1342, 100, 42);
-    // 闪卡底部国家条
-    if (state.template === "flash" && bottomImg) ctx.drawImage(bottomImg, 0, 1244, 785, 160);
-  }
-  ctx.restore();
+  const [artImg, frameImg, setImg, countryImg, catImg, rarityImg, numImg, emblemImg, shieldImg, bottomImg, flashRarityImg] = imgs;
+  const ctx = refs.canvas.getContext("2d");
+  renderCard(ctx, state, {
+    art: artImg || null,
+    frame: frameImg,
+    setIcon: setImg,
+    country: countryImg,
+    category: catImg,
+    rarity: rarityImg,
+    number: numImg,
+    numberHi: numImg,
+    locationEmblem: emblemImg,
+    locationShield: shieldImg,
+    flashBottom: bottomImg,
+    flashRarity: flashRarityImg,
+    placeholder: !artSrc()
+  });
   refs.canvas.dataset.ready = "1";
 }
 
@@ -405,8 +334,10 @@ function payload() {
     targets: typeof state.targets === "string" ? state.targets.split(/[,，、]/).map((x) => x.trim()).filter(Boolean) : (state.targets || []),
     playable: state.playable,
     showNumber: state.showNumber, symbolHeight: state.symbolHeight, overallHeight: state.overallHeight,
+    artScale: state.artScale,
     offsetX: state.offsetX, offsetY: state.offsetY, flashColor: state.flashColor, flashBranch: state.flashBranch,
-    image: state.art || undefined
+    image: state.art || undefined,
+    thumb: refs.canvas ? thumbCanvas().toDataURL("image/png") : undefined
   };
 }
 
@@ -414,6 +345,8 @@ async function saveCard() {
   if (state.saving) return;
   state.saving = true; setDirty(true);
   try {
+    await renderCanvas();   // 先出当前帧，缩略图不能拿旧画面
+
     const data = state.id
       ? await api("/api/diy/cards/" + encodeURIComponent(state.id), { method: "PUT", body: payload() })
       : await api("/api/diy/cards", { method: "POST", body: payload() });
@@ -437,11 +370,19 @@ async function loadCard(id) {
     state.name = card.name || "未命名"; state.cost = card.cost ?? 1; state.actionCost = card.actionCost ?? 0;
     state.attack = card.attack ?? 1; state.defense = card.defense ?? 1; state.hqDefense = card.hqDefense ?? 20;
     state.rarity = card.rarity || "特殊"; state.series = card.series || "基础";
+    state.englishName = card.englishName || "";
+    state.setIcon = card.setIcon || "基础";
+    state.flashColor = card.flashColor || "金色";
+    state.flashBranch = card.flashBranch || "陆军";
+    state.showNumber = card.showNumber !== false;
+    state.offsetX = card.offsetX || 0; state.offsetY = card.offsetY || 0;
+    state.symbolHeight = card.symbolHeight || 1; state.overallHeight = card.overallHeight || 1;
+    state.artScale = card.artScale || 1;
     state.text = card.text || ""; state.keywords = card.keywords || []; state.playable = !!card.playable;
     state.artPath = card.image || null; state.art = null;
     state.artName = card.image ? "已保存插画" : "";
     state.dirty = false; state.saving = false;
-    setFormValues(); updateTemplateVisibility(); scheduleRender(); setDirty(false);
+    setFormValues(); updateTemplateVisibility(); scheduleRender(); setZoom("fit"); setDirty(false);
     toast("已载入 " + (card.name || card.id));
   } catch (err) { toast("载入失败：" + err.message, "bad"); }
 }
@@ -459,11 +400,13 @@ async function deleteCard(id) {
 function clearState() {
   state.id = null; state.code = null; state.art = null; state.artPath = null; state.artName = "";
   state.template = "unit"; state.type = "步兵单位"; state.nation = "04苏联"; state.name = "新制卡";
+  state.englishName = "";
   state.cost = 1; state.actionCost = 0; state.attack = 1; state.defense = 1; state.hqDefense = 20;
   state.rarity = "特殊"; state.series = "基础"; state.setIcon = "基础"; state.text = ""; state.keywords = [];
   state.triggers = ""; state.effects = ""; state.targets = "";
-  state.playable = true; state.showNumber = true; state.symbolHeight = 1; state.overallHeight = 1;
+  state.playable = true; state.showNumber = true; state.symbolHeight = 1; state.overallHeight = 1; state.artScale = 1;
   state.offsetX = 0; state.offsetY = 0; state.flashColor = "金色"; state.flashBranch = "陆军";
+  state.zoomMode = "fit"; drag = null;
   state.dirty = false;
 }
 
@@ -471,18 +414,37 @@ function newCard() {
   clearState();
   setFormValues(); updateTemplateVisibility();
   if (refs.artName) refs.artName.textContent = "未选择插画";
-  scheduleRender(); refreshCode(); setDirty(false);
+  scheduleRender(); setZoom("fit"); refreshCode(); setDirty(false);
+}
+
+// 416×585 成品缩略：官方卡图尺寸，卡牌库与卡组图都用它
+function thumbCanvas() {
+  const c = document.createElement("canvas");
+  c.width = 416; c.height = 585;
+  const g = c.getContext("2d");
+  g.imageSmoothingQuality = "high";
+  g.drawImage(refs.canvas, 0, 0, 416, 585);
+  return c;
+}
+
+function download(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
 async function exportPng() {
   await renderCanvas();
+  const stamp = Date.now();
+  const base = state.name || "DIY";
   refs.canvas.toBlob((blob) => {
     if (!blob) { toast("导出失败", "bad"); return; }
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url; a.download = (state.name || "DIY") + "_" + Date.now() + ".png"; a.click();
-    URL.revokeObjectURL(url);
-    toast("已导出 1000×1404 PNG");
+    download(blob, base + "_1000x1404_" + stamp + ".png");
+    thumbCanvas().toBlob((small) => {
+      if (small) download(small, base + "_416x585_" + stamp + ".png");
+      toast("已导出 1000×1404 + 416×585 PNG");
+    }, "image/png");
   }, "image/png");
 }
 
@@ -499,12 +461,117 @@ async function exportZip() {
   } catch (err) { toast("导出 zip 失败：" + err.message, "bad"); }
 }
 
-function setZoom(z) {
-  state.zoom = z;
+// ---- 视图：自由缩放与拖动（只动 CSS transform，画布位图永远 1000×1404）----
+const VIEW_MIN = 0.25;   // 最小缩放 = 适应 × 0.25
+const VIEW_MAX = 4;      // 最大缩放 = 400%
+const VIEW_INSET = 16;   // 与旧 padding 一致，保证「适应」后的显示尺寸不变
+const VIEW_KEEP = 80;    // 平移时至少留在容器内的像素，避免把卡拖丢
+
+function viewBox() {
+  const el = refs.canvasWrap;
+  if (!el) return { w: CW, h: CH };
+  return { w: Math.max(40, el.clientWidth - VIEW_INSET * 2), h: Math.max(40, el.clientHeight - VIEW_INSET * 2) };
+}
+
+function fitScale() {
+  const box = viewBox();
+  return Math.min(1, box.w / CW, box.h / CH);
+}
+
+function clampScale(s) {
+  const v = Number(s);
+  const safe = Number.isFinite(v) && v > 0 ? v : fitScale();
+  return Math.max(fitScale() * VIEW_MIN, Math.min(VIEW_MAX, safe));
+}
+
+function centerView(scale) {
+  const el = refs.canvasWrap;
+  const w = el ? el.clientWidth : CW, h = el ? el.clientHeight : CH;
+  return { x: (w - CW * scale) / 2, y: (h - CH * scale) / 2 };
+}
+
+function clampPan(x, y, scale) {
+  const el = refs.canvasWrap;
+  if (!el) return { x: x, y: y };
+  const keep = Math.min(VIEW_KEEP, CW * scale * 0.5);
+  const loX = keep - CW * scale, hiX = el.clientWidth - keep;
+  const loY = keep - CH * scale, hiY = el.clientHeight - keep;
+  return { x: Math.min(hiX, Math.max(loX, x)), y: Math.min(hiY, Math.max(loY, y)) };
+}
+
+function applyView(opts) {
+  const el = refs.canvasWrap;
+  if (!el || !refs.canvas) return;
+  state.zoom = clampScale(state.zoom);
+  // 滚轮要保住光标下的那个像素，不能被「最小可视」夹取拽走；拖动/档位/重排才夹取
+  if (!opts || opts.clamp !== false) {
+    const p = clampPan(state.panX, state.panY, state.zoom);
+    state.panX = p.x; state.panY = p.y;
+  }
+  refs.canvas.style.transform = "translate(" + state.panX.toFixed(2) + "px," + state.panY.toFixed(2) + "px) scale(" + state.zoom.toFixed(5) + ")";
+  el.classList.toggle("dragging", !!drag);
+  if (refs.zoomHint) refs.zoomHint.textContent = Math.round(state.zoom * 100) + "%" + (state.zoomMode === "fit" ? " · 适应" : "");
+  const buttons = refs.zoomBtns || [];
+  for (const b of buttons) b.classList.toggle("on", b.dataset.zoom === state.zoomMode);
+}
+
+function setZoom(mode) {
   if (!refs.canvasWrap) return;
-  refs.canvasWrap.classList.toggle("zoom-100", z === "100");
-  refs.canvasWrap.classList.toggle("zoom-200", z === "200");
-  for (const b of refs.stage.querySelectorAll("[data-zoom]")) b.classList.toggle("on", b.dataset.zoom === z);
+  drag = null;
+  const scale = mode === "fit" ? fitScale() : mode === "100" ? 1 : 2;
+  state.zoomMode = mode;
+  state.zoom = clampScale(scale);
+  const c = centerView(state.zoom);
+  state.panX = c.x; state.panY = c.y;
+  applyView();
+}
+
+function onWheel(ev) {
+  if (!refs.canvasWrap) return;
+  ev.preventDefault();
+  drag = null;
+  const rect = refs.canvasWrap.getBoundingClientRect();
+  const px = ev.clientX - rect.left, py = ev.clientY - rect.top;
+  const from = state.zoom > 0 ? state.zoom : fitScale();
+  // deltaMode：0=像素，1=行（Firefox 鼠标轮），2=页
+  const dy = ev.deltaMode === 1 ? ev.deltaY * 16 : ev.deltaMode === 2 ? ev.deltaY * refs.canvasWrap.clientHeight : ev.deltaY;
+  const to = clampScale(from * Math.exp(-dy * 0.001));
+  if (Math.abs(to - from) < 1e-6) return;
+  const cx = (px - state.panX) / from, cy = (py - state.panY) / from;
+  state.zoomMode = "";
+  state.zoom = to;
+  state.panX = px - cx * to;
+  state.panY = py - cy * to;
+  applyView({ clamp: false });
+}
+
+function onPointerDown(ev) {
+  if (!refs.canvasWrap || ev.button !== 0 || drag) return;
+  drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, panX: state.panX, panY: state.panY, moved: false };
+  try { refs.canvasWrap.setPointerCapture(ev.pointerId); } catch (e) { /* 无指针捕获时退化为普通拖动 */ }
+}
+
+function onPointerMove(ev) {
+  if (!drag || ev.pointerId !== drag.id) return;
+  const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+  if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
+  drag.moved = true;
+  state.panX = drag.panX + dx;
+  state.panY = drag.panY + dy;
+  applyView();
+}
+
+function onPointerUp(ev) {
+  if (!drag || ev.pointerId !== drag.id) return;
+  drag = null;
+  applyView();
+  try { refs.canvasWrap.releasePointerCapture(ev.pointerId); } catch (e) { /* 忽略 */ }
+}
+
+function onViewportResize() {
+  if (!refs.canvasWrap) return;
+  if (state.zoomMode === "fit") { setZoom("fit"); return; }
+  applyView();
 }
 
 function renderShell() {
@@ -514,7 +581,7 @@ function renderShell() {
       '<div class="diy-panel-head"><div><span class="diy-eyebrow">制卡器</span><h2>DIY 编辑器</h2><p>1000×1404 · 本地素材</p></div></div>',
       '<div class="diy-left-scroll" id="diyLeft">',
         '<div class="diy-group"><h3><b>1</b> 模板</h3><div class="diy-seg" id="diyTemplates">' + TEMPLATES.map((t) => '<button type="button" data-template="' + t.id + '">' + t.label + '</button>').join("") + '</div><button class="btn" id="diyNew" type="button">＋ 新卡</button></div>',
-        '<div class="diy-group"><h3><b>2</b> 插画</h3><button class="btn" id="diyArtBtn" type="button">选择插画</button><input id="diyArt" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden><div class="diy-hint" id="diyArtName">未选择插画</div><div class="diy-grid2"><label class="diy-field">水平偏移<input type="range" data-field="offsetX" min="-300" max="300" step="1"></label><label class="diy-field">竖直偏移<input type="range" data-field="offsetY" min="-500" max="300" step="1"></label></div><div class="diy-grid2"><label class="diy-field">符号高度<input type="range" data-field="symbolHeight" min="0.4" max="1.5" step="0.05"></label><label class="diy-field">整体高度<input type="range" data-field="overallHeight" min="0.8" max="1.15" step="0.01"></label></div></div>',
+        '<div class="diy-group"><h3><b>2</b> 插画</h3><button class="btn" id="diyArtBtn" type="button">选择插画</button><input id="diyArt" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden><div class="diy-hint" id="diyArtName">未选择插画</div><div class="diy-grid2"><label class="diy-field">水平偏移<input type="range" data-field="offsetX" min="-300" max="300" step="1"></label><label class="diy-field">竖直偏移<input type="range" data-field="offsetY" min="-500" max="300" step="1"></label></div><div class="diy-grid2"><label class="diy-field">符号高度<input type="range" data-field="symbolHeight" min="0.4" max="1.5" step="0.05"></label><label class="diy-field">整体高度<input type="range" data-field="overallHeight" min="0.8" max="1.15" step="0.01"></label></div><label class="diy-field">插画缩放<input type="range" data-field="artScale" min="0.2" max="3" step="0.05"></label></div>',
         '<div class="diy-group"><h3><b>3</b> 数值</h3><div class="diy-grid2"><label class="diy-field">卡名<input type="text" data-field="name" maxlength="60"></label><label class="diy-field">英文名<input type="text" data-field="englishName" maxlength="60"></label></div><div class="diy-grid2"><label class="diy-field">费用<input type="number" data-field="cost" min="0" max="99"></label><label class="diy-field">行动费<input type="number" data-field="actionCost" min="0" max="99"></label></div><div class="diy-grid2" data-only="unit,flash"><label class="diy-field">攻击<input type="number" data-field="attack" min="0" max="99"></label><label class="diy-field">防御<input type="number" data-field="defense" min="0" max="99"></label></div><div class="diy-grid2" data-only="location"><label class="diy-field">总部血量<input type="number" data-field="hqDefense" min="0" max="999"></label></div></div>',
         '<div class="diy-group"><h3><b>4</b> 兵种 / 国家 / 套装</h3><label class="diy-field">兵种<select data-field="type">' + TYPES.map((t) => '<option value="' + t.value + '">' + t.value + '</option>').join("") + '</select></label><label class="diy-field">扩展包<select data-field="series">' + SETS.map((s) => '<option value="' + s + '">' + s + '</option>').join("") + '</select></label><label class="diy-field">扩展包角标<select data-field="setIcon">' + SETS.map((s) => '<option value="' + s + '">' + s + '</option>').join("") + '</select></label><div class="diy-grid2"><label class="diy-field">稀有度<select data-field="rarity">' + RARITIES.map((r) => '<option value="' + r + '">' + r + '</option>').join("") + '</select></label><label class="diy-field">闪卡颜色<select data-field="flashColor" data-only="flash">' + FLASH_COLORS.map((c) => '<option value="' + c + '">' + c + '</option>').join("") + '</select></label></div><label class="diy-field" data-only="flash">闪卡兵种<select data-field="flashBranch">' + FLASH_BRANCHES.map((b) => '<option value="' + b.value + '">' + b.value + '</option>').join("") + '</select></label></div>',
         '<div class="diy-group"><h3><b>5</b> 词条</h3><div class="diy-kw" id="diyKeywords"></div></div>',
@@ -572,6 +639,11 @@ function bind() {
     const b = ev.target.closest("[data-zoom]");
     if (b) setZoom(b.dataset.zoom);
   });
+  refs.canvasWrap.addEventListener("wheel", onWheel, { passive: false });
+  refs.canvasWrap.addEventListener("pointerdown", onPointerDown);
+  refs.canvasWrap.addEventListener("pointermove", onPointerMove);
+  refs.canvasWrap.addEventListener("pointerup", onPointerUp);
+  refs.canvasWrap.addEventListener("pointercancel", onPointerUp);
   refs.save.addEventListener("click", saveCard);
   refs.png.addEventListener("click", exportPng);
   refs.zip.addEventListener("click", exportZip);
@@ -599,8 +671,11 @@ export default async function render({ view }) {
     stage: shell.querySelector("#diyStage"), nations: shell.querySelector("#diyNations"),
     code: shell.querySelector("#diyCode"), info: shell.querySelector("#diyInfo"), lib: shell.querySelector("#diyLib"),
     save: shell.querySelector("#diySave"), png: shell.querySelector("#diyPng"), zip: shell.querySelector("#diyZip"),
-    copyCode: shell.querySelector("#diyCopyCode"), newCode: shell.querySelector("#diyNewCode")
+    copyCode: shell.querySelector("#diyCopyCode"), newCode: shell.querySelector("#diyNewCode"),
+    zoomHint: shell.querySelector("#diyZoomHint"),
+    zoomBtns: [...shell.querySelectorAll("[data-zoom]")]
   };
+  setZoom("fit");   // 首帧就摆正：不等字体/发号/库这三条 await，避免加载期按 100% 裁切
   bind();
   window.__kzDiy = state;
   setFormValues();
@@ -609,10 +684,21 @@ export default async function render({ view }) {
   await refreshCode();
   await refreshLibrary();
   await renderCanvas();
+  if (state.zoomMode === "fit") setZoom("fit");   // 加载期间容器尺寸可能变了，只在仍是「适应」时重算
   setDirty(false);
   const onKey = (ev) => {
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "s") { ev.preventDefault(); saveCard(); }
   };
   document.addEventListener("keydown", onKey);
-  return () => document.removeEventListener("keydown", onKey);
+  window.addEventListener("resize", onViewportResize);
+  return () => {
+    document.removeEventListener("keydown", onKey);
+    window.removeEventListener("resize", onViewportResize);
+    refs.canvasWrap.removeEventListener("wheel", onWheel);
+    refs.canvasWrap.removeEventListener("pointerdown", onPointerDown);
+    refs.canvasWrap.removeEventListener("pointermove", onPointerMove);
+    refs.canvasWrap.removeEventListener("pointerup", onPointerUp);
+    refs.canvasWrap.removeEventListener("pointercancel", onPointerUp);
+    drag = null;
+  };
 }

@@ -630,7 +630,26 @@ class Handler(BaseHTTPRequestHandler):
                     self._send_bytes(diy.export_zip(), "application/zip", filename="kards-diy.zip")
                     return
                 if path.startswith("/api/diy/cards/"):
-                    card_id = urllib.parse.unquote(path[len("/api/diy/cards/"):])
+                    rest = path[len("/api/diy/cards/"):]
+                    parts = [x for x in rest.split("/") if x]
+                    if len(parts) == 2 and parts[1] in ("versions", "revert"):
+                        target = urllib.parse.unquote(parts[0])
+                        if parts[1] == "versions":
+                            if method != "GET":
+                                raise ApiError(405, "method_not_allowed", "版本列表只支持 GET")
+                            self._send_json(diy.list_versions(target)); return
+                        if method != "POST":
+                            raise ApiError(405, "method_not_allowed", "回滚只支持 POST")
+                        body = self._parse_json(raw_body)
+                        try:
+                            version = int(body.get("version") or 0)
+                        except (TypeError, ValueError):
+                            raise ApiError(400, "invalid_body", "version 必须是整数")
+                        data = diy.revert_version(target, version)
+                        if data is None:
+                            raise ApiError(404, "diy_not_found", "版本不存在")
+                        self._send_json(data); return
+                    card_id = urllib.parse.unquote(rest)
                     if not card_id or "/" in card_id:
                         raise ApiError(404, "diy_not_found", "DIY 卡不存在")
                     if method == "GET":

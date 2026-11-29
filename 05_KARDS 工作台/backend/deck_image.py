@@ -100,7 +100,7 @@ def render(deck):
         if item.get("__hq__"):
             _draw_blank(canvas, draw, box, item.get("nation"), "HQ · " + (item.get("name") or "")[:6])
             continue
-        src = cards_mod.image_file(item["id"])
+        src = cards_mod.thumb_file(item["id"]) or cards_mod.image_file(item["id"])
         if not src:
             _draw_blank(canvas, draw, box, item.get("nation"))
             continue

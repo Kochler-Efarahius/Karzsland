@@ -14,7 +14,7 @@ from datetime import datetime
 
 import locations as loc
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 3
 
 _WRITE_LOCK = threading.RLock()
 _INIT_LOCK = threading.Lock()
@@ -107,6 +107,16 @@ CREATE TABLE IF NOT EXISTS diy_cards (
   playable INTEGER,
   image_path TEXT,
   template TEXT,
+  english_name TEXT,
+  set_icon TEXT,
+  flash_color TEXT,
+  flash_branch TEXT,
+  show_number INTEGER DEFAULT 1,
+  offset_x REAL DEFAULT 0,
+  offset_y REAL DEFAULT 0,
+  symbol_height REAL DEFAULT 1,
+  overall_height REAL DEFAULT 1,
+  art_scale REAL DEFAULT 1,
   version INTEGER,
   created_at TEXT,
   updated_at TEXT,
@@ -210,6 +220,14 @@ def one(sql, args=()):
         conn.close()
 
 
+def _ensure_columns(conn, table, columns):
+    """给已存在的表补列（幂等）。迁移只做 ADD COLUMN，不动旧数据。"""
+    have = {r["name"] for r in conn.execute("PRAGMA table_info(" + table + ")")}
+    for name, decl in columns:
+        if name not in have:
+            conn.execute("ALTER TABLE " + table + " ADD COLUMN " + name + " " + decl)
+
+
 def init():
     """建库 + 迁移 + 每日备份。可重复调用。"""
     global _initialized
@@ -227,6 +245,30 @@ def init():
             if current < 1:
                 conn.execute(
                     "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (1, ?)",
+                    (_now(),),
+                )
+            if current < 2:
+                # v2：DIY 版式字段落库（英文名/角标/闪卡颜色兵种/卡号开关/偏移/符号与整体高度）
+                _ensure_columns(conn, "diy_cards", [
+                    ("english_name", "TEXT"),
+                    ("set_icon", "TEXT"),
+                    ("flash_color", "TEXT"),
+                    ("flash_branch", "TEXT"),
+                    ("show_number", "INTEGER DEFAULT 1"),
+                    ("offset_x", "REAL DEFAULT 0"),
+                    ("offset_y", "REAL DEFAULT 0"),
+                    ("symbol_height", "REAL DEFAULT 1"),
+                    ("overall_height", "REAL DEFAULT 1"),
+                ])
+                conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (2, ?)",
+                    (_now(),),
+                )
+            if current < 3:
+                # v3：插画自由缩放
+                _ensure_columns(conn, "diy_cards", [("art_scale", "REAL DEFAULT 1")])
+                conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (3, ?)",
                     (_now(),),
                 )
             conn.commit()

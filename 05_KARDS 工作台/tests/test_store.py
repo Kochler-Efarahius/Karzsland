@@ -55,7 +55,8 @@ class StoreTest(unittest.TestCase):
         import sqlite3
         conn = sqlite3.connect(path)
         try:
-            self.assertEqual(conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0], 1)
+            # 迁移条数应等于当前 SCHEMA_VERSION（v2 起不再固定为 1）
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0], store.SCHEMA_VERSION)
         finally:
             conn.close()
 
