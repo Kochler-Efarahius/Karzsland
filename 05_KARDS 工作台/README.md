@@ -31,6 +31,7 @@ Windows 本地卡牌工作台：官方卡库只读（1646 卡 / 382 关系），
 - 数据修正：B-29 超级堡垒费用 15→12（与官方卡面 12K 一致），DB 与 cards.jsonl 已修正。
 - 首页 hero 背景：每次进入随机 60 张不重复卡牌，10×6 砖块式密集卡墙（奇偶行半格错位），整体顺时针旋转 22.5°；容器 220% 居中覆盖 hero（1440/1080/900/760 实测无空白角）；接口 `GET /api/cards/random?count=60`，失败回退静态 `hero.webp`。
 - 卡组 API：`GET/POST /api/decks`、`GET/PUT/DELETE /api/decks/{id}`、`PATCH /api/decks/{id}/cards`、`POST /api/decks/{id}/clone`、`POST /api/decks/import`、`GET /api/decks/{id}/export?format=code|text|image`、回收站查询/恢复；`GET /api/hqs?nation=`；`GET /art/{cardId}.jpg`。
+- 卡组库 zip（2026-11-30，`backend/packs.py`）：`GET /api/export/decks`（可选 `?images=1` 附 4×10 PNG）、`POST /api/import/decks`（body `{data: base64zip}`）；只收官方卡组，同名导入自动变 `名称 (2)`，DIY 卡组跳过并写入 `manifest.skipped`。
 - 卡组图片导出：Pillow 生成 4 行 × 10 列 PNG（39 卡 + HQ；空格线框 + 国家原版图标；费用从高到低），文件名含卡组名与日期。
 
 ### 卡面中文化（v0.2.6 修正为官方源）
@@ -59,17 +60,17 @@ Windows 本地卡牌工作台：官方卡库只读（1646 卡 / 382 关系），
 
 ## 目录
 
-    backend/      Python 标准库 HTTP 服务（server/store/cards/decks/boards/hqs/deck_image/settings …）
+    backend/      Python 标准库 HTTP 服务（server/store/cards/decks/packs/boards/hqs/deck_image/settings …）
     frontend/     无构建前端（index.html、css/、js/、vendor/、assets/）
     data/         user.db、backups/、cache/art/、user-images/、exports/、server.log
     design/       布局核对稿、主题总览、验收与截图脚本、卡面中文化报告与清单
     frontend/assets/  首页 WebP 素材、应用图标 app.ico、国家原版图标 nations/
-    tests/        unittest（61 项；临时目录隔离，不写真实 user.db）
+    tests/        unittest（68 项；临时目录隔离，不写真实 user.db）
     run.ps1       启动脚本；启动工作台.bat 为其快捷方式
 
 ## 验证
 
-    # 单元与接口测试（61 项：store / API / 卡组 / 卡图 / 随机卡 / 白板 / 卡池反选 / P6 引擎 / P7 DIY）
+    # 单元与接口测试（68 项：store / API / 卡组 / 卡组 zip / 卡图 / 随机卡 / 白板 / 卡池反选 / P6 引擎 / P7 DIY）
     & "C:\Users\Ktu67\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe" -m unittest discover -s tests
 
     # 9 个页面截图（写入 design/app-shots/）

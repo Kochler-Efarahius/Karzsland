@@ -46,6 +46,7 @@
 | `store.py` | 381 | `user.db` 建库/迁移/事务/每日备份（`SCHEMA_VERSION = 1`） |
 | `cards.py` | 512 | 官方卡只读查询、筛选/分面、详情、卡图裁切（Pillow） |
 | `decks.py` | 552 | 卡组 CRUD、40 张/同名/盟国校验、代码与文本导入导出、4×10 PNG |
+| `packs.py` | 156 | 卡组库 zip：导出（可选带图）、导入（按代码解析、同名改名、DIY 跳过） |
 | `boards.py` | 285 | 测评白板数据、便签链接、外部图片（sha256 去重） |
 | `analysis.py` | 550 | F1–F36 概率与效率引擎（纯函数）+ 参数保存 |
 | `diy.py` | 319 | DIY 制卡：16 位发号、CRUD、PNG 素材、zip 导入导出 |
@@ -59,7 +60,8 @@
 
 - **成功**：直接返回对象，如 `/api/health` → `{"ok":true,"app":{...},"official":{...}}`。
 - **失败**：`{"error":{"code":"...","message":"...","detail":...}}` + 4xx/5xx；`code` 是稳定标识（`server.py:140-145`）。
-- **路由**：静态表 `ROUTES`（27 条）+ `_dispatch` 里的动态前缀（`/api/cards/{id}`、`/api/decks/{id}/...`、`/api/boards/{id}/...`、`/api/analysis/{id}`、`/api/diy/cards/{id}`）。改路由要两处一起改：`server.py:539-569` 与 `server.py:592-720`。
+- **路由**：静态表 `ROUTES`（29 条）+ `_dispatch` 里的动态前缀（`/api/cards/{id}`、`/api/decks/{id}/...`、`/api/boards/{id}/...`、`/api/analysis/{id}`、`/api/diy/cards/{id}`）。改路由要两处一起改：`server.py:539-572` 与 `server.py:592-720`。
+- **二进制响应**：handler 自己写回（如 zip/PNG），返回 `None` 时 `_dispatch` 不再补发 JSON。
 - **安全**：`Host` 必须是 `127.0.0.1`/`localhost`；写请求校验 `Origin`；请求体上限 8MB；静态资源按前缀白名单（`/css /js /vendor /assets /images /thumbs /hq /art /user-images /diy-assets`）并做 `relative_to` 路径穿越拦截。
 - **静态前缀顺序**：`/art/` 单独在 `_dispatch` 里处理（按卡 id 现裁图并缓存），其余走 `_static_root`。
 
@@ -108,7 +110,7 @@
 
 ## 10. 交接检查表
 
-- [ ] `tools/verify.py` 全 PASS（21 数据项 + 61 单测 + 2 运行项，共 24 项）
+- [ ] `tools/verify.py` 全 PASS（21 数据项 + 68 单测 + 2 运行项，共 24 项）
 - [ ] 服务能起、`/api/health` 版本与代码一致（不一致 = 旧进程没重启）
 - [ ] 动过数据 → 06_归档 有备份；动过 `user.db` 结构 → 写了迁移分支
 - [ ] `docs/plan.md` 状态与 `docs/progress/` 已更新
