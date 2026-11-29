@@ -27,6 +27,7 @@ import decks
 import hqs
 import locations as loc
 import maintenance
+import packs
 import settings as settings_mod
 import store
 
@@ -447,6 +448,22 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return decks.export_deck(deck_id, fmt)
 
+    def _api_deck_pack_export(self, query):
+        want_images = (query.get("images") or [""])[-1] in ("1", "true", "yes")
+        data = packs.export_zip(include_images=want_images)
+        filename = "kards-decks-%s.zip" % datetime.now().strftime("%Y%m%d")
+        self._send_bytes(data, "application/zip", filename=filename)
+        return None
+
+    def _api_deck_pack_import(self, body):
+        if not isinstance(body, dict) or not isinstance(body.get("data"), str):
+            raise ApiError(400, "invalid_zip", "需要 base64 zip data")
+        try:
+            raw = base64.b64decode(body["data"], validate=True)
+            return packs.import_zip(raw)
+        except ValueError as exc:
+            raise ApiError(400, "invalid_zip", str(exc))
+
     def _api_deck_trash(self, query):
         return decks.list_trash()
 
@@ -555,6 +572,8 @@ class Handler(BaseHTTPRequestHandler):
                 ("POST", "/api/decks/import"): lambda self, q, b: self._api_deck_import(b),
                 ("GET", "/api/decks/trash"): lambda self, q, b: self._api_deck_trash(q),
                 ("POST", "/api/decks/trash/restore"): lambda self, q, b: self._api_deck_restore(b),
+                ("GET", "/api/export/decks"): lambda self, q, b: self._api_deck_pack_export(q),
+                ("POST", "/api/import/decks"): lambda self, q, b: self._api_deck_pack_import(b),
                 ("GET", "/api/hqs"): lambda self, q, b: self._api_hqs(q),
                 ("GET", "/api/backups"): lambda self, q, b: maintenance.list_backups(),
                 ("POST", "/api/backups"): lambda self, q, b: maintenance.create_backup(),
@@ -717,7 +736,10 @@ class Handler(BaseHTTPRequestHandler):
                         raise err
                     raise ApiError(404, "not_found", "接口不存在: %s %s" % (self.command, path))
                 body = self._parse_json(raw_body) if self.command in ("POST", "PUT", "PATCH") else None
-                self._send_json(handler(self, query, body))
+                payload = handler(self, query, body)
+                # 二进制响应（zip/图片）由 handler 自己写回，返回 None 时不要再补一个 JSON
+                if payload is not None:
+                    self._send_json(payload)
                 return
             if self.command not in ("GET", "HEAD"):
                 raise ApiError(405, "method_not_allowed", "静态资源只支持 GET/HEAD")
