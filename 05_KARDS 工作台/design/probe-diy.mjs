@@ -122,15 +122,27 @@ await evl("(()=>{const s=document.querySelector('[data-field=artScale]');s.value
 await sleep(600);
 await evl("(()=>{const s=document.querySelector('[data-field=artScale]');s.value=1;s.dispatchEvent(new Event('input',{bubbles:true}));return 1;})()");
 await sleep(500);
-await evl("document.querySelector('[data-template=location]').click()");await sleep(700);
-const loc=await evl("document.querySelector('[data-template].on')?.textContent");
+await evl("document.querySelector('[data-mode=location]').click()");await sleep(700);
+const loc=await evl("document.querySelector('[data-mode].on')?.textContent");
 check("总部模板可切换", loc==="总部", {loc});
-await evl("document.querySelector('[data-template=flash]').click()");await sleep(700);
-const flash=await evl("document.querySelector('[data-template].on')?.textContent");
+await evl("document.querySelector('[data-mode=flash]').click()");await sleep(700);
+const flash=await evl("document.querySelector('[data-mode].on')?.textContent");
 check("闪卡模板可切换", flash==="闪卡", {flash});
+await evl("document.querySelector('[data-mode=preset]').click()");await sleep(800);
+const presetMode=await evl("({form:!document.querySelector('#diyPresetForm').hidden,side:!document.querySelector('#diyPresetSide').hidden,label:document.querySelector('[data-mode].on')?.textContent,list:document.querySelectorAll('.diy-preset-row').length})");
+check("模板预设模式可进入", presetMode.form&&presetMode.side&&String(presetMode.label).includes("模板预设"), presetMode);
+await evl("document.querySelector('[data-kind=bar]').click()");await sleep(200);
+await evl("(()=>{document.querySelector('#diyPresetName').value='探针底色';document.querySelector('#diyPresetR').value=1;document.querySelector('#diyPresetG').value=2;document.querySelector('#diyPresetB').value=3;document.querySelector('#diyPresetScale').value=1;document.querySelector('#diyPresetSave').click();return 1;})()");await sleep(1600);
+const presetSaved=await evl("({n:document.querySelectorAll('.diy-preset-row').length,names:[...document.querySelectorAll('.diy-preset-row b')].map(x=>x.textContent)})");
+check("模板预设可保存并列出", presetSaved.n>=1 && presetSaved.names.includes("探针底色"), presetSaved);
+await evl("document.querySelector('.diy-preset-row [data-action=apply]').click()");await sleep(900);
+const presetApplied=await evl("({bar:window.__kzDiy.barShow,rgb:window.__kzDiy.barRgb})");
+check("模板预设可应用到当前卡", presetApplied.bar===true && presetApplied.rgb==="1,2,3", presetApplied);
+await evl("(async()=>{const t=window.__kzDiy.templates.find(x=>x.name==='探针底色');if(t)await fetch('/api/diy/templates/'+t.id,{method:'DELETE'});return 1;})()");await sleep(500);
+await evl("document.querySelector('[data-mode=common]').click()");await sleep(500);
 // 改名称/费用即重绘
 await evl("(()=>{const i=document.querySelector('[data-field=name]');i.value='测试虎式';i.dispatchEvent(new Event('input',{bubbles:true}));const c=document.querySelector('[data-field=cost]');c.value=9;c.dispatchEvent(new Event('input',{bubbles:true}));return 1;})()");await sleep(700);
-const val=await evl("({name:document.querySelector('[data-field=name]').value,tpl:document.querySelector('[data-template].on').textContent})");
+const val=await evl("({name:document.querySelector('[data-field=name]').value,tpl:document.querySelector('[data-mode].on')?.textContent})");
 check("左侧数值修改联动", val.name==="测试虎式", val);
 // 保存前先改几个版式字段，验证落库
 await evl("(()=>{const s=document.querySelector('[data-field=setIcon]');s.value='战区';s.dispatchEvent(new Event('change',{bubbles:true}));const n=document.querySelector('[data-field=showNumber]');n.checked=false;n.dispatchEvent(new Event('change',{bubbles:true}));const o=document.querySelector('[data-field=offsetX]');o.value=12;o.dispatchEvent(new Event('input',{bubbles:true}));return 1;})()");
@@ -146,15 +158,16 @@ await evl("document.querySelector('.diy-lib-row').click()");await sleep(900);
 const lv=await viewState();
 check("AC8b 载入 DIY 卡后回到适应", saved.lib>=1&&Math.abs(lv.zoom-fit0)<0.004&&lv.mode==="fit", {zoom:lv.zoom,mode:lv.mode,lib:saved.lib});
 // 导出 PNG toast
-await evl("document.querySelector('#diyPng').click()");await sleep(800);
-const toast=await evl("[...document.querySelectorAll('.toast')].map(x=>x.textContent).join('|')");
+await evl("document.querySelector('#diyPng').click()");
+let toast="";
+for(let i=0;i<24;i++){toast=await evl("[...document.querySelectorAll('.toast')].map(x=>x.textContent).join('|')");if(toast.includes("1000×1404"))break;await sleep(200);}
 check("PNG 导出提示", toast.includes("1000×1404"), {toast});
 // art upload via File/DataTransfer
-const beforeArt=await evl("document.querySelector('#diyCanvas').toDataURL().length");
+const beforeArt=await evl("document.querySelector('#diyCanvas').toDataURL().length");const seqBeforeArt=await evl("window.__kzDiy.renderSeq");
 await evl("(async()=>{const c=document.createElement('canvas');c.width=200;c.height=200;const x=c.getContext('2d');x.fillStyle='#7a4b2a';x.fillRect(0,0,200,200);x.fillStyle='#d9c08a';x.beginPath();x.arc(100,100,70,0,6.28);x.fill();const blob=await (await fetch(c.toDataURL())).blob();const dt=new DataTransfer();dt.items.add(new File([blob],'art.png',{type:'image/png'}));const inp=document.querySelector('#diyArt');inp.files=dt.files;inp.dispatchEvent(new Event('change',{bubbles:true}));return 1;})()");
 await sleep(1000);
-const art=await evl("({name:document.querySelector('#diyArtName').textContent,len:document.querySelector('#diyCanvas').toDataURL().length})");
-check("插画上传并重绘", art.name==='art.png'&&art.len!==beforeArt, art);
+const art=await evl("({name:document.querySelector('#diyArtName').textContent,len:document.querySelector('#diyCanvas').toDataURL().length,seq:window.__kzDiy.renderSeq})");
+check("插画上传并重绘", art.name==='art.png'&&art.seq>seqBeforeArt, {name:art.name,len:art.len,before:beforeArt,seqBefore:seqBeforeArt,seqAfter:art.seq});
 await evl("document.querySelector('#diyZip').click()");await sleep(1000);
 const zipToast=await evl("[...document.querySelectorAll('.toast')].map(x=>x.textContent).join('|')");
 check("DIY zip 导出提示", zipToast.includes("DIY zip"), {zipToast});

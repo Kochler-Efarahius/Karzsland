@@ -719,6 +719,27 @@
 .an-chart-empty{grid-column:1/-1;padding:60px 12px;text-align:center;font-size:10px;color:var(--muted)}
 /* P7 DIY 编辑器 */
 .diy-page{height:calc(100vh - var(--topbar-h));display:grid;grid-template-columns:300px minmax(0,1fr) 268px;background:var(--bg);overflow:hidden}
+.diy-modes{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:8px 14px 0}
+.diy-modes button{height:25px;border:1px solid var(--line);border-radius:var(--r-xs);background:var(--surface);color:var(--ink-2);font-size:9px;cursor:pointer;padding:0 4px;white-space:nowrap}
+.diy-modes button:hover{border-color:var(--ink-2)}
+.diy-modes button.on{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent-ink);font-weight:700}
+.diy-left>#diyNew{margin:7px 14px 0;width:calc(100% - 28px)}
+.diy-hint-inline{margin-left:auto;font-size:7.5px;color:var(--muted-2);font-weight:400;letter-spacing:0}
+.diy-grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+.diy-adv{border:1px solid var(--line-soft);border-radius:var(--r-xs);background:var(--surface-2);padding:4px 6px}
+.diy-adv summary{cursor:pointer;font-size:8.5px;color:var(--muted);padding:2px 0;list-style:none}
+.diy-adv summary::-webkit-details-marker{display:none}
+.diy-adv[open] summary{margin-bottom:4px;color:var(--ink-2)}
+.diy-adv .diy-field,.diy-adv .diy-check{margin-top:4px}
+.diy-preset-kinds{grid-template-columns:repeat(4,minmax(0,1fr))}
+.diy-preset-row{display:flex;align-items:center;gap:5px;padding:4px;border:1px solid var(--line-soft);border-radius:var(--r-xs);background:var(--surface)}
+.diy-preset-row img{width:22px;height:30px;object-fit:contain;flex:0 0 22px;border-radius:3px;background:var(--surface-2)}
+.diy-preset-swatch{width:22px;height:22px;flex:0 0 22px;border-radius:4px;border:1px solid var(--line)}
+.diy-preset-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.diy-preset-info b{font-size:8.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.diy-preset-info span{font-size:7.5px;color:var(--muted-2)}
+.diy-preset-row .btn{height:20px;padding:0 5px;font-size:7.5px}
+
 .diy-page [hidden]{display:none!important}
 .diy-field:has(> [hidden]){display:none}
 .diy-left,.diy-right{background:var(--surface);display:flex;flex-direction:column;min-height:0;min-width:0}

@@ -142,10 +142,32 @@ def _fields(row):
         "rarity": row.get("rarity") or "普通", "series": row.get("series") or "基础",
         "setIcon": row.get("set_icon") or "基础",
         "flashColor": row.get("flash_color") or "金色", "flashBranch": row.get("flash_branch") or "陆军",
+        "flashText": row.get("flash_text") or "white",
         "showNumber": bool(_num("show_number", 1)),
         "offsetX": _num("offset_x", 0), "offsetY": _num("offset_y", 0),
         "symbolHeight": _num("symbol_height", 1), "overallHeight": _num("overall_height", 1),
         "artScale": _num("art_scale", 1),
+        "layoutVersion": _num("layout_version", 2),
+        "nameSize": _num("name_size", 72), "nameColor": row.get("name_color") or "dark",
+        "nameDday": bool(_num("name_dday", 1)), "nameLatinOffset": _num("name_latin_offset", 0),
+        "textSize": _num("text_size", 62), "textCustom": bool(_num("text_custom", 0)),
+        "textOffset": _num("text_offset", 0), "textLatinOffset": _num("text_latin_offset", 4),
+        "keywordHeight": _num("keyword_height", 0),
+        "costOffset": _num("cost_offset", 0), "actionOffset": _num("action_offset", 0), "statOffset": _num("stat_offset", 0),
+        "showCountry": bool(_num("show_country", 1)), "countryScale": _num("country_scale", 1),
+        "countryOffsetX": _num("country_offset_x", 0), "countryOffsetY": _num("country_offset_y", 0),
+        "showCategory": bool(_num("show_category", 1)), "categoryScale": _num("category_scale", 1),
+        "categoryOffsetX": _num("category_offset_x", 0), "categoryOffsetY": _num("category_offset_y", 0),
+        "setIconScale": _num("set_icon_scale", 1.25),
+        "setIconOffsetX": _num("set_icon_offset_x", 0), "setIconOffsetY": _num("set_icon_offset_y", 0),
+        "barShow": bool(_num("bar_show", 0)), "barRgb": row.get("bar_rgb") or "",
+        "showFooter": bool(_num("show_footer", 0)), "footerText": row.get("footer_text") or "",
+        "footerSize": _num("footer_size", 16), "footerOffsetX": _num("footer_offset_x", 0),
+        "footerOffsetY": _num("footer_offset_y", 0),
+        "typeImage": _image_url(row.get("type_image_path")),
+        "cornerImage": _image_url(row.get("corner_image_path")),
+        "typeImagePath": row.get("type_image_path"),
+        "cornerImagePath": row.get("corner_image_path"),
         "text": row.get("text") or "", "keywords": keywords,
         "triggers": _arr("triggers_json"), "effects": _arr("effects_json"), "targets": _arr("targets_json"),
         "playable": bool(row.get("playable") if row.get("playable") is not None else True),
@@ -165,6 +187,25 @@ def _save_thumb(card_id, data_url):
     folder = loc.USER_IMAGES / "diy"
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / (card_id + "_thumb.png")
+    target.write_bytes(data)
+    return "diy/" + target.name
+
+
+def _save_side_image(card_id, suffix, data_url):
+    """预设应用后的种类/角标图：复制到卡自己的目录，删预设不影响卡。"""
+    if not data_url:
+        return None
+    data, ext = _decode_image(data_url)
+    if not data:
+        return None
+    folder = loc.USER_IMAGES / "diy"
+    folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.glob(card_id + "_" + suffix + ".*"):
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    target = folder / (card_id + "_" + suffix + "." + ext)
     target.write_bytes(data)
     return "diy/" + target.name
 
@@ -205,6 +246,20 @@ def _as_num(value, default=0, lo=-999, hi=999):
     return max(lo, min(hi, x))
 
 
+def _rgb(value, default=""):
+    if isinstance(value, (list, tuple)) and len(value) == 3:
+        parts = value
+    else:
+        parts = str(value or "").replace(" ", "").split(",")
+    try:
+        nums = [max(0, min(255, int(round(float(x))))) for x in parts]
+    except (TypeError, ValueError):
+        return default
+    if len(nums) != 3:
+        return default
+    return "%d,%d,%d" % tuple(nums)
+
+
 def save_card(payload, card_id=None, conn=None):
     if not isinstance(payload, dict):
         raise ValueError("需要 JSON 对象")
@@ -242,6 +297,18 @@ def save_card(payload, card_id=None, conn=None):
             image_path = save_image(new_id, payload.get("image"))
         elif payload.get("removeImage"):
             image_path = None
+    type_image_path = existing.get("type_image_path") if existing else None
+    corner_image_path = existing.get("corner_image_path") if existing else None
+    if "typeImage" in payload:
+        if payload.get("typeImage"):
+            type_image_path = _save_side_image(new_id, "type", payload.get("typeImage"))
+        elif payload.get("removeTypeImage"):
+            type_image_path = None
+    if "cornerImage" in payload:
+        if payload.get("cornerImage"):
+            corner_image_path = _save_side_image(new_id, "corner", payload.get("cornerImage"))
+        elif payload.get("removeCornerImage"):
+            corner_image_path = None
     if payload.get("thumb"):
         try:
             _save_thumb(new_id, payload.get("thumb"))
@@ -258,12 +325,46 @@ def save_card(payload, card_id=None, conn=None):
         "english_name": str(payload.get("englishName") or "")[:60],
         "flash_color": str(payload.get("flashColor") or "金色")[:10],
         "flash_branch": str(payload.get("flashBranch") or "陆军")[:10],
+        "flash_text": "black" if str(payload.get("flashText") or "white") == "black" else "white",
         "show_number": 1 if payload.get("showNumber", True) else 0,
         "offset_x": _as_num(payload.get("offsetX"), 0, -300, 300),
         "offset_y": _as_num(payload.get("offsetY"), 0, -500, 300),
-        "symbol_height": _as_num(payload.get("symbolHeight"), 1, 0.4, 1.5),
-        "overall_height": _as_num(payload.get("overallHeight"), 1, 0.8, 1.15),
+        "symbol_height": _as_num(payload.get("symbolHeight"), 0, -100, 100),
+        "overall_height": _as_num(payload.get("overallHeight"), 0, -100, 100),
         "art_scale": _as_num(payload.get("artScale"), 1, 0.2, 3),
+        "layout_version": 2,
+        "name_size": _as_num(payload.get("nameSize"), 72, 20, 200),
+        "name_color": "light" if str(payload.get("nameColor") or "dark") == "light" else "dark",
+        "name_dday": 1 if payload.get("nameDday", True) else 0,
+        "name_latin_offset": _as_num(payload.get("nameLatinOffset"), 0, -20, 40),
+        "text_size": _as_num(payload.get("textSize"), 62, 20, 120),
+        "text_custom": 1 if payload.get("textCustom") else 0,
+        "text_offset": _as_num(payload.get("textOffset"), 0, -200, 200),
+        "text_latin_offset": _as_num(payload.get("textLatinOffset"), 4, -20, 40),
+        "keyword_height": _as_num(payload.get("keywordHeight"), 0, -50, 50),
+        "cost_offset": _as_num(payload.get("costOffset"), 0, -200, 200),
+        "action_offset": _as_num(payload.get("actionOffset"), 0, -200, 200),
+        "stat_offset": _as_num(payload.get("statOffset"), 0, -200, 200),
+        "show_country": 1 if payload.get("showCountry", True) else 0,
+        "country_scale": _as_num(payload.get("countryScale"), 1, 0, 3),
+        "country_offset_x": _as_num(payload.get("countryOffsetX"), 0, -500, 500),
+        "country_offset_y": _as_num(payload.get("countryOffsetY"), 0, -500, 500),
+        "show_category": 1 if payload.get("showCategory", True) else 0,
+        "category_scale": _as_num(payload.get("categoryScale"), 1, 0, 3),
+        "category_offset_x": _as_num(payload.get("categoryOffsetX"), 0, -500, 500),
+        "category_offset_y": _as_num(payload.get("categoryOffsetY"), 0, -500, 500),
+        "set_icon_scale": _as_num(payload.get("setIconScale"), 1.25, 0, 3),
+        "set_icon_offset_x": _as_num(payload.get("setIconOffsetX"), 0, -500, 500),
+        "set_icon_offset_y": _as_num(payload.get("setIconOffsetY"), 0, -500, 500),
+        "bar_show": 1 if payload.get("barShow") else 0,
+        "bar_rgb": _rgb(payload.get("barRgb"), ""),
+        "show_footer": 1 if payload.get("showFooter") else 0,
+        "footer_text": str(payload.get("footerText") or "")[:60],
+        "footer_size": _as_num(payload.get("footerSize"), 16, 8, 40),
+        "footer_offset_x": _as_num(payload.get("footerOffsetX"), 0, -500, 500),
+        "footer_offset_y": _as_num(payload.get("footerOffsetY"), 0, -500, 500),
+        "type_image_path": type_image_path,
+        "corner_image_path": corner_image_path,
         "text": str(payload.get("text") or "")[:2000],
         "keywords_json": json.dumps(keywords, ensure_ascii=False),
         "triggers_json": json.dumps(payload.get("triggers") or [], ensure_ascii=False),
@@ -314,44 +415,164 @@ def keywords():
     return [{"key": k, "definition": "", "kind": "keyword"} for k in KEYWORDS]
 
 
+TEMPLATE_KINDS = ("bar", "type", "keyword", "corner")
+
+
+def _template_id():
+    return "t" + datetime.now().strftime("%Y%m%d%H%M%S") + _suffix()[:4].lower()
+
+
+def _template_fields(row):
+    return {
+        "id": row["id"], "kind": row.get("kind") or "corner",
+        "name": row.get("name") or "", "image": _image_url(row.get("image_path")),
+        "colorRgb": row.get("color_rgb") or "",
+        "offsetX": row.get("offset_x") or 0, "offsetY": row.get("offset_y") or 0,
+        "scale": row.get("scale") if row.get("scale") is not None else 1,
+        "text": row.get("text") or "",
+        "createdAt": row.get("created_at"), "updatedAt": row.get("updated_at"),
+    }
+
+
+def list_templates(kind=None):
+    if kind and kind not in TEMPLATE_KINDS:
+        raise ValueError("模板类型非法")
+    if kind:
+        rows = store.query("SELECT * FROM diy_templates WHERE kind=? ORDER BY updated_at DESC, created_at DESC", (kind,))
+    else:
+        rows = store.query("SELECT * FROM diy_templates ORDER BY updated_at DESC, created_at DESC")
+    return [_template_fields(r) for r in rows]
+
+
+def get_template(template_id):
+    row = store.one("SELECT * FROM diy_templates WHERE id=?", (template_id,))
+    return _template_fields(row) if row else None
+
+
+def save_template(payload, template_id=None):
+    if not isinstance(payload, dict):
+        raise ValueError("需要 JSON 对象")
+    kind = payload.get("kind") or "corner"
+    if kind not in TEMPLATE_KINDS:
+        raise ValueError("模板类型非法")
+    name = str(payload.get("name") or "").strip()
+    if not name or len(name) > 40:
+        raise ValueError("预设名需为 1–40 字")
+    existing = store.one("SELECT * FROM diy_templates WHERE id=?", (template_id,)) if template_id else None
+    if template_id and not existing:
+        raise ValueError("预设不存在")
+    new_id = template_id or _template_id()
+    now = _now()
+    image_path = existing.get("image_path") if existing else None
+    if "image" in payload:
+        if payload.get("image"):
+            data, ext = _decode_image(payload.get("image"))
+            if data:
+                folder = loc.USER_IMAGES / "diy" / "templates"
+                folder.mkdir(parents=True, exist_ok=True)
+                for old in folder.glob(new_id + ".*"):
+                    try:
+                        old.unlink()
+                    except OSError:
+                        pass
+                target = folder / (new_id + "." + ext)
+                target.write_bytes(data)
+                image_path = "diy/templates/" + target.name
+        elif payload.get("removeImage"):
+            image_path = None
+    fields = {
+        "kind": kind, "name": name, "image_path": image_path,
+        "color_rgb": _rgb(payload.get("colorRgb"), ""),
+        "offset_x": _as_num(payload.get("offsetX"), 0, -500, 500),
+        "offset_y": _as_num(payload.get("offsetY"), 0, -500, 500),
+        "scale": _as_num(payload.get("scale"), 1, 0, 3),
+        "text": str(payload.get("text") or "")[:80],
+        "updated_at": now,
+    }
+    with store.transaction() as cx:
+        if existing:
+            cx.execute(
+                "UPDATE diy_templates SET " + ", ".join(k + "=?" for k in fields) + " WHERE id=?",
+                tuple(fields.values()) + (new_id,),
+            )
+        else:
+            cols = ["id"] + list(fields.keys()) + ["created_at"]
+            vals = [new_id] + list(fields.values()) + [now]
+            cx.execute(
+                "INSERT INTO diy_templates(" + ",".join(cols) + ") VALUES(" + ",".join("?" for _ in cols) + ")",
+                tuple(vals),
+            )
+    return get_template(new_id)
+
+
+def delete_template(template_id):
+    row = store.one("SELECT * FROM diy_templates WHERE id=?", (template_id,))
+    if not row:
+        return None
+    with store.transaction() as cx:
+        cx.execute("DELETE FROM diy_templates WHERE id=?", (template_id,))
+    if row.get("image_path"):
+        p = loc.USER_IMAGES / row["image_path"]
+        try:
+            p.unlink()
+        except OSError:
+            pass
+    return {"ok": True, "id": template_id}
+
+
 def export_zip():
     cards_list = list_cards()
+    templates = list_templates()
     payload = []
     for card in cards_list:
         item = dict(card)
-        item.pop("image", None)
+        for key in ("image", "thumb", "typeImage", "cornerImage"):
+            item.pop(key, None)
         payload.append(item)
-    manifest = {"schema_version": 1, "app": "卡兹大陆", "kind": "diy", "created_at": _now(), "count": len(payload)}
+    manifest = {
+        "schema_version": 2, "app": "卡兹大陆", "kind": "diy",
+        "created_at": _now(), "count": len(payload), "templateCount": len(templates),
+    }
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
         z.writestr("cards.json", json.dumps(payload, ensure_ascii=False, indent=2))
+        z.writestr("templates.json", json.dumps(templates, ensure_ascii=False, indent=2))
         z.writestr("nations.json", json.dumps(NATIONS, ensure_ascii=False, indent=2))
         z.writestr("keywords.json", json.dumps(KEYWORDS, ensure_ascii=False, indent=2))
         z.writestr("README.md", (
             "# 卡兹大陆 · DIY 卡包\n\n"
-            "- kind: diy\n- schema_version: 1\n- 卡数: %d\n\n"
+            "- kind: diy\n- schema_version: 2\n- 卡数: %d\n- 预设数: %d\n\n"
             "## 内容\n\n"
             "| 文件 | 说明 |\n|---|---|\n"
             "| manifest.json | 包元信息（schema_version/count/created_at） |\n"
             "| cards.json | 卡片字段；id 即 16 位导入码 |\n"
+            "| templates.json | 模板预设（国标底色/种类/词条/角标） |\n"
             "| nations.json | 国家表（代码/名称/图标键） |\n"
             "| keywords.json | 词条表 |\n"
             "| icons/ | 卡面用到的国家图标 |\n"
-            "| images/ | 插画原图 |\n\n"
+            "| images/ | 插画、缩略图、种类/角标图 |\n"
+            "| template-images/ | 预设图 |\n\n"
             "导入：同名卡不会覆盖，冲突码自动改号并在报告里给出「旧码 → 新码」与原因。\n"
-        ) % len(payload))
+        ) % (len(payload), len(templates)))
         for card in cards_list:
-            raw = card.get("imagePath")
-            if raw:
-                p = loc.USER_IMAGES / raw
-                if p.exists():
-                    z.write(p, "images/" + p.name)
+            for key in ("imagePath", "typeImagePath", "cornerImagePath"):
+                raw = card.get(key)
+                if raw:
+                    p = loc.USER_IMAGES / raw
+                    if p.exists():
+                        z.write(p, "images/" + p.name)
             thumb = card.get("thumb")
-            if thumb:
-                tp = loc.USER_IMAGES / thumb[len("/user-images/"):] if thumb.startswith("/user-images/") else None
-                if tp and tp.exists():
+            if thumb and thumb.startswith("/user-images/"):
+                tp = loc.USER_IMAGES / thumb[len("/user-images/"):]
+                if tp.exists():
                     z.write(tp, "images/" + tp.name)
+        for tpl in templates:
+            img = tpl.get("image")
+            if img and img.startswith("/user-images/"):
+                tp = loc.USER_IMAGES / img[len("/user-images/"):]
+                if tp.exists():
+                    z.write(tp, "template-images/" + tp.name)
         used = {NATION_MAP.get(c["nation"], {}).get("short") for c in cards_list if c.get("nation") in NATION_MAP}
         for short in sorted(x for x in used if x):
             icon = loc.FRONTEND / "assets" / "nations" / (short + "_k.png")
@@ -372,6 +593,12 @@ def import_zip(raw):
         raise ValueError("zip 缺少 cards.json")
     if not isinstance(cards_data, list):
         raise ValueError("cards.json 结构非法")
+    schema_version = 1
+    try:
+        manifest = json.loads(z.read("manifest.json").decode("utf-8"))
+        schema_version = int(manifest.get("schema_version") or 1)
+    except Exception:
+        schema_version = 1
     existing = {r["id"] for r in store.query("SELECT id FROM diy_cards")}
     seen = set(existing)
     mapping = {}
@@ -390,6 +617,16 @@ def import_zip(raw):
                 if keep and old_id in seen:
                     keep = False
                     reason = "码已被占用（本库或包内重复）"
+                sym = item.get("symbolHeight")
+                ovh = item.get("overallHeight")
+                if schema_version < 2:
+                    def _old_pct(v):
+                        try:
+                            return max(-100.0, min(100.0, (float(1 if v is None else v) - 1.0) * 100.0))
+                        except (TypeError, ValueError):
+                            return 0.0
+                    sym = _old_pct(sym)
+                    ovh = _old_pct(ovh)
                 payload = {
                     "name": item.get("name") or "导入卡", "template": item.get("template") or "unit",
                     "type": item.get("type") or "步兵单位", "nation": item.get("nation") or "04苏联",
@@ -399,9 +636,25 @@ def import_zip(raw):
                     "keywords": item.get("keywords") or [], "playable": item.get("playable", True),
                     "englishName": item.get("englishName"), "setIcon": item.get("setIcon"),
                     "flashColor": item.get("flashColor"), "flashBranch": item.get("flashBranch"),
+                    "flashText": item.get("flashText"),
                     "showNumber": item.get("showNumber", True), "offsetX": item.get("offsetX"),
-                    "offsetY": item.get("offsetY"), "symbolHeight": item.get("symbolHeight"),
-                    "overallHeight": item.get("overallHeight"),
+                    "offsetY": item.get("offsetY"), "symbolHeight": sym, "overallHeight": ovh,
+                    "layoutVersion": 2, "nameSize": item.get("nameSize"),
+                    "nameColor": item.get("nameColor"), "nameDday": item.get("nameDday"),
+                    "nameLatinOffset": item.get("nameLatinOffset"), "textSize": item.get("textSize"),
+                    "textCustom": item.get("textCustom"), "textOffset": item.get("textOffset"),
+                    "textLatinOffset": item.get("textLatinOffset"), "keywordHeight": item.get("keywordHeight"),
+                    "costOffset": item.get("costOffset"), "actionOffset": item.get("actionOffset"),
+                    "statOffset": item.get("statOffset"), "showCountry": item.get("showCountry"),
+                    "countryScale": item.get("countryScale"), "countryOffsetX": item.get("countryOffsetX"),
+                    "countryOffsetY": item.get("countryOffsetY"), "showCategory": item.get("showCategory"),
+                    "categoryScale": item.get("categoryScale"), "categoryOffsetX": item.get("categoryOffsetX"),
+                    "categoryOffsetY": item.get("categoryOffsetY"), "setIconScale": item.get("setIconScale"),
+                    "setIconOffsetX": item.get("setIconOffsetX"), "setIconOffsetY": item.get("setIconOffsetY"),
+                    "barShow": item.get("barShow"), "barRgb": item.get("barRgb"),
+                    "showFooter": item.get("showFooter"), "footerText": item.get("footerText"),
+                    "footerSize": item.get("footerSize"), "footerOffsetX": item.get("footerOffsetX"),
+                    "footerOffsetY": item.get("footerOffsetY"),
                 }
                 image_name = item.get("imagePath") or item.get("image")
                 if image_name:
@@ -417,6 +670,14 @@ def import_zip(raw):
                         payload["thumb"] = "data:image/png;base64," + base64.b64encode(data).decode()
                     except Exception:
                         pass
+                for key, target in (("typeImagePath", "typeImage"), ("cornerImagePath", "cornerImage")):
+                    name = item.get(key)
+                    if name:
+                        try:
+                            data = z.read("images/" + os.path.basename(str(name)))
+                            payload[target] = "data:image/png;base64," + base64.b64encode(data).decode()
+                        except Exception:
+                            pass
                 try:
                     new_id = save_card(payload, card_id=(old_id if keep else None), conn=conn)
                 except Exception as exc:
@@ -438,10 +699,36 @@ def import_zip(raw):
                     pass
         raise ValueError("导入失败，已回滚：" + str(exc))
     cards.refresh_diy()
+    templates_imported = 0
+    try:
+        templates_data = json.loads(z.read("templates.json").decode("utf-8"))
+    except Exception:
+        templates_data = []
+    for item in (templates_data if isinstance(templates_data, list) else [])[:200]:
+        if not isinstance(item, dict):
+            continue
+        tp = {
+            "kind": item.get("kind") or "corner", "name": item.get("name") or "导入预设",
+            "colorRgb": item.get("colorRgb"), "offsetX": item.get("offsetX"),
+            "offsetY": item.get("offsetY"), "scale": item.get("scale"), "text": item.get("text"),
+        }
+        image_name = item.get("image")
+        if image_name:
+            try:
+                data = z.read("template-images/" + os.path.basename(str(image_name)))
+                tp["image"] = "data:image/png;base64," + base64.b64encode(data).decode()
+            except Exception:
+                pass
+        try:
+            save_template(tp)
+            templates_imported += 1
+        except Exception as exc:
+            skipped.append({"code": "", "reason": "预设导入失败：" + str(exc)[:60]})
     truncated = max(0, len(cards_data) - 500)
     if truncated:
         skipped.append({"code": "", "reason": "包内卡数超过 500，已跳过 %d 张" % truncated})
-    return {"ok": True, "imported": len(created), "mapping": mapping, "reasons": reasons, "skipped": skipped}
+    return {"ok": True, "imported": len(created), "mapping": mapping, "reasons": reasons,
+            "skipped": skipped, "templatesImported": templates_imported}
 
 
 def list_versions(card_id):
@@ -466,9 +753,34 @@ def revert_version(card_id, version):
         "playable": bool(f.get("playable")),
         "englishName": f.get("english_name"), "setIcon": f.get("set_icon"),
         "flashColor": f.get("flash_color"), "flashBranch": f.get("flash_branch"),
+        "flashText": f.get("flash_text"),
         "showNumber": bool(f.get("show_number", 1)), "offsetX": f.get("offset_x"), "offsetY": f.get("offset_y"),
         "symbolHeight": f.get("symbol_height"), "overallHeight": f.get("overall_height"),
-        "artScale": f.get("art_scale", 1),
+        "artScale": f.get("art_scale", 1), "layoutVersion": 2,
+        "nameSize": f.get("name_size"), "nameColor": f.get("name_color"),
+        "nameDday": bool(f.get("name_dday", 1)), "nameLatinOffset": f.get("name_latin_offset"),
+        "textSize": f.get("text_size"), "textCustom": bool(f.get("text_custom", 0)),
+        "textOffset": f.get("text_offset"), "textLatinOffset": f.get("text_latin_offset"),
+        "keywordHeight": f.get("keyword_height"), "costOffset": f.get("cost_offset"),
+        "actionOffset": f.get("action_offset"), "statOffset": f.get("stat_offset"),
+        "showCountry": bool(f.get("show_country", 1)), "countryScale": f.get("country_scale"),
+        "countryOffsetX": f.get("country_offset_x"), "countryOffsetY": f.get("country_offset_y"),
+        "showCategory": bool(f.get("show_category", 1)), "categoryScale": f.get("category_scale"),
+        "categoryOffsetX": f.get("category_offset_x"), "categoryOffsetY": f.get("category_offset_y"),
+        "setIconScale": f.get("set_icon_scale"), "setIconOffsetX": f.get("set_icon_offset_x"),
+        "setIconOffsetY": f.get("set_icon_offset_y"), "barShow": bool(f.get("bar_show", 0)),
+        "barRgb": f.get("bar_rgb"), "showFooter": bool(f.get("show_footer", 0)),
+        "footerText": f.get("footer_text"), "footerSize": f.get("footer_size"),
+        "footerOffsetX": f.get("footer_offset_x"), "footerOffsetY": f.get("footer_offset_y"),
     }
+    if version == 0:
+        # v0 快照是迁移前的旧比例（0.4–1.5），按同一公式转成 -100..100
+        for key in ("symbolHeight", "overallHeight"):
+            try:
+                v = float(payload[key])
+                if 0.1 <= v <= 3.0:
+                    payload[key] = max(-100.0, min(100.0, (v - 1.0) * 100.0))
+            except (TypeError, ValueError):
+                payload[key] = 0
     # 回滚 = 用旧快照覆盖当前，并生成新版本号（历史不删）
     return save_card(payload, card_id=card_id)

@@ -346,6 +346,29 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as exc:
             raise ApiError(400, "invalid_zip", str(exc))
 
+    def _api_diy_templates(self, query):
+        kind = (query.get("kind") or [""])[-1] or None
+        try:
+            items = diy.list_templates(kind)
+        except ValueError as exc:
+            raise ApiError(400, "invalid_template_kind", str(exc))
+        return {"items": items, "total": len(items)}
+
+    def _api_diy_template_save(self, template_id, body):
+        try:
+            data = diy.save_template(body, template_id)
+        except ValueError as exc:
+            raise ApiError(400, "invalid_template", str(exc))
+        if data is None:
+            raise ApiError(404, "template_not_found", "预设不存在")
+        return data
+
+    def _api_diy_template_delete(self, template_id):
+        data = diy.delete_template(template_id)
+        if data is None:
+            raise ApiError(404, "template_not_found", "预设不存在")
+        return data
+
     def _api_analysis_compute(self, body):
         if not isinstance(body, dict):
             raise ApiError(400, "invalid_body", "需要 JSON 对象")
@@ -564,6 +587,8 @@ class Handler(BaseHTTPRequestHandler):
                 ("GET", "/api/diy/nations"): lambda self, q, b: {"items": diy.nations()},
                 ("GET", "/api/diy/keywords"): lambda self, q, b: {"items": diy.keywords()},
                 ("POST", "/api/import/diy"): lambda self, q, b: self._api_diy_import(b),
+                ("GET", "/api/diy/templates"): lambda self, q, b: self._api_diy_templates(q),
+                ("POST", "/api/diy/templates"): lambda self, q, b: self._api_diy_template_save(None, b),
                 ("POST", "/api/analysis/compute"): lambda self, q, b: self._api_analysis_compute(b),
                 ("GET", "/api/boards"): lambda self, q, b: self._api_boards(q),
                 ("POST", "/api/boards"): lambda self, q, b: self._api_board_create(b),
@@ -629,6 +654,15 @@ class Handler(BaseHTTPRequestHandler):
                         raise ApiError(405, "method_not_allowed", "DIY 导出只支持 GET")
                     self._send_bytes(diy.export_zip(), "application/zip", filename="kards-diy.zip")
                     return
+                if path.startswith("/api/diy/templates/"):
+                    template_id = urllib.parse.unquote(path[len("/api/diy/templates/"):])
+                    if not template_id or "/" in template_id:
+                        raise ApiError(404, "template_not_found", "预设不存在")
+                    if method == "PUT":
+                        self._send_json(self._api_diy_template_save(template_id, self._parse_json(raw_body))); return
+                    if method == "DELETE":
+                        self._send_json(self._api_diy_template_delete(template_id)); return
+                    raise ApiError(405, "method_not_allowed", "预设只支持 PUT/DELETE")
                 if path.startswith("/api/diy/cards/"):
                     rest = path[len("/api/diy/cards/"):]
                     parts = [x for x in rest.split("/") if x]

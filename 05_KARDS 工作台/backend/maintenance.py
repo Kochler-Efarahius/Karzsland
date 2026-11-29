@@ -124,11 +124,12 @@ def purge_trash(kind, entity_id):
         # 图片与缩略图一并清掉，别留孤儿文件
         folder = loc.USER_IMAGES / "diy"
         if folder.exists():
-            for f in folder.glob(entity_id + ".*"):
-                try:
-                    f.unlink()
-                except OSError:
-                    pass
+            for pattern in (entity_id + ".*", entity_id + "_*.*"):
+                for f in folder.glob(pattern):
+                    try:
+                        f.unlink()
+                    except OSError:
+                        pass
     return {"ok": True}
 
 

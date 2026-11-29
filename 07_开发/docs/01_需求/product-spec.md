@@ -27,7 +27,7 @@
 | 卡组编辑器 | 三栏；加入/拖入/拖出；同名上限、盟国无金卡、39 主卡 + HQ = 40 即时校验；800ms 防抖自动保存；撤销/重做；合规统计与保存退出 | `pages/deck-edit.js`、`backend/decks.py` |
 | 测评白板 | Fabric.js 无限画布；便签/链接/画笔/橡皮/图形/图片导入；标签页、缩放平移、撤销重做、导出 PNG；刷新持久化 | `pages/boards.js`、`backend/boards.py` |
 | 数据分析 | 三栏；F1–F36 抽牌与效率引擎；参数 1–8 节；12 张 SVG 图表；点卡即算；保存/恢复参数 | `pages/analysis.js`、`backend/analysis.py` |
-| DIY 编辑器 | 1000×1404 Canvas 2D；单位/指令/总部/闪卡四类模板；数值/插画/词条/正文/国家/角标/卡号；16 位发号；PNG 与 zip 导出 | `pages/diy.js`、`backend/diy.py` |
+| DIY 编辑器 | 1000×1404 Canvas 2D；单页四模式：单位/指令、总部、闪卡、模板预设；新版式字段（卡名/正文/色条/角标/署名/偏移/缩放）；`diy_templates` 预设库；16 位发号；PNG 与 zip 导出（zip v2 含预设） | `pages/diy.js`、`backend/diy.py`、`backend/store.py` |
 | 设置 | 12 套主题、顶栏统计与快捷栏、导出默认与删除确认、DIY 上限、备份/恢复/回收站、关于 | `pages/settings.js`、`backend/settings.py`、`maintenance.py` |
 
 ## 4. 数据规格（对外承诺）
@@ -53,7 +53,7 @@
 
 ## 6. 怎么算做好（可验证）
 
-1. `python "07_开发\tools\verify.py" --url http://127.0.0.1:8787` → 全部 PASS（21 数据项 + 68 单测 + 2 运行项）。
+1. `python "07_开发\tools\verify.py" --url http://127.0.0.1:8787` → 全部 PASS（21 数据项 + 74 单测 + 2 运行项）。
 2. 打开 `http://127.0.0.1:8787`，`#/cards` 能看到 1646 张、筛选计数随勾选变化。
 3. `#/decks/new` 建一个卡组 → 编辑器里加到 40 张会通过、39 张或盟国金卡会报错。
 4. `#/analysis` 导入卡组能出 12 张图；`#/boards` 刷新后便签/图片还在。

@@ -14,7 +14,7 @@ from datetime import datetime
 
 import locations as loc
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 5
 
 _WRITE_LOCK = threading.RLock()
 _INIT_LOCK = threading.Lock()
@@ -111,12 +111,46 @@ CREATE TABLE IF NOT EXISTS diy_cards (
   set_icon TEXT,
   flash_color TEXT,
   flash_branch TEXT,
+  flash_text TEXT DEFAULT 'white',
   show_number INTEGER DEFAULT 1,
   offset_x REAL DEFAULT 0,
   offset_y REAL DEFAULT 0,
   symbol_height REAL DEFAULT 1,
   overall_height REAL DEFAULT 1,
   art_scale REAL DEFAULT 1,
+  layout_version INTEGER DEFAULT 2,
+  name_size REAL DEFAULT 72,
+  name_color TEXT DEFAULT 'dark',
+  name_dday INTEGER DEFAULT 1,
+  name_latin_offset REAL DEFAULT 0,
+  text_size REAL DEFAULT 62,
+  text_custom INTEGER DEFAULT 0,
+  text_offset REAL DEFAULT 0,
+  text_latin_offset REAL DEFAULT 4,
+  keyword_height REAL DEFAULT 0,
+  cost_offset REAL DEFAULT 0,
+  action_offset REAL DEFAULT 0,
+  stat_offset REAL DEFAULT 0,
+  show_country INTEGER DEFAULT 1,
+  country_scale REAL DEFAULT 1,
+  country_offset_x REAL DEFAULT 0,
+  country_offset_y REAL DEFAULT 0,
+  show_category INTEGER DEFAULT 1,
+  category_scale REAL DEFAULT 1,
+  category_offset_x REAL DEFAULT 0,
+  category_offset_y REAL DEFAULT 0,
+  set_icon_scale REAL DEFAULT 1.25,
+  set_icon_offset_x REAL DEFAULT 0,
+  set_icon_offset_y REAL DEFAULT 0,
+  bar_show INTEGER DEFAULT 0,
+  bar_rgb TEXT DEFAULT '',
+  show_footer INTEGER DEFAULT 0,
+  footer_text TEXT DEFAULT '',
+  footer_size REAL DEFAULT 16,
+  footer_offset_x REAL DEFAULT 0,
+  footer_offset_y REAL DEFAULT 0,
+  type_image_path TEXT,
+  corner_image_path TEXT,
   version INTEGER,
   created_at TEXT,
   updated_at TEXT,
@@ -134,6 +168,19 @@ CREATE TABLE IF NOT EXISTS diy_versions (
   version INTEGER,
   fields_json TEXT,
   created_at TEXT
+);
+CREATE TABLE IF NOT EXISTS diy_templates (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  name TEXT,
+  image_path TEXT,
+  color_rgb TEXT,
+  offset_x REAL DEFAULT 0,
+  offset_y REAL DEFAULT 0,
+  scale REAL DEFAULT 1,
+  text TEXT,
+  created_at TEXT,
+  updated_at TEXT
 );
 CREATE TABLE IF NOT EXISTS diy_nations (
   code TEXT PRIMARY KEY,
@@ -254,6 +301,7 @@ def init():
                     ("set_icon", "TEXT"),
                     ("flash_color", "TEXT"),
                     ("flash_branch", "TEXT"),
+                    ("flash_text", "TEXT DEFAULT 'white'"),
                     ("show_number", "INTEGER DEFAULT 1"),
                     ("offset_x", "REAL DEFAULT 0"),
                     ("offset_y", "REAL DEFAULT 0"),
@@ -269,6 +317,76 @@ def init():
                 _ensure_columns(conn, "diy_cards", [("art_scale", "REAL DEFAULT 1")])
                 conn.execute(
                     "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (3, ?)",
+                    (_now(),),
+                )
+            if current < 4:
+                # v4：原版版式字段 + 模板预设表 + 旧卡统一迁移
+                _ensure_columns(conn, "diy_cards", [
+                    ("layout_version", "INTEGER DEFAULT 0"),
+                    ("name_size", "REAL DEFAULT 72"),
+                    ("name_color", "TEXT DEFAULT 'dark'"),
+                    ("name_dday", "INTEGER DEFAULT 1"),
+                    ("name_latin_offset", "REAL DEFAULT 0"),
+                    ("text_size", "REAL DEFAULT 62"),
+                    ("text_custom", "INTEGER DEFAULT 0"),
+                    ("text_offset", "REAL DEFAULT 0"),
+                    ("text_latin_offset", "REAL DEFAULT 4"),
+                    ("keyword_height", "REAL DEFAULT 0"),
+                    ("cost_offset", "REAL DEFAULT 0"),
+                    ("action_offset", "REAL DEFAULT 0"),
+                    ("stat_offset", "REAL DEFAULT 0"),
+                    ("show_country", "INTEGER DEFAULT 1"),
+                    ("country_scale", "REAL DEFAULT 1"),
+                    ("country_offset_x", "REAL DEFAULT 0"),
+                    ("country_offset_y", "REAL DEFAULT 0"),
+                    ("show_category", "INTEGER DEFAULT 1"),
+                    ("category_scale", "REAL DEFAULT 1"),
+                    ("category_offset_x", "REAL DEFAULT 0"),
+                    ("category_offset_y", "REAL DEFAULT 0"),
+                    ("set_icon_scale", "REAL DEFAULT 1.25"),
+                    ("set_icon_offset_x", "REAL DEFAULT 0"),
+                    ("set_icon_offset_y", "REAL DEFAULT 0"),
+                    ("flash_text", "TEXT DEFAULT 'white'"),
+                    ("bar_show", "INTEGER DEFAULT 0"),
+                    ("bar_rgb", "TEXT DEFAULT ''"),
+                    ("show_footer", "INTEGER DEFAULT 0"),
+                    ("footer_text", "TEXT DEFAULT ''"),
+                    ("footer_size", "REAL DEFAULT 16"),
+                    ("footer_offset_x", "REAL DEFAULT 0"),
+                    ("footer_offset_y", "REAL DEFAULT 0"),
+                    ("type_image_path", "TEXT"),
+                    ("corner_image_path", "TEXT"),
+                ])
+                rows = conn.execute("SELECT * FROM diy_cards").fetchall()
+                for row in rows:
+                    d = dict(row)
+                    def _pct(v):
+                        try:
+                            return max(-100.0, min(100.0, (float(v) - 1.0) * 100.0))
+                        except (TypeError, ValueError):
+                            return 0.0
+                    sym = _pct(d.get("symbol_height"))
+                    ovh = _pct(d.get("overall_height"))
+                    conn.execute(
+                        "UPDATE diy_cards SET symbol_height=?, overall_height=?, layout_version=2 WHERE id=?",
+                        (sym, ovh, d["id"]),
+                    )
+                    snap = dict(d)
+                    snap["symbol_height"] = sym
+                    snap["overall_height"] = ovh
+                    conn.execute(
+                        "INSERT OR IGNORE INTO diy_versions(id, card_id, version, fields_json, created_at) VALUES(?,?,?,?,?)",
+                        (d["id"] + "-v0", d["id"], 0, json.dumps(snap, ensure_ascii=False), _now()),
+                    )
+                conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (4, ?)",
+                    (_now(),),
+                )
+            if current < 5:
+                # v5：闪卡字色（v4 已上线的库补列）
+                _ensure_columns(conn, "diy_cards", [("flash_text", "TEXT DEFAULT 'white'")])
+                conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (5, ?)",
                     (_now(),),
                 )
             conn.commit()

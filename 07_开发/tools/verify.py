@@ -3,7 +3,7 @@
 
 做三件事，任何一项失败都以非 0 退出码结束：
   1) 数据层：00_AI速读 / 04_导出 的数量、ID 完整性、关系端点、可构筑标记、标签覆盖、导入码格式
-  2) 软件层：跑 05_KARDS 工作台 的 unittest（默认 61 项）
+  2) 软件层：跑 05_KARDS 工作台 的 unittest（默认 74 项）
   3) 运行层：可选。给了 --url 就探活 /api/health，核对版本与官方库计数
 
 只读：不写 01/00/04，不碰 data/user.db（单测自带临时目录隔离，见 tests/support.py）。
@@ -42,7 +42,7 @@ EXPECT = {
     "playable": 1561,
     "relations": 382,
     "hqs": 15,
-    "tests": 71,
+    "tests": 74,
 }
 
 RESULTS = []

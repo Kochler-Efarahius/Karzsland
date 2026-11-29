@@ -133,5 +133,85 @@ class DiyImportTest(unittest.TestCase):
         self.assertTrue((loc.USER_IMAGES / "diy" / (card["id"] + "_thumb.png")).exists())
 
 
+
+class DiyV4Test(unittest.TestCase):
+    """v4：新版式字段、模板预设、旧 v0 快照回滚。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.ctx = TempStore().__enter__()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.ctx.__exit__(None, None, None)
+
+    def _wipe(self):
+        from support import store  # noqa: F401
+        import store as store_mod
+        with store_mod.transaction() as conn:
+            conn.execute("DELETE FROM diy_versions")
+            conn.execute("DELETE FROM diy_codes")
+            conn.execute("DELETE FROM diy_templates")
+            conn.execute("DELETE FROM diy_cards")
+
+    def test_v4_fields_roundtrip(self):
+        self._wipe()
+        card = diy.save_card({
+            "name": "V4 卡", "template": "unit", "type": "坦克单位", "nation": "04苏联",
+            "cost": 5, "symbolHeight": -20, "overallHeight": 10,
+            "nameSize": 80, "nameColor": "light", "nameDday": False, "nameLatinOffset": 3,
+            "textSize": 64, "textCustom": True, "textOffset": 8, "textLatinOffset": 5,
+            "keywordHeight": 4, "costOffset": 2, "actionOffset": 3, "statOffset": 4,
+            "showCountry": False, "countryScale": 1.2, "countryOffsetX": 5, "countryOffsetY": 6,
+            "showCategory": False, "categoryScale": 1.3, "categoryOffsetX": 7, "categoryOffsetY": 8,
+            "setIconScale": 1.4, "setIconOffsetX": 9, "setIconOffsetY": 10,
+            "barShow": True, "barRgb": "1,2,3",
+            "showFooter": True, "footerText": "作者", "footerSize": 18,
+            "footerOffsetX": 11, "footerOffsetY": 12,
+        })
+        self.assertEqual(card["layoutVersion"], 2)
+        self.assertAlmostEqual(card["nameSize"], 80)
+        self.assertEqual(card["nameColor"], "light")
+        self.assertFalse(card["nameDday"])
+        self.assertTrue(card["textCustom"])
+        self.assertFalse(card["showCountry"])
+        self.assertTrue(card["barShow"])
+        self.assertEqual(card["barRgb"], "1,2,3")
+        self.assertTrue(card["showFooter"])
+        self.assertEqual(card["footerText"], "作者")
+        got = diy.get_card(card["id"])
+        self.assertAlmostEqual(got["setIconScale"], 1.4)
+        diy.delete_card(card["id"])
+
+    def test_templates_and_zip(self):
+        self._wipe()
+        png = "data:image/png;base64," + base64.b64encode(PNG).decode()
+        tpl = diy.save_template({"kind": "corner", "name": "测试角标", "image": png, "offsetX": 5, "offsetY": 6, "scale": 1.5})
+        self.assertEqual(tpl["kind"], "corner")
+        self.assertTrue(tpl["image"].startswith("/user-images/diy/templates/"))
+        raw = diy.export_zip()
+        z = zipfile.ZipFile(io.BytesIO(raw))
+        self.assertIn("templates.json", z.namelist())
+        self.assertIn("template-images/" + tpl["image"].split("/")[-1], z.namelist())
+        res = diy.import_zip(raw)
+        self.assertEqual(res["templatesImported"], 1)
+        self.assertEqual(len(diy.list_templates("corner")), 2)
+        diy.delete_template(tpl["id"])
+
+    def test_revert_v0_maps_old_scale(self):
+        self._wipe()
+        card = diy.save_card({"name": "旧快照", "template": "unit", "type": "步兵单位", "nation": "04苏联", "cost": 1})
+        import store as store_mod
+        with store_mod.transaction() as conn:
+            conn.execute(
+                "INSERT INTO diy_versions(id, card_id, version, fields_json, created_at) VALUES(?,?,?,?,?)",
+                (card["id"] + "-v0", card["id"], 0, '{"name":"旧快照","symbol_height":1.5,"overall_height":0.8}', "2026-01-01T00:00:00"),
+            )
+        got = diy.revert_version(card["id"], 0)
+        self.assertAlmostEqual(got["symbolHeight"], 50)
+        self.assertAlmostEqual(got["overallHeight"], -20)
+        diy.delete_card(card["id"])
+
+
 if __name__ == "__main__":
     unittest.main()

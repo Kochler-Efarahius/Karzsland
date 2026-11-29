@@ -23,7 +23,7 @@ Windows 本地卡牌工作台：官方卡库只读（1646 卡 / 382 关系），
   - 卡牌大览：纯卡图裁切缩略（`/art/{id}.jpg`，缓存 `data/cache/art/`）、费用/名称/星标/数量/拖柄；默认费用升序，可切费用降序/类型/稀有度。
   - 800ms 防抖自动保存；撤销/重做（Ctrl+Z / Ctrl+Y 与按钮）；底部锚定合规统计（主国/盟国/总计）+ 校验徽标 + √ 保存并退出；DIY 模式显示自定义上限。
 - P8 设置：六卡片（主题/顶栏快捷栏/导出删除/DIY 上限/数据备份/关于）；即时保存；备份列表/立即备份/恢复；统一回收站；导出默认与删除确认。
-- P7 DIY 编辑器：三栏 1000×1404 Canvas 2D；单位/指令/总部/闪卡四类模板；原版 CardMake 素材与字体；数值/插画/词条/正文/国家/角标/卡号；16 位发号、DIY 库、PNG 与 zip 导出。
+- P7 DIY 编辑器（2026-11-30 复刻）：三栏 1000×1404 Canvas 2D；单页四模式「单位/指令、总部、闪卡、模板预设」；原版 CardMake 素材与 13 个字族；新版式字段（卡名/正文/色条/角标/署名/偏移/缩放）；`diy_templates` 预设库（随备份/zip）；16 位发号、DIY 库、PNG 与 zip v2 导出。
 - P6 卡组数据分析：三栏（卡组/参数/图表）、F1–F36 引擎、参数 1–8 节、12 张 SVG 图表、图表放大与 t* 竖线、点卡即算、清空导入、analysis_states 恢复。
 - 白板着色修复：着色按钮与 11 色板合并为一个外框，仅点「着色」展开；新画笔/直线/图形与选中已有对象均可改色；便签仅框体随色。
 - P5 增强：11 色着色（画笔/直线/图形，便签框体随色）；基本图形矩形/三角形/圆形；左侧撤销/前进；便签弹窗右侧实时预览（竖条分割）。
@@ -66,12 +66,12 @@ Windows 本地卡牌工作台：官方卡库只读（1646 卡 / 382 关系），
     data/         user.db、backups/、cache/art/、user-images/、exports/、server.log
     design/       布局核对稿、主题总览、验收与截图脚本、卡面中文化报告与清单
     frontend/assets/  首页 WebP 素材、应用图标 app.ico、国家原版图标 nations/
-    tests/        unittest（71 项；临时目录隔离，不写真实 user.db）
+    tests/        unittest（74 项；临时目录隔离，不写真实 user.db）
     run.ps1       启动脚本；启动工作台.bat 为其快捷方式
 
 ## 验证
 
-    # 单元与接口测试（71 项：store / API / 卡组 / 卡组 zip / 卡图 / 随机卡 / 白板 / 卡池反选 / P6 引擎 / P7 DIY）
+    # 单元与接口测试（74 项：store / API / 卡组 / 卡组 zip / 卡图 / 随机卡 / 白板 / 卡池反选 / P6 引擎 / P7 DIY）
     & "C:\Users\Ktu67\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe" -m unittest discover -s tests
 
     # 9 个页面截图（写入 design/app-shots/）
