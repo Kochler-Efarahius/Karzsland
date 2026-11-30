@@ -234,6 +234,44 @@ class DiyV4Test(unittest.TestCase):
         self.assertIsNotNone(snap)
         diy.delete_card(card["id"])
 
+    def test_import_old_zip_maps_overall_to_art_height(self):
+        import json, zipfile, io
+        for schema, overall, expect in ((2, 50, 1.5), (1, 1.5, 1.5)):
+            self._wipe()
+            manifest = {"schema_version": schema, "kind": "diy"}
+            cards = [{"id": "AAAAAAAAAAAAAAAA", "name": "旧包卡", "template": "unit",
+                      "type": "步兵单位", "nation": "04苏联", "cost": 1,
+                      "overallHeight": overall, "symbolHeight": 0, "layoutVersion": 2}]
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                z.writestr("manifest.json", json.dumps(manifest))
+                z.writestr("cards.json", json.dumps(cards))
+            res = diy.import_zip(buf.getvalue())
+            self.assertEqual(res["imported"], 1, res)
+            got = diy.list_cards()[0]
+            self.assertAlmostEqual(got["artHeight"], expect)
+            self.assertAlmostEqual(got["overallHeight"], 0)
+            diy.delete_card(got["id"])
+
+    def test_revert_v4_snapshot_maps_art_height(self):
+        import json
+        import store as store_mod
+        self._wipe()
+        card = diy.save_card({"name": "快照卡", "template": "unit", "type": "步兵单位", "nation": "04苏联", "cost": 1})
+        with store_mod.transaction() as conn:
+            row = store_mod.one("SELECT * FROM diy_cards WHERE id=?", (card["id"],))
+            fields = dict(row)
+            fields.pop("art_height", None)
+            fields["overall_height"] = 50
+            conn.execute(
+                "INSERT INTO diy_versions(id, card_id, version, fields_json, created_at) VALUES(?,?,?,?,?)",
+                ("ver-test", card["id"], 2, json.dumps(fields, ensure_ascii=False), "2026-11-30T00:00:00"),
+            )
+        got = diy.revert_version(card["id"], 2)
+        self.assertAlmostEqual(got["artHeight"], 1.5)
+        self.assertAlmostEqual(got["overallHeight"], 0)
+        diy.delete_card(card["id"])
+
     def test_v6_backfill_art_height(self):
         self._wipe()
         card = diy.save_card({"name": "v5 卡", "template": "unit", "type": "步兵单位", "nation": "04苏联", "cost": 1})

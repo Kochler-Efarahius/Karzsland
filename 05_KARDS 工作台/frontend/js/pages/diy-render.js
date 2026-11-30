@@ -321,17 +321,22 @@ function renderCommon(ctx, s, imgs) {
   // 底部合成图：单位整张 660×179 @ (163,937)，指令取中格 90×90 @ (455,909)
   const base = imgs.baseCategory || imgs.category;
   const cat = categoryImage(s, imgs);
-  if (s.showCategory !== false && base) {
-    if (t === 1) {
+  if (t === 1) {
+    if (s.showCategory !== false && base) {
       ctx.drawImage(base, 163, 937);
       if (imgs.typeCustom && cat) {
         const sc = clamp(num(s.categoryScale, 1), 0.2, 3);
         const w = 120 * sc, h = 120 * sc;
         ctx.drawImage(cat, 500 - w / 2 + num(s.categoryOffsetX), 1030 - h / 2 + num(s.categoryOffsetY), w, h);
       }
-    } else {
-      ctx.drawImage(base, 455, 909);
+    } else if (s.showCategory === false) {
+      // 关掉“种类”只藏图标，底板仍要在，避免攻/防数字悬空
+      plateCircle(ctx, 212, 985, 70);
+      plateSquare(ctx, 500, 1032, 62, 16);
+      plateShield(ctx, 783, 985, 70);
     }
+  } else if (s.showCategory !== false && base) {
+    ctx.drawImage(base, 455, 909);
   }
 
   // 费用
@@ -470,14 +475,21 @@ function renderFlash(ctx, s, imgs) {
 
   const base = imgs.baseCategory || imgs.category;
   const cat = categoryImage(s, imgs);
-  if (s.showCategory !== false && base) {
-    if (!order) ctx.drawImage(base, 163, 937);
-    else ctx.drawImage(base, 455, 909);
-    if (imgs.typeCustom && cat) {
-      const sc = clamp(num(s.categoryScale, 1), 0.2, 3);
-      const w = 120 * sc, h = 120 * sc;
-      ctx.drawImage(cat, 500 - w / 2 + num(s.categoryOffsetX), 1030 - h / 2 + num(s.categoryOffsetY), w, h);
+  if (!order) {
+    if (s.showCategory !== false && base) {
+      ctx.drawImage(base, 163, 937);
+      if (imgs.typeCustom && cat) {
+        const sc = clamp(num(s.categoryScale, 1), 0.2, 3);
+        const w = 120 * sc, h = 120 * sc;
+        ctx.drawImage(cat, 500 - w / 2 + num(s.categoryOffsetX), 1030 - h / 2 + num(s.categoryOffsetY), w, h);
+      }
+    } else if (s.showCategory === false) {
+      plateCircle(ctx, 212, 985, 70);
+      plateSquare(ctx, 500, 1032, 62, 16);
+      plateShield(ctx, 783, 985, 70);
     }
+  } else if (s.showCategory !== false && base) {
+    ctx.drawImage(base, 455, 909);
   }
 
   const cost = Math.round(num(s.cost));

@@ -543,7 +543,7 @@ def export_zip():
             item.pop(key, None)
         payload.append(item)
     manifest = {
-        "schema_version": 2, "app": "卡兹大陆", "kind": "diy",
+        "schema_version": 3, "app": "卡兹大陆", "kind": "diy",
         "created_at": _now(), "count": len(payload), "templateCount": len(templates),
     }
     buf = io.BytesIO()
@@ -555,7 +555,7 @@ def export_zip():
         z.writestr("keywords.json", json.dumps(KEYWORDS, ensure_ascii=False, indent=2))
         z.writestr("README.md", (
             "# 卡兹大陆 · DIY 卡包\n\n"
-            "- kind: diy\n- schema_version: 2\n- 卡数: %d\n- 预设数: %d\n\n"
+            "- kind: diy\n- schema_version: 3\n- 卡数: %d\n- 预设数: %d\n\n"
             "## 内容\n\n"
             "| 文件 | 说明 |\n|---|---|\n"
             "| manifest.json | 包元信息（schema_version/count/created_at） |\n"
@@ -632,6 +632,15 @@ def import_zip(raw):
                     reason = "码已被占用（本库或包内重复）"
                 sym = item.get("symbolHeight")
                 ovh = item.get("overallHeight")
+                art_h = item.get("artHeight")
+                # 旧包没有 artHeight：schema 1 的 overall 是倍数，schema 2 的是 v4 pct
+                if art_h is None and ovh not in (None, 0, 0.0):
+                    try:
+                        raw = float(ovh)
+                        art_h = raw if schema_version < 2 else 1.0 + raw / 100.0
+                    except (TypeError, ValueError):
+                        art_h = 1.0
+                    ovh = 0
                 if schema_version < 2:
                     def _old_pct(v):
                         try:
@@ -639,7 +648,7 @@ def import_zip(raw):
                         except (TypeError, ValueError):
                             return 0.0
                     sym = _old_pct(sym)
-                    ovh = _old_pct(ovh)
+                    ovh = 0 if art_h is not None else _old_pct(ovh)
                 payload = {
                     "name": item.get("name") or "导入卡", "template": item.get("template") or "unit",
                     "type": item.get("type") or "步兵单位", "nation": item.get("nation") or "04苏联",
@@ -654,7 +663,7 @@ def import_zip(raw):
                     "flashText": item.get("flashText"),
                     "showNumber": item.get("showNumber", True), "offsetX": item.get("offsetX"),
                     "offsetY": item.get("offsetY"), "symbolHeight": sym, "overallHeight": ovh,
-                    "layoutVersion": 2, "artHeight": item.get("artHeight"), "nameSize": item.get("nameSize"),
+                    "layoutVersion": 2, "artHeight": art_h, "nameSize": item.get("nameSize"),
                     "nameColor": item.get("nameColor"), "nameDday": item.get("nameDday"),
                     "nameLatinOffset": item.get("nameLatinOffset"), "textSize": item.get("textSize"),
                     "textCustom": item.get("textCustom"), "textOffset": item.get("textOffset"),
@@ -810,6 +819,14 @@ def revert_version(card_id, version):
         try:
             art = float(payload["overallHeight"])
             payload["artHeight"] = max(0.2, min(3.0, art)) if 0.1 <= art <= 3.0 else 1
+        except (TypeError, ValueError):
+            payload["artHeight"] = 1
+        payload["overallHeight"] = 0
+    elif "art_height" not in f and f.get("overall_height") not in (None, 0, 0.0):
+        # v4/v5 快照：layout_version=2，但 overall_height 还是旧的插画 pct
+        try:
+            raw = float(f.get("overall_height") or 0)
+            payload["artHeight"] = max(0.2, min(3.0, 1.0 + raw / 100.0))
         except (TypeError, ValueError):
             payload["artHeight"] = 1
         payload["overallHeight"] = 0

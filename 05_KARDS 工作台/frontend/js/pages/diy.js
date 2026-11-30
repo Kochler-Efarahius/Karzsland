@@ -192,10 +192,16 @@ async function renderCanvas() {
     ? asset("playerCustomization/cornerIcon/" + (SETS.includes(state.setIcon) ? state.setIcon : "基础") + ".png")
     : null);
   const airType = /战斗机|轰炸机/.test(state.type);
-  const flashCountryFile = asset("flashCard/country/" + nation.short + (airType ? "_air" : "") + ".png");
+  const neutral = nation.name === "中立";
+  const flashShort = nation.short === "anz" ? "eng" : nation.short;
+  const flashCountryFile = neutral
+    ? asset("country/中立.png")
+    : asset("flashCard/country/" + flashShort + (airType ? "_air" : "") + ".png");
   const barCountryFile = flash
     ? flashCountryFile
-    : (state.template === "order" ? asset("country/" + nationName + ".png") : asset("country/" + nationName + "陆军.png"));
+    : (state.template === "order"
+      ? asset("country/" + nationName + ".png")
+      : asset("country/" + (neutral ? "中立单位" : nationName + "陆军") + ".png"));
   const imgs = await Promise.all([
     loadImg(artSrc()),
     loadImg(frameAsset()),
@@ -206,7 +212,7 @@ async function renderCanvas() {
     loadImg(asset("cardNumber/" + num + ".png")),
     isLoc ? loadImg(asset("location/" + nationName + "_白.png")) : Promise.resolve(null),
     isLoc ? loadImg(asset("location/shields/" + nationName + "_遮罩.png")) : Promise.resolve(null),
-    flash ? loadImg(asset("flashCard/bottomCountryIcon/底部_" + nation.short + ".png")) : Promise.resolve(null),
+    flash && !neutral ? loadImg(asset("flashCard/bottomCountryIcon/底部_" + flashShort + ".png")) : Promise.resolve(null),
     flash ? loadImg(asset("flashCard/rarity/" + state.rarity + "_黑.png")) : Promise.resolve(null),
     loadImg(baseType),
     loadImg(barCountryFile),
@@ -905,6 +911,8 @@ async function refreshVersions() {
 
 async function revertVersion(version) {
   if (!state.id) return;
+  const ok = await confirmDialog({ title: "回滚版本", message: "回滚到 v" + version + "？当前未保存修改会丢失。", okText: "回滚", cancelText: "取消", danger: true });
+  if (!ok) return;
   try {
     await api("/api/diy/cards/" + encodeURIComponent(state.id) + "/revert", { method: "POST", body: { version } });
     await loadCard(state.id);
