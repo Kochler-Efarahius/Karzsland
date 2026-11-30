@@ -1,0 +1,25 @@
+import { spawn } from "node:child_process";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const EDGE = "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
+const PORT = 9845;
+const PROFILE = join(process.cwd(), "data", "cache", "export-ours-profile");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+rmSync(PROFILE, { recursive: true, force: true }); mkdirSync(PROFILE, { recursive: true }); mkdirSync(join(process.cwd(), "design", "ref"), { recursive: true });
+const child = spawn(EDGE, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-sandbox", "--disable-breakpad", "--disable-crash-reporter", "--remote-debugging-port=" + PORT, "--user-data-dir=" + PROFILE, "--window-size=1440,900", "about:blank"], { stdio: "ignore" });
+async function wsUrl() { for (let i = 0; i < 100; i++) { try { const l = await (await fetch("http://127.0.0.1:" + PORT + "/json/list")).json(); const p = l.find((t) => t.type === "page"); if (p && p.webSocketDebuggerUrl) return p.webSocketDebuggerUrl; } catch (e) {} await sleep(250); } throw new Error("no devtools"); }
+const ws = new WebSocket(await wsUrl()); await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+let id = 0; const pending = new Map();
+ws.onmessage = (ev) => { const m = JSON.parse(ev.data); if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.reject(new Error(JSON.stringify(m.error))) : p.resolve(m.result); } };
+const send = (method, params = {}) => new Promise((resolve, reject) => { const mid = ++id; pending.set(mid, { resolve, reject }); ws.send(JSON.stringify({ id: mid, method, params })); });
+const evl = async (expression) => { const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; };
+await send("Page.enable"); await send("Runtime.enable");
+await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+await send("Page.navigate", { url: "http://127.0.0.1:8787/#/diy" }); await sleep(7000);
+const setup = "(() => { const s=window.__kzDiy; Object.assign(s,{mode:'common',template:'unit',type:'步兵单位',nation:'05美国',name:'验收卡',englishName:'',text:'闪击',keywords:[],cost:'',actionCost:'',attack:'',defense:'',rarity:'精英',setIcon:'',showNumber:true,showCountry:true,showCategory:true,barShow:false,showFooter:false,offsetX:0,offsetY:0,artScale:1,artHeight:1,symbolHeight:0,overallHeight:0,nameSize:90,nameColor:'light',nameDday:false,textSize:65,textOffset:0,setIconScale:1}); s.art=null; s.artPath=null; return 1; })()";
+await evl(setup); await sleep(300);
+await evl("window.__kzDiyRender()"); await sleep(1200);
+const data = await evl("document.querySelector('#diyCanvas').toDataURL('image/png')");
+writeFileSync(join(process.cwd(), "design", "ref", "ours-unit-fields.png"), Buffer.from(String(data).split(",")[1], "base64"));
+console.log("written", join(process.cwd(), "design", "ref", "ours-unit.png"));
+child.kill(); ws.close();

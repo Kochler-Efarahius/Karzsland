@@ -42,7 +42,7 @@ export function ensureFonts(assetUrl) {
 // 原版卡名分流：只认 ASCII 字母/数字/半角符号；中文走思源黑体
 const ASCII_LATIN = /[a-zA-Z\d!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/;
 // 正文/词条分流：额外把中文标点算作拉丁侧的“Frank”候选（原版正则如此）
-const TEXT_LATIN = /[a-zA-Z\d!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?。，、；：？！“”‘’（）【】《》…～·]/;
+const TEXT_LATIN = /[a-zA-Z\d!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/;
 const CJK_RE = /[\u4e00-\u9fff]/;
 // 原版正文关键词表：命中串用 SiYuanHeiTiBold，非 # 分支也要加粗
 const KEYWORDS = ["部署：", "闪击", "烟幕", "守护", "山地", "伏击", "老兵", "动员", "情报", "重甲",
@@ -388,7 +388,7 @@ function renderCommon(ctx, s, imgs) {
   if (s.text) {
     const first = (t === 1
       ? (s.keywords && s.keywords.length ? 1177 : 1117)
-      : 1010 + nameSize + (s.keywords && s.keywords.length ? 60 : 0) + 5) + num(s.textOffset) + num(s.overallHeight);
+      : 1010 + nameSize + (s.keywords && s.keywords.length ? 60 : 0) + 5) + 1 + num(s.textOffset) + num(s.overallHeight);
     ctx.fillStyle = "#4e4e4e";
     drawText(ctx, s.text, {
       size: clamp(num(s.textSize, 62), 20, 120),
