@@ -813,12 +813,19 @@ def revert_version(card_id, version):
         # 旧快照（无 layout_version 或 <2）：symbol_height 是倍数，overall_height 是插画纵向拉伸
         try:
             v = float(payload["symbolHeight"])
-            payload["symbolHeight"] = round(max(-100.0, min(100.0, (v - 1.0) * 100.0)), 4) if 0.1 <= v <= 3.0 else 0
+            if abs(v) > 3.0:
+                # 基线 8f7d52f 的 v4 迁移已把 v0 快照写成 pct，不能再换算一次
+                payload["symbolHeight"] = round(max(-100.0, min(100.0, v)), 4)
+            else:
+                payload["symbolHeight"] = round(max(-100.0, min(100.0, (v - 1.0) * 100.0)), 4) if 0.1 <= v <= 3.0 else 0
         except (TypeError, ValueError):
             payload["symbolHeight"] = 0
         try:
             art = float(payload["overallHeight"])
-            payload["artHeight"] = max(0.2, min(3.0, art)) if 0.1 <= art <= 3.0 else 1
+            if abs(art) > 3.0:
+                payload["artHeight"] = max(0.2, min(3.0, 1.0 + art / 100.0))
+            else:
+                payload["artHeight"] = max(0.2, min(3.0, art)) if 0.1 <= art <= 3.0 else 1
         except (TypeError, ValueError):
             payload["artHeight"] = 1
         payload["overallHeight"] = 0

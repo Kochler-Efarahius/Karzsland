@@ -290,6 +290,28 @@ class DiyV4Test(unittest.TestCase):
         self.assertAlmostEqual(got["overallHeight"], 0)
         diy.delete_card(card["id"])
 
+    def test_revert_v0_baseline_pct_snapshot(self):
+        import json
+        import store as store_mod
+        self._wipe()
+        card = diy.save_card({"name": "v0 pct 卡", "template": "unit", "type": "步兵单位", "nation": "04苏联", "cost": 1})
+        with store_mod.transaction() as conn:
+            row = store_mod.one("SELECT * FROM diy_cards WHERE id=?", (card["id"],))
+            fields = dict(row)
+            fields.pop("art_height", None)
+            fields["layout_version"] = 0
+            fields["symbol_height"] = 50
+            fields["overall_height"] = 50
+            conn.execute(
+                "INSERT INTO diy_versions(id, card_id, version, fields_json, created_at) VALUES(?,?,?,?,?)",
+                ("ver-v0-pct", card["id"], 3, json.dumps(fields, ensure_ascii=False), "2026-11-30T00:00:00"),
+            )
+        got = diy.revert_version(card["id"], 3)
+        self.assertAlmostEqual(got["symbolHeight"], 50)
+        self.assertAlmostEqual(got["artHeight"], 1.5)
+        self.assertAlmostEqual(got["overallHeight"], 0)
+        diy.delete_card(card["id"])
+
     def test_v6_backfill_art_height(self):
         self._wipe()
         card = diy.save_card({"name": "v5 卡", "template": "unit", "type": "步兵单位", "nation": "04苏联", "cost": 1})

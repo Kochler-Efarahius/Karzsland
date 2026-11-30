@@ -70,7 +70,17 @@ def restore_backup(name):
         raise ValueError("备份路径非法")
     if not target.exists() or not store._backup_valid(target):
         raise ValueError("备份不存在或已损坏")
-    safety = os.path.basename(store.backup_now())
+    safety_path = store.backup_now()
+    safety = os.path.basename(safety_path)
+    _zip_images(loc.BACKUPS / safety)
+    images_zip = _images_zip_path(target)
+    if images_zip.exists():
+        try:
+            with zipfile.ZipFile(images_zip) as z:
+                if z.testzip() is not None:
+                    raise ValueError("备份图片 zip 已损坏")
+        except zipfile.BadZipFile:
+            raise ValueError("备份图片 zip 已损坏")
     src = sqlite3.connect(str(target))
     dst = store.connect()
     try:
@@ -84,24 +94,30 @@ def restore_backup(name):
     store.init()
     cards.refresh_diy()
     images_restored = 0
-    images_zip = _images_zip_path(target)
-    if images_zip.exists():
-        root = loc.USER_IMAGES.resolve()
-        root.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(images_zip) as z:
-            for info in z.infolist():
-                if info.is_dir() or not info.filename:
-                    continue
-                dest = (root / info.filename).resolve()
-                try:
-                    dest.relative_to(root)
-                except ValueError:
-                    continue
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(z.read(info))
-                images_restored += 1
+    image_error = ""
+    images_included = images_zip.exists()
+    if images_included:
+        try:
+            root = loc.USER_IMAGES.resolve()
+            root.mkdir(parents=True, exist_ok=True)
+            with zipfile.ZipFile(images_zip) as z:
+                for info in z.infolist():
+                    if info.is_dir() or not info.filename:
+                        continue
+                    dest = (root / info.filename).resolve()
+                    try:
+                        dest.relative_to(root)
+                    except ValueError:
+                        continue
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_bytes(z.read(info))
+                    images_restored += 1
+        except Exception as exc:  # noqa: BLE001 - 已恢复 DB，图片失败要显式报告
+            image_error = str(exc)[:160]
     return {"ok": True, "restored": name, "safety": safety,
-            "version": store.health().get("version"), "imagesRestored": images_restored}
+            "version": store.health().get("version"),
+            "imagesIncluded": images_included, "imagesRestored": images_restored,
+            "imageError": image_error}
 
 
 def _deleted(row, kind, name, subtitle=""):

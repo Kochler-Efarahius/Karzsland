@@ -24,7 +24,7 @@
 | 卡牌库 | 官方/混合/DIY 三态；卡图 / 紧凑列表双视图；费用·套装·国家·稀有度·类型+类别·关系·卡池 六组筛选叠加 + 反选 + 动态计数；详情抽屉（正文、关键词、关系跳转、导入码复制）；Ctrl+K 搜索；勾选送测评白板 | `pages/cards.js`、`backend/cards.py` |
 | 卡组库 | 官方/DIY 双态；卡图 5 列 / 列表双视图；左侧主国→盟国内联筛选；选中后 7 按钮面板（删除/克隆/导入/导出/高亮/编辑/数据）；软删进回收站；整库 zip 导出/导入（仅官方卡组，同名自动改名） | `pages/decks.js`、`backend/decks.py`、`backend/packs.py` |
 | 新建卡组 | 整页模糊 + 900px 弹窗；先主国后盟国；默认名称与 HQ 自动取值；创建后直接进编辑器 | `pages/deck-new.js` |
-| 卡组编辑器 | 三栏；加入/拖入/拖出；同名上限、盟国无金卡、39 主卡 + HQ = 40 即时校验；800ms 防抖自动保存；撤销/重做；合规统计与保存退出 | `pages/deck-edit.js`、`backend/decks.py` |
+| 卡组编辑器 | 三栏；加入/拖入/拖出；同名上限、盟国无金卡、39 主卡 + HQ = 40 即时校验；810ms 防抖自动保存；撤销/重做；合规统计与保存退出 | `pages/deck-edit.js`、`backend/decks.py` |
 | 测评白板 | Fabric.js 无限画布；便签/链接/画笔/橡皮/图形/图片导入；标签页、缩放平移、撤销重做、导出 PNG；刷新持久化 | `pages/boards.js`、`backend/boards.py` |
 | 数据分析 | 三栏；F1–F36 抽牌与效率引擎；参数 1–8 节；12 张 SVG 图表；点卡即算；保存/恢复参数 | `pages/analysis.js`、`backend/analysis.py` |
 | DIY 编辑器 | 1000×1404 Canvas 2D；单页四模式：单位/指令、总部、闪卡、模板预设；新版式字段（卡名/正文/色条/角标/署名/偏移/缩放）；`diy_templates` 预设库；16 位发号；PNG 与 zip 导出（zip v3 含预设/artHeight） | `pages/diy.js`、`backend/diy.py`、`backend/store.py` |
@@ -53,7 +53,7 @@
 
 ## 6. 怎么算做好（可验证）
 
-1. `python "07_开发\tools\verify.py" --url http://127.0.0.1:8787` → 全部 PASS（21 数据项 + 80 单测 + 2 运行项）。
+1. `python "07_开发\tools\verify.py" --url http://127.0.0.1:8787` → 全部 PASS（21 数据项 + 81 单测 + 2 运行项）。
 2. 打开 `http://127.0.0.1:8787`，`#/cards` 能看到 1646 张、筛选计数随勾选变化。
 3. `#/decks/new` 建一个卡组 → 编辑器里加到 40 张会通过、39 张或盟国金卡会报错。
 4. `#/analysis` 导入卡组能出 12 张图；`#/boards` 刷新后便签/图片还在。

@@ -98,10 +98,10 @@ function renderBackups() {
   for (const b of state.backups.slice(0, 6)) {
     const row = el("div", "set-backup-row");
     row.appendChild(el("span", "", b.name));
-    row.appendChild(el("i", "", (b.kind === "daily" ? "每日" : "手动") + " · " + (b.modified || "").replace("T", " ").slice(0, 16) + " · " + (b.size / 1024).toFixed(0) + "KB"));
+    row.appendChild(el("i", "", (b.kind === "daily" ? "每日" : "手动") + " · " + (b.modified || "").replace("T", " ").slice(0, 16) + " · " + (b.size / 1024).toFixed(0) + "KB · " + (b.images ? "含图片" : "仅数据库")));
     const btn = el("button", "btn", "恢复");
     btn.type = "button";
-    btn.addEventListener("click", () => restoreBackup(b.name));
+    btn.addEventListener("click", () => restoreBackup(b.name, !!b.images));
     row.appendChild(btn);
     refs.backups.appendChild(row);
   }
@@ -141,17 +141,24 @@ async function createBackup() {
   } catch (err) { toast("备份失败：" + err.message, "bad"); }
 }
 
-async function restoreBackup(name) {
+async function restoreBackup(name, hasImages) {
+  const extra = hasImages ? "" : "\n注意：该备份不含图片 zip，恢复后 user-images 不会回滚。";
   const ok = await confirmDialog({
     title: "恢复备份",
-    message: "恢复会用备份数据库覆盖当前 user.db（当前数据会先自动备份）。确定恢复 " + name + "？",
+    message: "恢复会用备份数据库覆盖当前 user.db（当前数据会先自动备份）。确定恢复 " + name + "？" + extra,
     okText: "恢复", cancelText: "取消", danger: true
   });
   if (!ok) return;
   try {
-    await api("/api/backups/restore", { method: "POST", body: { name } });
-    toast("已恢复备份，页面即将刷新");
-    setTimeout(() => location.reload(), 900);
+    const data = await api("/api/backups/restore", { method: "POST", body: { name } });
+    if (data.imageError) {
+      toast("数据库已恢复，但图片恢复失败：" + data.imageError, "bad", 6000);
+    } else if (data.imagesIncluded === false) {
+      toast("已恢复数据库；该备份不含图片，图片未回滚", "bad", 6000);
+    } else {
+      toast("已恢复备份（图片 " + (data.imagesRestored || 0) + " 个），页面即将刷新");
+    }
+    setTimeout(() => location.reload(), 1200);
   } catch (err) { toast("恢复失败：" + err.message, "bad"); }
 }
 

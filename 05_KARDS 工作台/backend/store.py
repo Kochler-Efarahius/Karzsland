@@ -486,6 +486,26 @@ def _backup_valid(path):
         return False
 
 
+def _images_zip_path(db_path):
+    return db_path.with_suffix(".images.zip")
+
+
+def _zip_images(db_path):
+    import zipfile
+    root = loc.USER_IMAGES
+    if not root.exists():
+        return None
+    target = _images_zip_path(db_path)
+    try:
+        with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
+            for f in root.rglob("*"):
+                if f.is_file():
+                    z.write(f, f.relative_to(root).as_posix())
+        return target
+    except OSError:
+        return None
+
+
 def backup_daily(keep=7):
     loc.BACKUPS.mkdir(parents=True, exist_ok=True)
     target = loc.BACKUPS / ("user-%s.db" % datetime.now().strftime("%Y%m%d"))
@@ -494,10 +514,16 @@ def backup_daily(keep=7):
             _backup_to(target)
         except (OSError, sqlite3.Error):
             return None
+    if not _images_zip_path(target).exists():
+        _zip_images(target)
     dailies = sorted(loc.BACKUPS.glob("user-*.db"))
     for old in dailies[:-keep]:
         try:
             old.unlink()
+        except OSError:
+            pass
+        try:
+            _images_zip_path(old).unlink()
         except OSError:
             pass
     return str(target)
@@ -516,6 +542,10 @@ def backup_now():
     for old in manuals[:-7]:
         try:
             old.unlink()
+        except OSError:
+            pass
+        try:
+            _images_zip_path(old).unlink()
         except OSError:
             pass
     return str(target)

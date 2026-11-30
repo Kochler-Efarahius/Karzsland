@@ -21,7 +21,7 @@ Windows 本地卡牌工作台：官方卡库只读（1646 卡 / 382 关系），
 - **编辑器**：三栏（左 286px 名称/组内筛选，中候选卡，右 352px 卡牌大览）。
   - 卡组名称失焦/回车保存；候选卡「+」加入或拖入大览；从大览向外拖移除；同名上限、盟国无金卡、39 主卡 + HQ = 40 校验即时反馈。
   - 卡牌大览：纯卡图裁切缩略（`/art/{id}.jpg`，缓存 `data/cache/art/`）、费用/名称/星标/数量/拖柄；默认费用升序，可切费用降序/类型/稀有度。
-  - 800ms 防抖自动保存；撤销/重做（Ctrl+Z / Ctrl+Y 与按钮）；底部锚定合规统计（主国/盟国/总计）+ 校验徽标 + √ 保存并退出；DIY 模式显示自定义上限。
+  - 810ms 防抖自动保存；撤销/重做（Ctrl+Z / Ctrl+Y 与按钮）；底部锚定合规统计（主国/盟国/总计）+ 校验徽标 + √ 保存并退出；DIY 模式显示自定义上限。
 - P8 设置：六卡片（主题/顶栏快捷栏/导出删除/DIY 上限/数据备份/关于）；即时保存；备份列表/立即备份/恢复；统一回收站；导出默认与删除确认。
 - P7 DIY 编辑器（2026-11-30 复刻）：三栏 1000×1404 Canvas 2D；单页四模式「单位/指令、总部、闪卡、模板预设」；原版 CardMake 素材与 13 个字族；新版式字段（卡名/正文/色条/角标/署名/偏移/缩放）；`diy_templates` 预设库（随备份/zip）；16 位发号、DIY 库、PNG 与 zip v3 导出。
 - P6 卡组数据分析：三栏（卡组/参数/图表）、F1–F36 引擎、参数 1–8 节、12 张 SVG 图表、图表放大与 t* 竖线、点卡即算、清空导入、analysis_states 恢复。
@@ -29,7 +29,7 @@ Windows 本地卡牌工作台：官方卡库只读（1646 卡 / 382 关系），
 - P5 增强：11 色着色（画笔/直线/图形，便签框体随色）；基本图形矩形/三角形/圆形；左侧撤销/前进；便签弹窗右侧实时预览（竖条分割）。
 - 卡牌库 / 卡组库 / 编辑器：新增「反选」（排除所选筛选项）与「卡池」筛选（现役=活跃、预备；卡组库按组内卡牌池过滤）。卡牌详情按钮锚定底部，关系卡列表可独立滚动。
 - 数据修正：B-29 超级堡垒费用 15→12（与官方卡面 12K 一致），DB 与 cards.jsonl 已修正。
-- 首页 hero 背景：每次进入随机 60 张不重复卡牌，10×6 砖块式密集卡墙（奇偶行半格错位），整体顺时针旋转 22.5°；容器 220% 居中覆盖 hero（1440/1080/900/760 实测无空白角）；接口 `GET /api/cards/random?count=60`，失败回退静态 `hero.webp`。
+- 首页 hero 背景：每次进入随机 60 张不重复卡牌，10×6 砖块式密集卡墙（奇偶行半格错位），整体顺时针旋转 22.5°；容器 220% 居中覆盖 hero（1440/1081/900/760 实测无空白角）；接口 `GET /api/cards/random?count=60`，失败回退静态 `hero.webp`。
 - 卡组 API：`GET/POST /api/decks`、`GET/PUT/DELETE /api/decks/{id}`、`PATCH /api/decks/{id}/cards`、`POST /api/decks/{id}/clone`、`POST /api/decks/import`、`GET /api/decks/{id}/export?format=code|text|image`、回收站查询/恢复；`GET /api/hqs?nation=`；`GET /art/{cardId}.jpg`。
 - 卡组库 zip（2026-11-30，`backend/packs.py`）：`GET /api/export/decks`（可选 `?images=1` 附 4×10 PNG）、`POST /api/import/decks`（body `{data: base64zip}`）；只收官方卡组，同名导入自动变 `名称 (2)`，DIY 卡组跳过并写入 `manifest.skipped`。
 - DIY 页面样式修复（2026-11-30）：`css/pages.css` 的 P7 段此前整段丢失（只剩注释），DIY 页三栏塌成一列、画布按 1000×1404 撑满。已按 `design/app-shots/53-diy.png` 与 `diy.js` 的 DOM 重建：300 / 1fr / 268 三栏、画布等比自适应、右侧导入码与 DIY 库。
@@ -46,9 +46,9 @@ Windows 本地卡牌工作台：官方卡库只读（1646 卡 / 382 关系），
 
 - 浏览器式标签栏：新建 / 切换 / 重命名 / 删除 / 缩放 / 导出 PNG；空白自动建板。
 - 工具面板：导入卡牌、导入图片（文件选择或拖入）、删除选中 → 文字 / 画笔 / 橡皮擦 / 直线 / 基本图形 / 链接 → 便签（长扁）/ 白板导出（长扁）。
-- Fabric.js 无限画布：20%–400% 缩放、空格/中键平移、多选/对齐、撤销重做（Ctrl+Z/Y）、800ms 自动保存。
+- Fabric.js 无限画布：20%–400% 缩放、空格/中键平移、多选/对齐、撤销重做（Ctrl+Z/Y）、810ms 自动保存。
 - 便签：弹窗选择线框颜色/宽高/内容，整组移动缩放；链接：点击两个便签建链，支持双向，链接视图低透明置底 ↔ 加粗虚线动画。
-- 橡皮擦只擦画笔/文字/直线/图形，便签与图片不擦除；半径 5–80px。
+- 橡皮擦只擦画笔/文字/直线/图形，便签与图片不擦除；半径 5–81px。
 - 外部图片：base64 上传到 `data/user-images/<boardId>/<sha256>.<ext>`，按内容去重；刷新后仍可恢复。
 - 白板导出：全部内容包围盒 + 40px PNG（重置缩放下导出），不含工具栏/选中框。
 
@@ -66,12 +66,12 @@ Windows 本地卡牌工作台：官方卡库只读（1646 卡 / 382 关系），
     data/         user.db、backups/、cache/art/、user-images/、exports/、server.log
     design/       布局核对稿、主题总览、验收与截图脚本、卡面中文化报告与清单
     frontend/assets/  首页 WebP 素材、应用图标 app.ico、国家原版图标 nations/
-    tests/        unittest（80 项；临时目录隔离，不写真实 user.db）
+    tests/        unittest（81 项；临时目录隔离，不写真实 user.db）
     run.ps1       启动脚本；启动工作台.bat 为其快捷方式
 
 ## 验证
 
-    # 单元与接口测试（80 项：store / API / 卡组 / 卡组 zip / 卡图 / 随机卡 / 白板 / 卡池反选 / P6 引擎 / P7 DIY）
+    # 单元与接口测试（81 项：store / API / 卡组 / 卡组 zip / 卡图 / 随机卡 / 白板 / 卡池反选 / P6 引擎 / P7 DIY）
     & "C:\Users\Ktu67\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe" -m unittest discover -s tests
 
     # 9 个页面截图（写入 design/app-shots/）
@@ -127,7 +127,7 @@ Windows 本地卡牌工作台：官方卡库只读（1646 卡 / 382 关系），
 
 - 官方库：`../04_导出/kards.sqlite`、`../02_卡牌图片库` 只读，程序不改动（卡面替换仅构建期执行，见 `design/apply-official-faces.py`）。
 - 用户库：`data/user.db`，每日首次启动自动备份到 `data/backups/`（保留 7 份）。
-- 每日自动备份只含 `user.db`；设置页“立即备份”额外生成 `backup-*.images.zip`，恢复该备份时把 `data/user-images` 图片加性写回。换机完整路径仍可用 `DIY zip`（v3 含 `images/` 与 `template-images/`）。
+- 每日与手动备份都生成 `*.images.zip`（旧的无图备份 UI 标“仅数据库”）；恢复时把 `data/user-images` 加性写回，恢复前先自动做一份含图片的安全副本；坏包在换库前拒绝。换机完整路径仍可用 `DIY zip`（v3 含 `images/` 与 `template-images/`）。
 - 白板外部图片：`data/user-images/<boardId>/<sha256>.<ext>`，按 sha256 去重；仅本机静态访问。
 - 服务只绑定 127.0.0.1；静态资源有白名单与路径穿越拦截；请求体上限 8MB。
 - 官方卡图、KARDS 名称/卡框/国徽归 1939 Games；本程序仅本地个人使用，不随程序分发官方美术。
