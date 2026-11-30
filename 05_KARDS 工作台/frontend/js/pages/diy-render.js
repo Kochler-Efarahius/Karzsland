@@ -339,8 +339,8 @@ function renderCommon(ctx, s, imgs) {
     ctx.drawImage(base, 455, 909);
   }
 
-  // 费用
-  ctx.fillStyle = "#b9b8a0";
+  // 费用 / 行动 / 攻 / 防：固定白色，不受卡名色影响
+  ctx.fillStyle = "#ffffff";
   const costY = num(s.costOffset);
   if (!hasCost) {
     // 空白卡不画 0
@@ -358,7 +358,7 @@ function renderCommon(ctx, s, imgs) {
     const act = Math.round(num(s.actionCost));
     const atk = Math.round(num(s.attack));
     const def = Math.round(num(s.defense));
-    ctx.fillStyle = "#b9b8a0";
+    ctx.fillStyle = "#ffffff";
     ctx.font = font(cost < 10 ? 65 : 40, ROBOTO);
     ctx.fillText(String(act), cost < 10 ? 128 : 144, (cost < 10 ? 111 : 109) + num(s.actionOffset));
     ctx.font = font(atk < 10 ? 124 : 84, ROBOTO);
@@ -495,7 +495,8 @@ function renderFlash(ctx, s, imgs) {
   const cost = Math.round(num(s.cost));
   const black = s.flashText === "black";
   const color = black ? "rgb(0,0,0)" : "rgb(255,255,255)";
-  ctx.fillStyle = color;
+  // 闪卡的费用/行动/攻/防也固定白色，闪卡字色只影响名称/正文
+  ctx.fillStyle = "rgb(255,255,255)";
   ctx.textBaseline = "top";
   if (s.showNumber !== false && imgs.number) {
     if (cost < 10) ctx.drawImage(imgs.number, 131, 56);
