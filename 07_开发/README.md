@@ -38,7 +38,7 @@
 │     ├─ 已知坑.md                12 条实际踩过的坑（编码、旧进程、表名、Pillow…）
 │     └─ AI_START_HERE-手改前-2026-11-30.md   手改前的原文（T08 回滚用）
 └─ tools/
-   └─ verify.py                  只读基线校验：数据 21 项 + 单测 79 项 + 在线 2 项（共 24 项）
+   └─ verify.py                  只读基线校验：数据 21 项 + 单测 80 项 + 在线 2 项（共 24 项）
 ```
 
 ## 三条规矩（来自流程，别绕）
@@ -61,7 +61,7 @@ python "07_开发\tools\verify.py" --url http://127.0.0.1:8787      # 24 项，�
 
 | 项 | 值 |
 |---|---|
-| 分支 / 基线 | `main` / `f64fa72`（4138 文件，179.75 MiB） |
+| 分支 / 基线 | `main` / `f64fa72`（4138 文件，180.75 MiB） |
 | 入库 | `01` 卡牌 md、`02` 卡图 114MB、`03` 脚本与官方快照、`04` 的 jsonl/csv/sqlite、`05` 源码与素材、`07` 本目录 |
 | 不入库 | `05_KARDS 工作台/data/`（用户库/日志/缓存）、`04_导出/thumbs`、`design/app-shots`、`design/theme-shots`、`06_归档`、Obsidian 插件与 workspace |
 | 身份 | 仓库本地 `Kards Dev <kards-dev@localhost>`（未改全局配置） |

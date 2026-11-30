@@ -253,6 +253,24 @@ class DiyV4Test(unittest.TestCase):
             self.assertAlmostEqual(got["overallHeight"], 0)
             diy.delete_card(got["id"])
 
+    def test_import_schema3_keeps_art_height(self):
+        import json, zipfile, io
+        self._wipe()
+        manifest = {"schema_version": 3, "kind": "diy"}
+        cards = [{"id": "BBBBBBBBBBBBBBBB", "name": "新包卡", "template": "unit",
+                  "type": "步兵单位", "nation": "04苏联", "cost": 1,
+                  "artHeight": 1.5, "overallHeight": 20, "layoutVersion": 2}]
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("manifest.json", json.dumps(manifest))
+            z.writestr("cards.json", json.dumps(cards))
+        res = diy.import_zip(buf.getvalue())
+        self.assertEqual(res["imported"], 1, res)
+        got = diy.list_cards()[0]
+        self.assertAlmostEqual(got["artHeight"], 1.5)
+        self.assertAlmostEqual(got["overallHeight"], 20)
+        diy.delete_card(got["id"])
+
     def test_revert_v4_snapshot_maps_art_height(self):
         import json
         import store as store_mod

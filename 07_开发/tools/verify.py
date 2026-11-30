@@ -42,7 +42,7 @@ EXPECT = {
     "playable": 1561,
     "relations": 382,
     "hqs": 15,
-    "tests": 79,
+    "tests": 80,
 }
 
 RESULTS = []

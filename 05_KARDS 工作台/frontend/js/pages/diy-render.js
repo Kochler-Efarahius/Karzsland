@@ -331,9 +331,9 @@ function renderCommon(ctx, s, imgs) {
       }
     } else if (s.showCategory === false) {
       // 关掉“种类”只藏图标，底板仍要在，避免攻/防数字悬空
-      plateCircle(ctx, 212, 985, 70);
-      plateSquare(ctx, 500, 1032, 62, 16);
-      plateShield(ctx, 783, 985, 70);
+      plateCircle(ctx, 259, 1026, 70);
+      plateSquare(ctx, 500, 1032, 70, 16);
+      plateShield(ctx, 740, 1026, 70);
     }
   } else if (s.showCategory !== false && base) {
     ctx.drawImage(base, 455, 909);
@@ -484,9 +484,9 @@ function renderFlash(ctx, s, imgs) {
         ctx.drawImage(cat, 500 - w / 2 + num(s.categoryOffsetX), 1030 - h / 2 + num(s.categoryOffsetY), w, h);
       }
     } else if (s.showCategory === false) {
-      plateCircle(ctx, 212, 985, 70);
-      plateSquare(ctx, 500, 1032, 62, 16);
-      plateShield(ctx, 783, 985, 70);
+      plateCircle(ctx, 259, 1026, 70);
+      plateSquare(ctx, 500, 1032, 70, 16);
+      plateShield(ctx, 740, 1026, 70);
     }
   } else if (s.showCategory !== false && base) {
     ctx.drawImage(base, 455, 909);
