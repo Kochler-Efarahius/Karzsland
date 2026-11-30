@@ -57,7 +57,7 @@ const CJK_BOLD = "SiYuanHeiTiBold";
 const CJK_NORMAL = "SiYuanHeiTiNormal";
 const FRANK_DEMI = "Frank-Gothic-Demi-Cond";
 const FRANK_MED = "Frank-Gothic-Medium-Cond";
-const ROBOTO = "Roboto-Black";
+const ROBOTO = "Arial";
 
 const font = (size, family) => size + "px " + family;
 const num = (v, d = 0) => {
