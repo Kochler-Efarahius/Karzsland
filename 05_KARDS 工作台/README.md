@@ -127,6 +127,7 @@ Windows 本地卡牌工作台：官方卡库只读（1646 卡 / 382 关系），
 
 - 官方库：`../04_导出/kards.sqlite`、`../02_卡牌图片库` 只读，程序不改动（卡面替换仅构建期执行，见 `design/apply-official-faces.py`）。
 - 用户库：`data/user.db`，每日首次启动自动备份到 `data/backups/`（保留 7 份）。
+- 备份只含 `user.db`，不含 `data/user-images` 的插画/缩略图/种类图/角标图；换机或恢复图片请用 `DIY zip`（v2 含 `images/` 与 `template-images/`）。
 - 白板外部图片：`data/user-images/<boardId>/<sha256>.<ext>`，按 sha256 去重；仅本机静态访问。
 - 服务只绑定 127.0.0.1；静态资源有白名单与路径穿越拦截；请求体上限 8MB。
 - 官方卡图、KARDS 名称/卡框/国徽归 1939 Games；本程序仅本地个人使用，不随程序分发官方美术。
