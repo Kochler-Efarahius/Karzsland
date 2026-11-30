@@ -498,27 +498,29 @@ function renderFlash(ctx, s, imgs) {
   ctx.fillStyle = color;
   ctx.textBaseline = "top";
   if (s.showNumber !== false && imgs.number) {
-    if (cost < 10) ctx.drawImage(imgs.number, 131, 56);
-    else ctx.drawImage(imgs.number, 144, 68);
+    if (cost < 10) ctx.drawImage(imgs.number, 131, 66);
+    else ctx.drawImage(imgs.number, 144, 78);
   }
   if (cost < 10) {
-    ctx.font = font(160, ROBOTO);
-    ctx.fillText(String(cost), 32, 45 + num(s.costOffset));
+    ctx.font = font(140, ROBOTO);
+    ctx.fillText(String(cost), 32, 65 + num(s.costOffset));
   } else {
-    ctx.font = font(109, ROBOTO);
-    ctx.fillText(String(Math.floor(cost / 10)), 28, 60 + num(s.costOffset));
-    ctx.fillText(String(cost % 10), 79, 60 + num(s.costOffset));
+    ctx.font = font(100, ROBOTO);
+    ctx.fillText(String(Math.floor(cost / 10)), 28, 78 + num(s.costOffset));
+    ctx.fillText(String(cost % 10), 79, 78 + num(s.costOffset));
   }
 
   if (!order) {
-    const atk = Math.round(num(s.attack));
-    const def = Math.round(num(s.defense));
-    ctx.font = font(cost < 10 ? 65 : 40, ROBOTO);
-    ctx.fillText(String(Math.round(num(s.actionCost))), cost < 10 ? 128 : 144, (cost < 10 ? 111 : 109) + num(s.actionOffset));
-    ctx.font = font(atk < 10 ? 124 : 84, ROBOTO);
-    ctx.fillText(String(atk), atk < 10 ? 223 : 208, (atk < 10 ? 986 : 1001) + num(s.statOffset));
-    ctx.font = font(def < 10 ? 124 : 84, ROBOTO);
-    ctx.fillText(String(def), def < 10 ? 705 : 690, (def < 10 ? 986 : 1001) + num(s.statOffset));
+    ctx.font = font(cost < 10 ? 50 : 36, ROBOTO);
+    ctx.fillText(String(Math.round(num(s.actionCost))), cost < 10 ? 128 : 144, (cost < 10 ? 119 : 114) + num(s.actionOffset));
+    if (s.attack !== "" && s.attack != null) {
+      const atk = Math.round(num(s.attack));
+      const def = Math.round(num(s.defense));
+      ctx.font = font(atk < 10 ? 124 : 84, ROBOTO);
+      ctx.fillText(String(atk), atk < 10 ? 223 : 208, (atk < 10 ? 986 : 1001) + num(s.statOffset));
+      ctx.font = font(def < 10 ? 124 : 84, ROBOTO);
+      ctx.fillText(String(def), def < 10 ? 705 : 690, (def < 10 ? 986 : 1001) + num(s.statOffset));
+    }
   }
 
   const name = String(s.name || "");
