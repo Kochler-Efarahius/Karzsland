@@ -326,7 +326,7 @@ def init():
                     ("layout_version", "INTEGER DEFAULT 0"),
                     ("art_height", "REAL DEFAULT 1"),
                     ("name_size", "REAL DEFAULT 90"),
-                    ("name_color", "TEXT DEFAULT 'dark'"),
+                    ("name_color", "TEXT DEFAULT 'light'"),
                     ("name_dday", "INTEGER DEFAULT 0"),
                     ("name_latin_offset", "REAL DEFAULT 0"),
                     ("text_size", "REAL DEFAULT 65"),
