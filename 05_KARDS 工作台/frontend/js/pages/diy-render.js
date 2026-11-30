@@ -271,7 +271,7 @@ export function renderCard(ctx, s, imgs) {
   ctx.clearRect(0, 0, CW, CH);
   ctx.save();
   clipRound(ctx, CW, CH, RADIUS);
-  ctx.fillStyle = "#e7e2d2";
+  ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, CW, CH);
 
   if (s.template === "location") {
@@ -310,7 +310,8 @@ function renderCommon(ctx, s, imgs) {
   }
 
   // 卡号 K：<10 在 (131,56)，>=10 在 (144,68)
-  const cost = Math.round(num(s.cost));
+  const hasCost = s.cost !== "" && s.cost != null;
+  const cost = hasCost ? Math.round(num(s.cost)) : 0;
   ctx.textBaseline = "top";
   if (s.showNumber !== false && imgs.number) {
     if (cost < 10) ctx.drawImage(imgs.number, 131, 56);
@@ -336,7 +337,9 @@ function renderCommon(ctx, s, imgs) {
   // 费用
   ctx.fillStyle = "#b9b8a0";
   const costY = num(s.costOffset);
-  if (cost < 10) {
+  if (!hasCost) {
+    // 空白卡不画 0
+  } else if (cost < 10) {
     ctx.font = font(160, ROBOTO);
     ctx.fillText(String(cost), 32, 45 + costY);
   } else {
@@ -346,7 +349,7 @@ function renderCommon(ctx, s, imgs) {
   }
 
   // 行动 / 攻 / 防
-  if (t === 1) {
+  if (t === 1 && s.attack !== "" && s.attack != null) {
     const act = Math.round(num(s.actionCost));
     const atk = Math.round(num(s.attack));
     const def = Math.round(num(s.defense));

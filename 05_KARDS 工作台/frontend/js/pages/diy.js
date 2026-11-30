@@ -188,7 +188,9 @@ async function renderCanvas() {
     ? asset("flashCard/type/" + typeShort(state.type) + ".png")
     : asset("category/" + typeShort(state.type) + ".png");
   const typeSrc = state.typeImage || baseType;
-  const cornerSrc = state.cornerImage || asset("playerCustomization/cornerIcon/" + (SETS.includes(state.setIcon) ? state.setIcon : "基础") + ".png");
+  const cornerSrc = state.cornerImage || (state.setIcon
+    ? asset("playerCustomization/cornerIcon/" + (SETS.includes(state.setIcon) ? state.setIcon : "基础") + ".png")
+    : null);
   const airType = /战斗机|轰炸机/.test(state.type);
   const flashCountryFile = asset("flashCard/country/" + nation.short + (airType ? "_air" : "") + ".png");
   const barCountryFile = flash
@@ -1033,7 +1035,7 @@ export default async function render({ view }) {
   };
   setZoom("fit");
   bind();
-  window.__kzDiy = state;
+  window.__kzDiy = state; window.__kzDiyRender = renderCanvas;
   setFormValues();
   updateModeVisibility();
   updatePresetFields();
