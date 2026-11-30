@@ -339,8 +339,8 @@ function renderCommon(ctx, s, imgs) {
     ctx.drawImage(base, 455, 909);
   }
 
-  // 费用 / 行动 / 攻 / 防：固定白色，不受卡名色影响
-  ctx.fillStyle = "#ffffff";
+  // 费用 / 行动 / 攻 / 防：固定米色，不受卡名色影响
+  ctx.fillStyle = "#b9b8a0";
   const costY = num(s.costOffset);
   if (!hasCost) {
     // 空白卡不画 0
@@ -358,7 +358,7 @@ function renderCommon(ctx, s, imgs) {
     const act = Math.round(num(s.actionCost));
     const atk = Math.round(num(s.attack));
     const def = Math.round(num(s.defense));
-    ctx.fillStyle = "#ffffff";
+    ctx.fillStyle = "#b9b8a0";
     ctx.font = font(cost < 10 ? 65 : 40, ROBOTO);
     ctx.fillText(String(act), cost < 10 ? 128 : 144, (cost < 10 ? 111 : 109) + num(s.actionOffset));
     ctx.font = font(atk < 10 ? 124 : 84, ROBOTO);
