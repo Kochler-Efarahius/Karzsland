@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import sqlite3
+import zipfile
 from datetime import datetime
 
 import cards
@@ -13,14 +14,33 @@ import store
 BACKUP_RE = re.compile(r"^(user|backup)-[0-9A-Za-z-]+\.db$")
 
 
+def _images_zip_path(db_path):
+    return db_path.with_suffix(".images.zip")
+
+
 def _backup_item(path):
     st = path.stat()
+    zp = _images_zip_path(path)
     return {
         "name": path.name,
         "kind": "manual" if path.name.startswith("backup-") else "daily",
         "size": st.st_size,
         "modified": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%dT%H:%M:%S"),
+        "images": zp.exists(),
+        "imagesSize": zp.stat().st_size if zp.exists() else 0,
     }
+
+
+def _zip_images(db_path):
+    root = loc.USER_IMAGES
+    if not root.exists():
+        return None
+    target = _images_zip_path(db_path)
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in root.rglob("*"):
+            if f.is_file():
+                z.write(f, f.relative_to(root).as_posix())
+    return target
 
 
 def list_backups():
@@ -36,6 +56,7 @@ def list_backups():
 def create_backup():
     path = store.backup_now()
     p = loc.BACKUPS / os.path.basename(path)
+    _zip_images(p)
     return {"ok": True, "backup": _backup_item(p), "items": list_backups()["items"]}
 
 
@@ -62,7 +83,25 @@ def restore_backup(name):
     store._initialized = False
     store.init()
     cards.refresh_diy()
-    return {"ok": True, "restored": name, "safety": safety, "version": store.health().get("version")}
+    images_restored = 0
+    images_zip = _images_zip_path(target)
+    if images_zip.exists():
+        root = loc.USER_IMAGES.resolve()
+        root.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(images_zip) as z:
+            for info in z.infolist():
+                if info.is_dir() or not info.filename:
+                    continue
+                dest = (root / info.filename).resolve()
+                try:
+                    dest.relative_to(root)
+                except ValueError:
+                    continue
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(z.read(info))
+                images_restored += 1
+    return {"ok": True, "restored": name, "safety": safety,
+            "version": store.health().get("version"), "imagesRestored": images_restored}
 
 
 def _deleted(row, kind, name, subtitle=""):

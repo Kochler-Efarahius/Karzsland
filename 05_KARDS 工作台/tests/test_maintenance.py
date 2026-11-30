@@ -9,6 +9,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "backend"))
 
 import decks  # noqa: E402
+import locations as loc  # noqa: E402
 import maintenance  # noqa: E402
 from support import TempStore  # noqa: E402
 
@@ -31,6 +32,18 @@ class MaintenanceTest(unittest.TestCase):
         info = maintenance.data_info()
         self.assertGreater(info["userDb"]["size"], 0)
         self.assertGreaterEqual(info["backups"]["count"], 1)
+        # 手动备份包含图片目录；恢复时加性写回
+        probe = loc.USER_IMAGES / "backup-probe" / "a.txt"
+        probe.parent.mkdir(parents=True, exist_ok=True)
+        probe.write_text("img", encoding="utf-8")
+        data = maintenance.create_backup()
+        self.assertTrue(data["backup"]["images"])
+        self.assertGreater(data["backup"]["imagesSize"], 0)
+        probe.unlink()
+        restored = maintenance.restore_backup(data["backup"]["name"])
+        self.assertEqual(restored["imagesRestored"], 1)
+        self.assertTrue(probe.exists())
+        probe.unlink()
 
     def test_trash_deck_restore_and_purge(self):
         deck = decks.create_deck({"mode": "official", "mainNation": "04苏联", "allyNation": "05美国", "name": "回收站测试"})
