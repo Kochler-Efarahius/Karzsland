@@ -395,6 +395,11 @@ def init():
             if current < 6:
                 # v6：把旧 overall_height 的“插画纵向拉伸”拆到 art_height，overall_height 归 0（正文偏移）
                 _ensure_columns(conn, "diy_cards", [("art_height", "REAL DEFAULT 1")])
+                # v5 库（跑过 v4/v5）里 overall_height 还是 v4 写入的百分比；backfill 到 art_height
+                conn.execute(
+                    "UPDATE diy_cards SET art_height = max(0.2, min(3.0, 1.0 + overall_height / 100.0)),"
+                    " overall_height = 0 WHERE layout_version = 2 AND overall_height IS NOT NULL AND overall_height != 0"
+                )
                 conn.execute(
                     "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (6, ?)",
                     (_now(),),

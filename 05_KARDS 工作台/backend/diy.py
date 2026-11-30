@@ -287,7 +287,14 @@ def save_card(payload, card_id=None, conn=None):
     # conn 不为空表示整包导入：允许用包里的 16 位码新建（换机/恢复备份的主路径）
     if card_id and not existing and conn is None:
         raise ValueError("DIY 卡不存在")
-    new_id = card_id or next_code()
+    client_code = str(payload.get("code") or "")
+    if (not card_id and len(client_code) == 16 and client_code.isalnum()
+            and client_code.upper() == client_code
+            and not store.one("SELECT 1 FROM diy_cards WHERE id=?", (client_code,))
+            and not store.one("SELECT 1 FROM diy_codes WHERE code=?", (client_code,))):
+        new_id = client_code
+    else:
+        new_id = card_id or next_code()
     version = (existing.get("version") if existing else 0) or 0
     version += 1
     now = _now()

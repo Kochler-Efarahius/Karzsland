@@ -234,6 +234,20 @@ class DiyV4Test(unittest.TestCase):
         self.assertIsNotNone(snap)
         diy.delete_card(card["id"])
 
+    def test_v6_backfill_art_height(self):
+        self._wipe()
+        card = diy.save_card({"name": "v5 卡", "template": "unit", "type": "步兵单位", "nation": "04苏联", "cost": 1})
+        import store as store_mod
+        with store_mod.transaction() as conn:
+            conn.execute("UPDATE diy_cards SET overall_height=50, art_height=1, layout_version=2 WHERE id=?", (card["id"],))
+            conn.execute("DELETE FROM schema_migrations WHERE version>=6")
+        store_mod._initialized = False
+        store_mod.init()
+        got = diy.get_card(card["id"])
+        self.assertAlmostEqual(got["artHeight"], 1.5)
+        self.assertAlmostEqual(got["overallHeight"], 0)
+        diy.delete_card(card["id"])
+
     def test_revert_v0_maps_old_scale(self):
         self._wipe()
         card = diy.save_card({"name": "旧快照", "template": "unit", "type": "步兵单位", "nation": "04苏联", "cost": 1})

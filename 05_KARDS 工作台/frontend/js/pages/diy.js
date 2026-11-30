@@ -340,6 +340,7 @@ function payload() {
     effects: typeof state.effects === "string" ? state.effects.split(/[,，、]/).map((x) => x.trim()).filter(Boolean) : (state.effects || []),
     targets: typeof state.targets === "string" ? state.targets.split(/[,，、]/).map((x) => x.trim()).filter(Boolean) : (state.targets || []),
     playable: state.playable,
+    code: state.id ? undefined : state.code,
     showNumber: state.showNumber, symbolHeight: state.symbolHeight, overallHeight: state.overallHeight,
     artScale: state.artScale, artHeight: state.artHeight, layoutVersion: 2,
     nameSize: state.nameSize, nameColor: state.nameColor, nameDday: state.nameDday,

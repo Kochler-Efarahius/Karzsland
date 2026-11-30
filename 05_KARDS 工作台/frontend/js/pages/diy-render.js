@@ -46,7 +46,8 @@ const TEXT_LATIN = /[a-zA-Z\d!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?。，、；：�
 const CJK_RE = /[\u4e00-\u9fff]/;
 // 原版正文关键词表：命中串用 SiYuanHeiTiBold，非 # 分支也要加粗
 const KEYWORDS = ["部署：", "闪击", "烟幕", "守护", "山地", "伏击", "老兵", "动员", "情报", "重甲",
-  "流亡", "收缴", "奋战", "冲击", "隐蔽", "精英", "钳击"];
+  "流亡", "收缴", "奋战", "冲击", "隐蔽", "钳击", "亡计", "揭示", "压制", "撤退", "抑制",
+  "抉择", "转换", "抽取", "溃军", "生产"];
 function keywordLen(text, i) {
   for (const k of KEYWORDS) if (text.startsWith(k, i)) return k.length;
   return 0;
@@ -293,12 +294,6 @@ function renderCommon(ctx, s, imgs) {
   drawArt(ctx, s, imgs, CW, CH);
   if (imgs.frame) ctx.drawImage(imgs.frame, 0, 0, CW, CH);
 
-  // 国标底色条
-  if (s.barShow && t === 1) {
-    ctx.fillStyle = "rgb(" + rgbText(s.barRgb) + ")";
-    ctx.fillRect(192, 28, 784, 154);
-  }
-
   // 顶部国标条：单位原尺寸 (192,25)，指令 (844,49)；关闭时退回徽记 (895,105)
   if (s.showCountry !== false && imgs.barCountry) {
     if (t === 1) ctx.drawImage(imgs.barCountry, 192, 25);
@@ -307,6 +302,11 @@ function renderCommon(ctx, s, imgs) {
     const sym = pctScale(s.symbolHeight, 0) * clamp(num(s.countryScale, 1), 0.2, 3);
     const w = imgs.country.width * sym, h = imgs.country.height * sym;
     ctx.drawImage(imgs.country, 895 - w / 2 + num(s.countryOffsetX), 105 - h / 2 + num(s.countryOffsetY), w, h);
+  }
+  // 国标底色条盖在横幅上（原版顺序：先横幅再 fillRect）
+  if (s.barShow && t === 1) {
+    ctx.fillStyle = "rgb(" + rgbText(s.barRgb) + ")";
+    ctx.fillRect(192, 28, 784, 154);
   }
 
   // 卡号 K：<10 在 (131,56)，>=10 在 (144,68)
@@ -329,7 +329,7 @@ function renderCommon(ctx, s, imgs) {
         ctx.drawImage(cat, 500 - w / 2 + num(s.categoryOffsetX), 1030 - h / 2 + num(s.categoryOffsetY), w, h);
       }
     } else {
-      ctx.drawImage(base, 220, 0, 220, 179, 455, 909, 90, 73);
+      ctx.drawImage(base, 455, 909);
     }
   }
 
@@ -465,17 +465,15 @@ function renderFlash(ctx, s, imgs) {
     ctx.drawImage(fc, 900 - w / 2, 105 - h / 2, w, h);
   }
 
+  const base = imgs.baseCategory || imgs.category;
   const cat = categoryImage(s, imgs);
-  if (cat) {
-    const sc = clamp(num(s.categoryScale, 1), 0.2, 3);
-    if (imgs.typeCustom) {
+  if (s.showCategory !== false && base) {
+    if (!order) ctx.drawImage(base, 163, 937);
+    else ctx.drawImage(base, 455, 909);
+    if (imgs.typeCustom && cat) {
+      const sc = clamp(num(s.categoryScale, 1), 0.2, 3);
       const w = 120 * sc, h = 120 * sc;
       ctx.drawImage(cat, 500 - w / 2 + num(s.categoryOffsetX), 1030 - h / 2 + num(s.categoryOffsetY), w, h);
-    } else {
-      const cellW = 220, cellH = 179;
-      const w = 120 * sc, h = (cellH * (120 / cellW)) * sc;
-      ctx.drawImage(cat, cellW, 0, cellW, cellH,
-        500 - w / 2 + num(s.categoryOffsetX), 1030 - h / 2 + num(s.categoryOffsetY), w, h);
     }
   }
 

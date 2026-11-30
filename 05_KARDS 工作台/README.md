@@ -66,12 +66,12 @@ Windows 本地卡牌工作台：官方卡库只读（1646 卡 / 382 关系），
     data/         user.db、backups/、cache/art/、user-images/、exports/、server.log
     design/       布局核对稿、主题总览、验收与截图脚本、卡面中文化报告与清单
     frontend/assets/  首页 WebP 素材、应用图标 app.ico、国家原版图标 nations/
-    tests/        unittest（76 项；临时目录隔离，不写真实 user.db）
+    tests/        unittest（77 项；临时目录隔离，不写真实 user.db）
     run.ps1       启动脚本；启动工作台.bat 为其快捷方式
 
 ## 验证
 
-    # 单元与接口测试（76 项：store / API / 卡组 / 卡组 zip / 卡图 / 随机卡 / 白板 / 卡池反选 / P6 引擎 / P7 DIY）
+    # 单元与接口测试（77 项：store / API / 卡组 / 卡组 zip / 卡图 / 随机卡 / 白板 / 卡池反选 / P6 引擎 / P7 DIY）
     & "C:\Users\Ktu67\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe" -m unittest discover -s tests
 
     # 9 个页面截图（写入 design/app-shots/）
