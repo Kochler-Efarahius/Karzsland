@@ -443,7 +443,7 @@ function renderLocation(ctx, s, imgs) {
   ctx.fillStyle = "#b9b8a0";
   ctx.textBaseline = "top";
   let hx = 500 - Array.from(hp).reduce((w, ch) => w + ctx.measureText(ch).width, 0) / 2;
-  for (const ch of hp) { ctx.fillText(ch, hx, 777); hx += ctx.measureText(ch).width; }
+  for (const ch of hp) { ctx.fillText(ch, hx, 794); hx += ctx.measureText(ch).width; }
 
   if (s.name) {
     ctx.fillStyle = "#4e4e4e";
