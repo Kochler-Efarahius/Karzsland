@@ -8,6 +8,7 @@
 - `ours-unit-fields-punct.png`：本机同字段正文“闪击。”。
 - `ref-flash-canvas.png` / `ours-flash.png`：原版与本机默认闪卡（金色/步兵/美国/费用 0）。
 - `ref-location-canvas.png` / `ours-location.png`：原版与本机总部（波兰、HQ 20）。
+- `ref-numeric-canvas.png` / `ours-numeric.png`：原版与本机数值单位卡（费用 5/行动 2/攻 6/防 7，名称“数值卡”）。
 
 比较前把 RGBA 按白底合成，避免原版透明画布区被当成颜色差。
 
@@ -24,11 +25,14 @@ node design/ref-routes.mjs         # 闪卡原版 ref-flash-canvas.png
 node design/export-ours-flash.mjs  # 闪卡本机 ours-flash.png
 node design/ref-location.mjs       # 总部原版 ref-location-canvas.png
 node design/export-ours-location.mjs # 总部本机 ours-location.png
+node design/ref-numeric.mjs        # 数值原版 ref-numeric-canvas.png
+node design/export-ours-numeric.mjs # 数值本机 ours-numeric.png
 python design/diff-png.py design/ref/ref-unit.png design/ref/ours-unit.png
 python design/diff-png.py design/ref/ref-unit-canvas.png design/ref/ours-unit-fields.png
 python design/diff-png.py design/ref/ref-unit-canvas-punct.png design/ref/ours-unit-fields-punct.png
 python design/diff-png.py design/ref/ref-flash-canvas.png design/ref/ours-flash.png
 python design/diff-png.py design/ref/ref-location-canvas.png design/ref/ours-location.png
+python design/diff-png.py design/ref/ref-numeric-canvas.png design/ref/ours-numeric.png
 ```
 
 2026-11-30 实测：
@@ -37,5 +41,6 @@ python design/diff-png.py design/ref/ref-location-canvas.png design/ref/ours-loc
 - 正文带“。”：`max 126 / diff>0 400 (0.0285%) / diff>2 363 (0.0259%) / FAIL(max)`；差异只在句号字形，记 P2。
 - 默认闪卡：`max 252 / diff>2 5685 (0.4049%) / FAIL`；差异只在左上费用/行动数字字重，金框/底板/国标/稀有度已对齐，记 P2。
 - 总部（波兰/HQ20）：`max 135 / diff>2 11831 (0.8427%) / FAIL`；鹰徽、盾、木框、20 的位置基本对齐，差异集中在数字 20 的字重/字号，记 P2。
+- 数值单位卡：`max 138 / diff>2 15781 (1.124%) / FAIL`；名称/正文/框/国标/底板位置对齐，差异集中在费用/行动/攻/防数字与名称字重，记 P2。
 
 仍待扩：数值/插画卡，以及把 P2 字重差异消到 max≤2。
