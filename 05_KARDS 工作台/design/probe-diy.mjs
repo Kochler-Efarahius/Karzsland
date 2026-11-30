@@ -139,6 +139,14 @@ await evl("document.querySelector('.diy-preset-row [data-action=apply]').click()
 const presetApplied=await evl("({bar:window.__kzDiy.barShow,rgb:window.__kzDiy.barRgb})");
 check("模板预设可应用到当前卡", presetApplied.bar===true && presetApplied.rgb==="1,2,3", presetApplied);
 await evl("(async()=>{const t=window.__kzDiy.templates.find(x=>x.name==='探针底色');if(t)await fetch('/api/diy/templates/'+t.id,{method:'DELETE'});return 1;})()");await sleep(500);
+// 角标预设：上传图 → 保存 → 应用 → 复制到卡 → 删预设后仍可访问
+await evl("(async()=>{const c=document.createElement('canvas');c.width=64;c.height=64;const x=c.getContext('2d');x.fillStyle='#c33';x.fillRect(0,0,64,64);const png=c.toDataURL('image/png');await fetch('/api/diy/templates',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'corner',name:'探针角标',image:png,offsetX:5,offsetY:6,scale:1.5})});return 1;})()");
+await evl("document.querySelector('#diyPresetRefresh').click()");await sleep(1200);
+const cornerCreated=await evl("({n:document.querySelectorAll('.diy-preset-row').length,names:[...document.querySelectorAll('.diy-preset-row b')].map(x=>x.textContent)})");
+check("角标预设可保存并列出", cornerCreated.n>=1 && cornerCreated.names.includes("探针角标"), cornerCreated);
+await evl("(()=>{const rows=[...document.querySelectorAll('.diy-preset-row')];const r=rows.find(x=>x.textContent.includes('探针角标'));r?.querySelector('[data-action=apply]').click();return 1;})()");await sleep(1000);
+const cornerApplied=await evl("({img:!!window.__kzDiy.cornerImage,data:String(window.__kzDiy.cornerImageData||'').slice(0,20),x:window.__kzDiy.setIconOffsetX,y:window.__kzDiy.setIconOffsetY,s:window.__kzDiy.setIconScale})");
+check("角标预设可应用（复制图/偏移/缩放）", cornerApplied.img && cornerApplied.data.startsWith("data:image/") && cornerApplied.x===5 && cornerApplied.y===6 && Math.abs(cornerApplied.s-1.5)<0.001, cornerApplied);
 await evl("document.querySelector('[data-mode=common]').click()");await sleep(500);
 // 改名称/费用即重绘
 await evl("(()=>{const i=document.querySelector('[data-field=name]');i.value='测试虎式';i.dispatchEvent(new Event('input',{bubbles:true}));const c=document.querySelector('[data-field=cost]');c.value=9;c.dispatchEvent(new Event('input',{bubbles:true}));return 1;})()");await sleep(700);
@@ -152,11 +160,16 @@ const saved=await evl("({code:document.querySelector('#diyCode').textContent,lib
 check("保存到 DIY 库", saved.lib>=1&&/^[0-9A-Z]{16}$/.test(saved.code), saved);
 const persisted=await evl("(async()=>{const r=await fetch('/api/diy/cards/'+document.querySelector('#diyCode').textContent.trim());return await r.json();})()");
 check("C1 版式字段落库（setIcon/showNumber/offsetX）", persisted.setIcon==='战区'&&persisted.showNumber===false&&Math.abs(persisted.offsetX-12)<0.01, {setIcon:persisted.setIcon,showNumber:persisted.showNumber,offsetX:persisted.offsetX,englishName:persisted.englishName});
+check("角标预设图已复制到卡目录", String(persisted.cornerImage||'').startsWith('/user-images/diy/'), {corner:persisted.cornerImage});
 const thumbInfo=await evl("(async()=>{const c=await (await fetch('/api/diy/cards/'+document.querySelector('#diyCode').textContent.trim())).json();if(!c.thumb)return null;const b=await (await fetch(c.thumb)).arrayBuffer();const u=new Uint8Array(b);return {url:c.thumb,w:(u[16]<<24)|(u[17]<<16)|(u[18]<<8)|u[19],h:(u[20]<<24)|(u[21]<<16)|(u[22]<<8)|u[23]};})()");
 check("E2 成品缩略 416×585 落盘并可访问", !!thumbInfo&&thumbInfo.w===416&&thumbInfo.h===585, thumbInfo);
 await evl("document.querySelector('.diy-lib-row').click()");await sleep(900);
 const lv=await viewState();
 check("AC8b 载入 DIY 卡后回到适应", saved.lib>=1&&Math.abs(lv.zoom-fit0)<0.004&&lv.mode==="fit", {zoom:lv.zoom,mode:lv.mode,lib:saved.lib});
+const beforeDelCorner=await evl("String(window.__kzDiy.cornerImage||'')");
+await evl("(async()=>{const r=await fetch('/api/diy/templates');const j=await r.json();const t=(j.items||[]).find(x=>x.name==='探针角标');if(t)await fetch('/api/diy/templates/'+t.id,{method:'DELETE'});return 1;})()");await sleep(500);
+const afterDel=await evl("(async()=>{const u=window.__kzDiy.cornerImage;if(!u)return {u:null,ok:false};const r=await fetch(u);return {u,ok:r.ok};})()");
+check("删预设后旧卡角标仍可出图", beforeDelCorner.startsWith('/user-images/diy/') && afterDel.ok, afterDel);
 // 导出 PNG toast
 await evl("document.querySelector('#diyPng').click()");
 let toast="";
