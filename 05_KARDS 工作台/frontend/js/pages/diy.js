@@ -47,14 +47,14 @@ const state = {
   triggers: [], effects: [], targets: [], playable: true, showNumber: true,
   symbolHeight: 0, overallHeight: 0, artScale: 1, artHeight: 1, offsetX: 0, offsetY: 0,
   flashColor: "金色", flashBranch: "陆军", flashText: "white",
-  layoutVersion: 2, nameSize: 72, nameColor: "light", nameDday: true, nameLatinOffset: 0,
-  textSize: 62, textCustom: false, textOffset: 0, textLatinOffset: 4, keywordHeight: 0,
+  layoutVersion: 2, nameSize: 90, nameColor: "light", nameDday: false, nameLatinOffset: 0,
+  textSize: 65, textCustom: false, textOffset: 0, textLatinOffset: 4, keywordHeight: 0,
   costOffset: 0, actionOffset: 0, statOffset: 0,
   showCountry: true, countryScale: 1, countryOffsetX: 0, countryOffsetY: 0,
   showCategory: true, categoryScale: 1, categoryOffsetX: 0, categoryOffsetY: 0,
-  setIconScale: 1.25, setIconOffsetX: 0, setIconOffsetY: 0,
+  setIconScale: 1, setIconOffsetX: 0, setIconOffsetY: 0,
   barShow: false, barRgb: "",
-  showFooter: false, footerText: "", footerSize: 16, footerOffsetX: 0, footerOffsetY: 0,
+  showFooter: false, footerText: "", footerSize: 60, footerOffsetX: 0, footerOffsetY: 0,
   typeImage: null, cornerImage: null, typeImageData: null, cornerImageData: null,
   templates: [], presetKind: "corner", presetImageData: null,
   dirty: false, saving: false, renderSeq: 0, zoom: 0, panX: 0, panY: 0, zoomMode: "fit", cards: [], mounted: false
@@ -412,9 +412,9 @@ async function loadCard(id) {
     state.symbolHeight = card.symbolHeight ?? 0; state.overallHeight = card.overallHeight ?? 0;
     state.artScale = card.artScale || 1; state.artHeight = card.artHeight ?? 1;
     state.layoutVersion = card.layoutVersion ?? 2;
-    state.nameSize = card.nameSize ?? 72; state.nameColor = card.nameColor || "dark";
-    state.nameDday = card.nameDday !== false; state.nameLatinOffset = card.nameLatinOffset ?? 0;
-    state.textSize = card.textSize ?? 62; state.textCustom = !!card.textCustom;
+    state.nameSize = card.nameSize ?? 90; state.nameColor = card.nameColor || "light";
+    state.nameDday = card.nameDday === true; state.nameLatinOffset = card.nameLatinOffset ?? 0;
+    state.textSize = card.textSize ?? 65; state.textCustom = !!card.textCustom;
     state.textOffset = card.textOffset ?? 0; state.textLatinOffset = card.textLatinOffset ?? 4;
     state.keywordHeight = card.keywordHeight ?? 0;
     state.costOffset = card.costOffset ?? 0; state.actionOffset = card.actionOffset ?? 0; state.statOffset = card.statOffset ?? 0;
@@ -422,11 +422,11 @@ async function loadCard(id) {
     state.countryOffsetX = card.countryOffsetX ?? 0; state.countryOffsetY = card.countryOffsetY ?? 0;
     state.showCategory = card.showCategory !== false; state.categoryScale = card.categoryScale ?? 1;
     state.categoryOffsetX = card.categoryOffsetX ?? 0; state.categoryOffsetY = card.categoryOffsetY ?? 0;
-    state.setIconScale = card.setIconScale ?? 1.25;
+    state.setIconScale = card.setIconScale ?? 1;
     state.setIconOffsetX = card.setIconOffsetX ?? 0; state.setIconOffsetY = card.setIconOffsetY ?? 0;
     state.barShow = !!card.barShow; state.barRgb = card.barRgb || "";
     state.showFooter = !!card.showFooter; state.footerText = card.footerText || "";
-    state.footerSize = card.footerSize ?? 16; state.footerOffsetX = card.footerOffsetX ?? 0;
+    state.footerSize = card.footerSize ?? 60; state.footerOffsetX = card.footerOffsetX ?? 0;
     state.footerOffsetY = card.footerOffsetY ?? 0;
     state.typeImage = card.typeImage || null; state.cornerImage = card.cornerImage || null;
     state.typeImageData = null; state.cornerImageData = null;
@@ -461,14 +461,14 @@ function clearState() {
   state.triggers = []; state.effects = []; state.targets = [];
   state.playable = true; state.showNumber = true; state.symbolHeight = 0; state.overallHeight = 0; state.artScale = 1;
   state.offsetX = 0; state.offsetY = 0; state.artHeight = 1; state.flashColor = "金色"; state.flashBranch = "陆军"; state.flashText = "white";
-  state.layoutVersion = 2; state.nameSize = 72; state.nameColor = "light"; state.nameDday = true; state.nameLatinOffset = 0;
-  state.textSize = 62; state.textCustom = false; state.textOffset = 0; state.textLatinOffset = 4; state.keywordHeight = 0;
+  state.layoutVersion = 2; state.nameSize = 90; state.nameColor = "light"; state.nameDday = false; state.nameLatinOffset = 0;
+  state.textSize = 65; state.textCustom = false; state.textOffset = 0; state.textLatinOffset = 4; state.keywordHeight = 0;
   state.costOffset = 0; state.actionOffset = 0; state.statOffset = 0;
   state.showCountry = true; state.countryScale = 1; state.countryOffsetX = 0; state.countryOffsetY = 0;
   state.showCategory = true; state.categoryScale = 1; state.categoryOffsetX = 0; state.categoryOffsetY = 0;
-  state.setIconScale = 1.25; state.setIconOffsetX = 0; state.setIconOffsetY = 0;
+  state.setIconScale = 1; state.setIconOffsetX = 0; state.setIconOffsetY = 0;
   state.barShow = false; state.barRgb = "";
-  state.showFooter = false; state.footerText = ""; state.footerSize = 16; state.footerOffsetX = 0; state.footerOffsetY = 0;
+  state.showFooter = false; state.footerText = ""; state.footerSize = 60; state.footerOffsetX = 0; state.footerOffsetY = 0;
   state.typeImage = null; state.cornerImage = null; state.typeImageData = null; state.cornerImageData = null;
   state.presetKind = "corner"; state.presetImageData = null;
   state.zoomMode = "fit"; drag = null;
