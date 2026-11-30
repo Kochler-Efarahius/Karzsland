@@ -57,7 +57,7 @@ const CJK_BOLD = "SiYuanHeiTiBold";
 const CJK_NORMAL = "SiYuanHeiTiNormal";
 const FRANK_DEMI = "Frank-Gothic-Demi-Cond";
 const FRANK_MED = "Frank-Gothic-Medium-Cond";
-const ROBOTO = "Arial";
+const ROBOTO = "Roboto-Black";
 
 const font = (size, family) => size + "px " + family;
 const num = (v, d = 0) => {
@@ -443,7 +443,7 @@ function renderLocation(ctx, s, imgs) {
   ctx.fillStyle = "#b9b8a0";
   ctx.textBaseline = "top";
   let hx = 500 - Array.from(hp).reduce((w, ch) => w + ctx.measureText(ch).width, 0) / 2;
-  for (const ch of hp) { ctx.fillText(ch, hx, 794); hx += ctx.measureText(ch).width; }
+  for (const ch of hp) { ctx.fillText(ch, hx, 777); hx += ctx.measureText(ch).width; }
 
   if (s.name) {
     ctx.fillStyle = "#4e4e4e";
@@ -498,21 +498,21 @@ function renderFlash(ctx, s, imgs) {
   ctx.fillStyle = color;
   ctx.textBaseline = "top";
   if (s.showNumber !== false && imgs.number) {
-    if (cost < 10) ctx.drawImage(imgs.number, 131, 66);
-    else ctx.drawImage(imgs.number, 144, 78);
+    if (cost < 10) ctx.drawImage(imgs.number, 131, 56);
+    else ctx.drawImage(imgs.number, 144, 68);
   }
   if (cost < 10) {
-    ctx.font = font(140, ROBOTO);
-    ctx.fillText(String(cost), 32, 65 + num(s.costOffset));
+    ctx.font = font(160, ROBOTO);
+    ctx.fillText(String(cost), 32, 45 + num(s.costOffset));
   } else {
-    ctx.font = font(100, ROBOTO);
-    ctx.fillText(String(Math.floor(cost / 10)), 28, 78 + num(s.costOffset));
-    ctx.fillText(String(cost % 10), 79, 78 + num(s.costOffset));
+    ctx.font = font(109, ROBOTO);
+    ctx.fillText(String(Math.floor(cost / 10)), 28, 60 + num(s.costOffset));
+    ctx.fillText(String(cost % 10), 79, 60 + num(s.costOffset));
   }
 
   if (!order) {
-    ctx.font = font(cost < 10 ? 50 : 36, ROBOTO);
-    ctx.fillText(String(Math.round(num(s.actionCost))), cost < 10 ? 128 : 144, (cost < 10 ? 119 : 114) + num(s.actionOffset));
+    ctx.font = font(cost < 10 ? 65 : 40, ROBOTO);
+    ctx.fillText(String(Math.round(num(s.actionCost))), cost < 10 ? 128 : 144, (cost < 10 ? 111 : 109) + num(s.actionOffset));
     if (s.attack !== "" && s.attack != null) {
       const atk = Math.round(num(s.attack));
       const def = Math.round(num(s.defense));

@@ -28,6 +28,19 @@ const TYPES = [
   { value: "轰炸机单位", short: "轰炸机" }, { value: "指令", short: "指令" },
   { value: "反制", short: "反制" }
 ];
+const COMMAND_TYPES = new Set(["指令", "反制"]);
+function typesFor(template) {
+  if (template === "order") return TYPES.filter((t) => COMMAND_TYPES.has(t.value));
+  if (template === "unit") return TYPES.filter((t) => !COMMAND_TYPES.has(t.value));
+  return TYPES;
+}
+function updateTypeOptions() {
+  if (!refs || !refs.typeSelect) return;
+  const allowed = typesFor(state.template);
+  if (!allowed.some((t) => t.value === state.type)) state.type = allowed[0].value;
+  refs.typeSelect.innerHTML = allowed.map((t) => '<option value="' + t.value + '">' + t.value + "</option>").join("");
+  refs.typeSelect.value = state.type;
+}
 const RARITIES = ["普通", "限定", "特殊", "精英"];
 const SETS = ["基础", "军团", "冬季战争", "忠诚", "战区", "战友", "秘密行动", "突破", "血与铁", "海战", "世纪大战"];
 const KEYWORDS = ["闪击", "烟幕", "守护", "山地", "伏击", "老兵", "动员", "情报", "重甲", "流亡", "收缴", "奋战", "冲击", "隐蔽", "精英"];
@@ -184,9 +197,10 @@ async function renderCanvas() {
   const flash = state.template === "flash";
   const isLoc = state.template === "location";
   const num = state.cost >= 10 ? "K_10" : "K_0_9";
+  const typeName = typeShort(state.type);
   const baseType = flash
-    ? asset("flashCard/type/" + typeShort(state.type) + ".png")
-    : asset("category/" + typeShort(state.type) + ".png");
+    ? asset("flashCard/type/" + typeName + ".png")
+    : asset("category/" + (typeName === "反制" ? "反制指令" : typeName) + ".png");
   const typeSrc = state.typeImage || baseType;
   const cornerSrc = state.cornerImage || (state.setIcon
     ? asset("playerCustomization/cornerIcon/" + (SETS.includes(state.setIcon) ? state.setIcon : "基础") + ".png")
@@ -436,7 +450,7 @@ async function loadCard(id) {
     state.artPath = card.image || null; state.art = null;
     state.artName = card.image ? "已保存插画" : "";
     state.dirty = false; state.saving = false;
-    setFormValues(); updateModeVisibility(); scheduleRender(); setZoom("fit"); setDirty(false);
+    updateTypeOptions(); setFormValues(); updateModeVisibility(); scheduleRender(); setZoom("fit"); setDirty(false);
     refreshVersions();
     toast("已载入 " + (card.name || card.id));
   } catch (err) { toast("载入失败：" + err.message, "bad"); }
@@ -479,7 +493,7 @@ function newCard() {
   clearState();
   setFormValues(); updateModeVisibility();
   if (refs.artName) refs.artName.textContent = "未选择插画";
-  scheduleRender(); setZoom("fit"); refreshCode(); refreshVersions(); setDirty(false);
+  updateTypeOptions(); scheduleRender(); setZoom("fit"); refreshCode(); refreshVersions(); setDirty(false);
 }
 
 // 416×585 成品缩略：官方卡图尺寸，卡牌库与卡组图都用它
@@ -653,7 +667,7 @@ function group(n, title, body, hint) {
 }
 
 function renderShell() {
-  const typeOptions = TYPES.map((t) => '<option value="' + t.value + '">' + t.value + "</option>").join("");
+  const typeOptions = typesFor(state.template).map((t) => '<option value="' + t.value + '">' + t.value + "</option>").join("");
   const rarityOptions = RARITIES.map((r) => '<option value="' + r + '">' + r + "</option>").join("");
   const setOptions = SETS.map((s) => '<option value="' + s + '">' + s + "</option>").join("");
   const flashColorOptions = FLASH_COLORS.map((c) => '<option value="' + c + '">' + c + "</option>").join("");
@@ -764,6 +778,7 @@ function setMode(mode) {
 }
 
 function updateModeVisibility() {
+  updateTypeOptions();
   if (!refs.cardForm) return;
   const preset = state.mode === "preset";
   refs.cardForm.hidden = preset;
@@ -944,7 +959,7 @@ function bind() {
   });
   refs.commonType.addEventListener("click", (ev) => {
     const b = ev.target.closest("[data-template]"); if (!b) return;
-    state.template = b.dataset.template; updateModeVisibility(); scheduleRender();
+    state.template = b.dataset.template; updateModeVisibility(); updateTypeOptions(); scheduleRender();
   });
   refs.left.addEventListener("input", (ev) => {
     const input = ev.target.closest("[data-field]"); if (input) readField(input);
@@ -1025,6 +1040,7 @@ export default async function render({ view }) {
     stage: shell.querySelector("#diyStage"), nations: shell.querySelector("#diyNations"),
     code: shell.querySelector("#diyCode"), info: shell.querySelector("#diyInfo"), lib: shell.querySelector("#diyLib"),
     kwBox: shell.querySelector("#diyKeywords"),
+    typeSelect: shell.querySelector('[data-field="type"]'),
     save: shell.querySelector("#diySave"), png: shell.querySelector("#diyPng"), zip: shell.querySelector("#diyZip"),
     importBtn: shell.querySelector("#diyImport"), importFile: shell.querySelector("#diyImportFile"),
     versions: shell.querySelector("#diyVersions"),

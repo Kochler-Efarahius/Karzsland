@@ -107,8 +107,16 @@ const d1=await evl("document.querySelector('#diyCanvas').toDataURL()");
 await evl("document.querySelector('[data-template=order]').click()");await sleep(700);
 const order=await evl("({t:document.querySelector('[data-template].on')?.textContent,data:document.querySelector('#diyCanvas').toDataURL().length})");
 check("单位/指令模板切换并重绘", order.t==="指令"&&order.data!==d1.length, order);
+const orderOpts=await evl("[...document.querySelectorAll('[data-field=type] option')].map(x=>x.value)");
+check("指令模板的兵种只列指令/反制", JSON.stringify(orderOpts)===JSON.stringify(["指令","反制"]), orderOpts);
+const orderData0=await evl("document.querySelector('#diyCanvas').toDataURL().length");
+await evl("(()=>{const s=document.querySelector('[data-field=type]');s.value='反制';s.dispatchEvent(new Event('change',{bubbles:true}));return 1;})()");await sleep(800);
+const counter=await evl("({t:window.__kzDiy.type,len:document.querySelector('#diyCanvas').toDataURL().length})");
+check("反制卡中央类型图标已绘制", counter.t==="反制"&&counter.len!==orderData0, counter);
 // 单位模板：攻/防/兵种三块底板必须补上（闪卡边框自带，故只在单位/指令检查）
 await evl("document.querySelector('[data-template=unit]').click()");await sleep(700);
+const unitOpts=await evl("[...document.querySelectorAll('[data-field=type] option')].map(x=>x.value)");
+check("单位模板的兵种不含指令/反制", unitOpts.includes("步兵单位")&&!unitOpts.includes("指令")&&!unitOpts.includes("反制"), unitOpts);
 // 兵种方框中心被图标盖住，只按圆/盾的空白处采样（(212,1035)/(783,1035) 是底板下缘、图标之外）
 const plates=await evl("(()=>{const g=document.querySelector('#diyCanvas').getContext('2d');const px=(x,y)=>{const d=g.getImageData(x,y,1,1).data;return [d[0],d[1],d[2]];};const near=(p)=>Math.abs(p[0]-46)<=8&&Math.abs(p[1]-51)<=8&&Math.abs(p[2]-47)<=8;return {atk:near(px(212,1035)),def:near(px(783,1035)),atkOut:near(px(212,860)),defOut:near(px(783,860))};})()");
 check("A6 单位模板补出攻/防底板", plates.atk&&plates.def, plates);
