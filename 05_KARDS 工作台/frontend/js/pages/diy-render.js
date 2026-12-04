@@ -41,7 +41,8 @@ export function ensureFonts(assetUrl) {
 
 // 原版卡名分流：只认 ASCII 字母/数字/半角符号；中文走思源黑体
 const ASCII_LATIN = /[a-zA-Z\d!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/;
-// 正文/词条分流：额外把中文标点算作拉丁侧的“Frank”候选（原版正则如此）
+// 正文/词条分流：ASCII 符号走 Frank 侧；中文标点不在此列——Frank 字体没有
+// 中文标点字形（。会落到浏览器系统兜底，反而更不像原版），中文标点走思源 Normal
 const TEXT_LATIN = /[a-zA-Z\d!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/;
 const CJK_RE = /[\u4e00-\u9fff]/;
 // 原版正文关键词表：命中串用 SiYuanHeiTiBold，非 # 分支也要加粗
