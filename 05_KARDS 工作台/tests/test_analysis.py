@@ -93,14 +93,19 @@ class AnalysisEngineTest(unittest.TestCase):
         self.assertEqual(out["warnings"], [])
 
     def test_target_limits_and_clamp(self):
+        # c_i 定义域 1≤c_i≤y_i：超出按公式截断（不报错）
         deck = {"cards": [{"cardId": "a", "count": 2, "card": {"name": "A"}}],
                 "counts": {"a": 2}, "hqCode": "hq", "validation": {"totalWithHq": 3}}
         out = analysis.compute(deck, {"targets": [{"cardId": "a", "c": 9}], "M": 3, "x_s": 4, "h_s": 4})
         self.assertTrue(out["ok"])
         self.assertEqual(out["cs"], [2])
-        bad = analysis.compute(deck, {"targets": [{"cardId": "a", "c": 1}] * 5})
-        self.assertFalse(bad["ok"])
-        self.assertEqual(bad["code"], "too_many_targets")
+        # n 无上限（2026-12-04 需求方修订，原 n≤4 拒绝已移除）：5 种目标牌正常计算
+        deck5 = {"cards": [{"cardId": "k%d" % i, "count": 2, "card": {"name": "K%d" % i}} for i in range(5)],
+                 "counts": {"k%d" % i: 2 for i in range(5)}, "hqCode": "hq",
+                 "validation": {"totalWithHq": 11}}
+        five = analysis.compute(deck5, {"targets": [{"cardId": "k%d" % i, "c": 1} for i in range(5)]})
+        self.assertTrue(five["ok"])
+        self.assertEqual(len(five["targets"]), 5)
 
 if __name__ == "__main__":
     unittest.main()

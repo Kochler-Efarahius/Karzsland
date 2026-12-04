@@ -1,0 +1,104 @@
+# -*- coding: utf-8 -*-
+"""引擎金样回归：DP 化改造（2026-12-04）前后结果逐值一致。
+
+fixtures/analysis_golden.json 由改造前引擎（指数枚举版）生成，
+本文件断言新实现（按种类卷积 DP）输出与金样在 1e-9 相对容差内一致。
+另有 DP 后新能力用例：n=5/6（旧引擎被 4 种上限拒绝）。
+"""
+import json
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys_path = HERE.parent / "backend"
+
+import sys  # noqa: E402
+
+sys.path.insert(0, str(sys_path))
+
+import analysis  # noqa: E402
+
+FIXTURE = HERE / "fixtures" / "analysis_golden.json"
+
+CASES = {
+    "n1_y4_c2": ([4], [2], {}),
+    "n2_k2b1": ([3, 2], [1, 2], {"k": 2, "b": 1}),
+    "n3_q95_t6_old": ([4, 3, 1], [2, 1, 1], {"q": 0.95, "tstar": 6, "strategy": "old"}),
+    "n3_none": ([2, 2, 2], [1, 1, 1], {"strategy": "none"}),
+    "n4_retrieval": ([4, 4, 2, 1], [1, 1, 1, 1], {"retrievalEnabled": True, "ts": 2, "j": 0}),
+    "n4_routes3": ([2, 3, 2, 1], [1, 2, 1, 1], {"routesEnabled": True, "routeCount": 3,
+                                                "routes": [[1, 2, 1, 1], [2, 1, 1, 0], [1, 1, 2, 1]]}),
+    "n4_c_clamp": ([4, 4, 2, 1], [5, 1, 1, 1], {}),
+    "n4_c_max": ([4, 4, 2, 1], [4, 4, 2, 1], {}),
+    "y_gt_m": ([4, 4], [2, 2], {"M": 5}),
+    "n4_k3b2_second": ([3, 3, 2, 1], [2, 1, 1], {"k": 3, "b": 2, "p": "second", "t": 3}),
+}
+
+
+def make_deck(ys):
+    cards = [{"cardId": "c%03d" % i, "count": y, "card": {"name": "牌%03d" % i}} for i, y in enumerate(ys)]
+    return {"id": "g", "name": "金样", "cards": cards,
+            "counts": {"c%03d" % i: y for i, y in enumerate(ys)},
+            "hq": {}, "hqCode": None, "validation": {"totalWithHq": sum(ys) + 1}}
+
+
+def run_case(name, ys, cs, extra):
+    deck = make_deck(ys)
+    params = {"targets": [{"cardId": "c%03d" % i, "c": c} for i, c in enumerate(cs)],
+              "x_s": 4, "h_s": 5, "q": 0.9, "tstar": 4, "t": 1, "t1": 2, "t2": 5,
+              "strategy": "new", "p": "first"}
+    params.update(extra)
+    result = analysis.compute(deck, params)
+    assert result.get("ok"), (name, result.get("code"))
+    return result
+
+
+def close(a, b):
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool):
+        return abs(a - b) <= 1e-9 * max(1.0, abs(b))
+    return a == b
+
+
+class GoldenTest(unittest.TestCase):
+    def test_golden_matrix_matches(self):
+        golden = json.loads(FIXTURE.read_text(encoding="utf-8"))
+        for name, (ys, cs, extra) in CASES.items():
+            with self.subTest(case=name):
+                g = golden[name]
+                r = run_case(name, ys, cs, extra)
+                self.assertEqual((r["M"], r["Y"]), (g["M"], g["Y"]))
+                self.assertEqual(r["targets"], g["targets"])
+                for p in ("first", "second"):
+                    for key, val in g["kpi"][p].items():
+                        self.assertTrue(close(r["kpi"][p].get(key), val), "%s kpi.%s.%s" % (name, p, key))
+                    self.assertEqual(r["series"][p]["S"], g["series"][p]["S"], "%s series.%s.S" % (name, p))
+                    self.assertEqual(r["series"][p]["f"], g["series"][p]["f"], "%s series.%s.f" % (name, p))
+                    self.assertEqual(r["strategies"][p], g["strategies"][p], "%s strategies.%s" % (name, p))
+                    self.assertEqual(r["margins"][p], g["margins"][p], "%s margins.%s" % (name, p))
+                if "retrieval" in g:
+                    self.assertEqual(r["retrieval"], g["retrieval"], "%s retrieval" % name)
+                if "routes_series" in g:
+                    for p in ("first", "second"):
+                        self.assertEqual(r["routes"]["series"][p]["S"], g["routes_series"][p],
+                                         "%s routes.%s" % (name, p))
+
+    def test_more_than_four_kinds_now_supported(self):
+        # 旧引擎 n>4 直接拒绝（too_many_targets）；DP 改造后应正常计算
+        for n in (5, 6, 7):
+            r = run_case("n%d" % n, [4] * n, [1] * n, {})
+            self.assertTrue(r.get("ok"), n)
+            self.assertGreater(r["kpi"]["first"]["S_tstar"], 0.0)
+
+    def test_c_above_y_gets_warning_and_clamped(self):
+        r = run_case("clamp_warn", [4, 3], [7, 1], {})
+        self.assertEqual([t["c"] for t in r["targets"]], [4, 1])
+        self.assertTrue(any("截断" in w for w in r.get("warnings", [])))
+
+    def test_y_over_m_gets_warning(self):
+        r = run_case("ym_warn", [4, 4], [2, 2], {"M": 5})
+        self.assertEqual(r["M"], 8)
+        self.assertTrue(any("抬升" in w for w in r.get("warnings", [])))
+
+
+if __name__ == "__main__":
+    unittest.main()

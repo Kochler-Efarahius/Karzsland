@@ -18,7 +18,7 @@ await send("Page.navigate",{url:"http://127.0.0.1:8787/#/settings"});await sleep
 // 快照：本探针会改主题/快捷栏/导出默认/上限，结束时恢复，避免污染真实 user.db
 const settingsBefore = await evl("fetch('/api/settings').then(r=>r.json()).then(d=>d.settings)");
 const base=await evl("({page:!!document.querySelector('.settings-page'),cards:document.querySelectorAll('.settings-grid .set-card').length,themes:document.querySelectorAll('.set-theme').length,stats:document.querySelectorAll('.set-stat-grid [data-stat]').length,backups:document.querySelectorAll('.set-backup-row').length,ver:document.querySelector('.set-about b')?.textContent})");
-check("P8 设置页六张卡片", base.page&&base.cards===6, base);
+check("P8 设置页七张卡片（含数据分析说明）", base.page&&base.cards===7, base);
 check("主题 12 套 / 顶栏统计 4 项 / 备份列表", base.themes===12&&base.stats===4&&base.backups>=1, base);
 // theme
 await evl("document.querySelector('[data-theme-id=\"navy\"]').click()");await sleep(900);

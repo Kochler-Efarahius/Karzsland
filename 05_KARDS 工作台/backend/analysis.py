@@ -94,6 +94,27 @@ def mulligan_distribution(M, Y, ys, cs, H, strategy="new"):
 
 # ---------- F8/F9/F34 达标概率 ----------
 
+@lru_cache(maxsize=200000)
+def _completion_hist(remaining, needs):
+    """F8/F9 达标抽取直方图：f[s] = Σ Π C(remaining_i, x_i)，x_i ≥ needs_i，Σx = s。
+
+    与旧版逐路径枚举恒等（同一组组合数、同一约束），改为按种类卷积，
+    复杂度从 Π(y_i−c_i+1) 指数级降为 O(n·Y)。lru 缓存跨 t / 跨策略共享。
+    """
+    f = (1.0,)
+    for rem_i, need_i in zip(remaining, needs):
+        prev = f
+        f = [0.0] * (len(prev) + rem_i)
+        for s0, p0 in enumerate(prev):
+            if not p0:
+                continue
+            for x in range(need_i, rem_i + 1):
+                w = C(rem_i, x)
+                if w:
+                    f[s0 + x] += p0 * w
+    return tuple(f)
+
+
 def completion_given_state(M, Y, H, ys, cs, k, draws, remaining=None, deck_left=None):
     """给定调度后/检索后手牌 k，再随机抽 draws 张后达标的概率。"""
     n = len(ys)
@@ -110,23 +131,18 @@ def completion_given_state(M, Y, H, ys, cs, k, draws, remaining=None, deck_left=
     denom = C(deck_left, draws)
     if denom == 0:
         return 0.0
-    non_target = deck_left - sum(remaining)
-    total = 0.0
-    needs = [max(0, cs[i] - k[i]) for i in range(n)]
-    if any(needs[i] > remaining[i] for i in range(n)):
+    needs = tuple(max(0, cs[i] - k[i]) for i in range(n))
+    rem = tuple(remaining)
+    if any(needs[i] > rem[i] for i in range(n)):
         return 0.0
-    ranges = [list(range(needs[i], remaining[i] + 1)) for i in range(n)]
-    def rec(i, s, p):
-        nonlocal total
-        if i == n:
-            if s <= draws and non_target >= draws - s:
-                total += p * C(non_target, draws - s)
-            return
-        for x in ranges[i]:
-            if s + x > draws:
-                break
-            rec(i + 1, s + x, p * C(remaining[i], x))
-    rec(0, 0, 1.0)
+    non_target = deck_left - sum(rem)
+    f = _completion_hist(rem, needs)
+    total = 0.0
+    for s in range(0, min(draws, len(f) - 1) + 1):
+        if f[s]:
+            nt = draws - s
+            if nt <= non_target:
+                total += f[s] * C(non_target, nt)
     return clamp01(total / denom)
 
 
@@ -260,19 +276,11 @@ def _completion_after_retrieval(M, Y, H, ys, cs, k, draws_before, post_draws, j)
             if d2 == 0:
                 p2 = 0.0
             else:
+                hist = _completion_hist(tuple(rem_after), tuple(need))
                 s2 = 0.0
-                ranges = [list(range(need[i], rem_after[i] + 1)) for i in range(n)]
-                def rec(i, s, p):
-                    nonlocal s2
-                    if i == n:
-                        if s <= dd and non2 >= dd - s:
-                            s2 += p * C(non2, dd - s)
-                        return
-                    for z in ranges[i]:
-                        if s + z > dd:
-                            break
-                        rec(i + 1, s + z, p * C(rem_after[i], z))
-                rec(0, 0, 1.0)
+                for s in range(0, min(dd, len(hist) - 1) + 1):
+                    if hist[s] and non2 >= dd - s:
+                        s2 += hist[s] * C(non2, dd - s)
                 p2 = clamp01(s2 / d2)
         total += px * p2
     return total
@@ -321,25 +329,37 @@ def compute(deck, params):
     M_default = int((deck.get("validation") or {}).get("totalWithHq") or (sum(counts.values()) + (1 if has_hq else 0)))
     M = _num(params.get("M", M_default), M_default, 1, 60)
     raw_targets = params.get("targets") or []
-    if len(raw_targets) > 4:
-        return {"ok": False, "code": "too_many_targets", "message": "目标种类最多 4 种，请拆多路线"}
+    warnings = []
     targets = []
     for item in raw_targets:
         cid = item.get("cardId") if isinstance(item, dict) else item
         if not cid or cid not in by_id:
             continue
-        c = _num((item or {}).get("c", 1) if isinstance(item, dict) else 1, 1, 0, 9)
         card = by_id[cid].get("card") or {}
         y = max(1, int(by_id[cid].get("count") or 1))
-        targets.append({"cardId": cid, "name": card.get("name") or cid, "y": y, "c": max(1, min(c, y))})
+        # c_i 定义域 1≤c_i≤y_i（变量说明.md）；超出按公式截到 y_i 并告知
+        raw_c = (item or {}).get("c", 1) if isinstance(item, dict) else 1
+        c = _num(raw_c, 1, 1, y)
+        raw_int = _num(raw_c, 1, 1, 10 ** 9)
+        if raw_int > c:
+            warnings.append("%s 的 c=%d 超过卡组内张数 y=%d，已按公式上限截断" % (card.get("name") or cid, raw_int, y))
+        targets.append({"cardId": cid, "name": card.get("name") or cid, "y": y, "c": c})
     if not targets:
         return {"ok": False, "code": "no_targets", "message": "请先点选目标卡牌"}
     ys = [t["y"] for t in targets]
     cs = [max(1, t["c"]) for t in targets]
     n = len(targets)
+    if n > 12:
+        # n^H 枚举的组合数随 n 急剧增长：n>12 时单次计算可达分钟级且内存无界，
+        # 当前实现明确拒绝（公式 n 无上界；放开需调度枚举并入单趟 DP，另立任务）。
+        return {"ok": False, "code": "too_many_targets",
+                "message": "目标种类 n=%d 超过当前实现上限 12（计算时间随种类数快速增长）；请减少目标种类" % n}
     Y = sum(ys)
     if Y > M:
         M = Y
+        warnings.append("目标总张数 Y=%d 超过 M，M 已按 Y 抬升" % Y)
+    if n > 8:
+        warnings.append("目标种类较多（%d 种），计算可能明显变慢" % n)
     x_s = _num(params.get("x_s", 4), 4, 1, M)
     h_s = _num(params.get("h_s", 4), 4, 1, M - 1 if M > 1 else 1)
     k = _num(params.get("k", 1), 1, 1, 10)
@@ -500,8 +520,7 @@ def compute(deck, params):
             if all(r[i] >= cs[i] for i in range(n)):
                 nat += pr
         kpis[p]["S_nat"] = nat
-    # 自检警告
-    warnings = []
+    # 自检警告（与参数层 warnings 合并，前面的 c 截断 / Y 抬升 / n 较慢提示保留）
     for p in ("first", "second"):
         m = both[p]
         if abs(sum(m["f"][1:]) - 1.0) > 1e-6:

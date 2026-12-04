@@ -48,7 +48,19 @@ export function lineChart(opts) {
   if (opts.tStar && opts.tStar >= 1 && opts.tStar <= xMax) {
     const tx = sx(opts.tStar);
     out += '<line x1="' + tx.toFixed(1) + '" y1="' + pad.t + '" x2="' + tx.toFixed(1) + '" y2="' + (pad.t + ih) + '" class="chart-tstar"/>';
-    out += '<text x="' + (tx + 4).toFixed(1) + '" y="' + (pad.t + 10) + '" class="chart-tstar-label">t*=' + opts.tStar + "</text>";
+    // 交点读数标签：画在第一条系列与竖线交点旁；无值时退回图顶
+    let labelY = null;
+    if (opts.tStarValue != null) labelY = sy(Number(opts.tStarValue));
+    if (labelY == null && opts.series && opts.series[0] && (opts.series[0].values || []).length) {
+      const p0 = opts.series[0].values.find((q) => Number(q.x) === Number(opts.tStar));
+      if (p0) labelY = sy(p0.y);
+    }
+    const label = "t*=" + opts.tStar + (opts.tStarLabel ? " · " + opts.tStarLabel : "");
+    if (labelY != null) {
+      out += '<text x="' + (tx + 6).toFixed(1) + '" y="' + (labelY - 8).toFixed(1) + '" class="chart-tstar-label">' + esc(label) + "</text>";
+    } else {
+      out += '<text x="' + (tx + 4).toFixed(1) + '" y="' + (pad.t + 10) + '" class="chart-tstar-label">' + esc(label) + "</text>";
+    }
   }
   series.forEach((ser, idx) => {
     const color = ser.color || PALETTE[idx % PALETTE.length];

@@ -15,8 +15,16 @@ const evl=async(expression)=>{const r=await send("Runtime.evaluate",{expression,
 const check=(n,ok,x)=>results.push((ok?"PASS ":"FAIL ")+n+" :: "+JSON.stringify(x));
 await send("Page.enable");await send("Runtime.enable");await send("Emulation.setDeviceMetricsOverride",{width:1440,height:900,deviceScaleFactor:1,mobile:false});
 await send("Page.navigate",{url:"http://127.0.0.1:8787/#/decks"});await sleep(1600);
-await evl("fetch('/api/decks?q=P6').then(r=>r.json()).then(d=>d.items[0]&&fetch('/api/analysis/'+d.items[0].id,{method:'DELETE'}))");await sleep(300);
-await evl("(()=>{const t=[...document.querySelectorAll('.deck-tile')].find(x=>x.textContent.includes('P6'));if(t)t.click();return !!t;})()");await sleep(500);
+// 自备卡组：找不到历史「P6」卡组就自建演示卡组（复制若干官方卡），结束时删除
+const demo=await evl("(async()=>{const t=[...document.querySelectorAll('.deck-tile')].find(x=>x.textContent.includes('P6')); if(t){t.click(); return {made:false};} const r=await fetch('/api/decks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:'official',mainNation:'04苏联',allyNation:'05美国'})}).then(x=>x.json()); const items=(await fetch('/api/decks').then(x=>x.json())).items; const src=items.find(x=>x.id!==r.id); if(!src){ await fetch('/api/decks/'+r.id,{method:'DELETE'}); return {made:false,empty:true}; } const d=await fetch('/api/decks/'+src.id).then(x=>x.json()); const ids=(d.cards||[]).slice(0,6).map(c=>c.cardId); for(const cid of ids){ await fetch('/api/decks/'+r.id+'/cards',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({cardId:cid,count:2})}); } return {made:true,id:r.id};})()");
+if (demo.empty) { console.log("需要卡组库中已有至少一套卡组作为数据源（当前为空）"); process.exit(1); }
+await sleep(700);
+if (demo.made) {
+  await evl("location.hash='#/home'; 1"); await sleep(800);
+  await evl("location.hash='#/decks'; 1"); await sleep(1400);
+  await evl("(()=>{const t=[...document.querySelectorAll('.deck-tile')].find(x=>x.dataset.id==='"+demo.id+"'); if(t)t.click(); return !!t;})()"); await sleep(600);
+}
+try {
 await evl("document.querySelector('.dp-data').click()");await sleep(3200);
 const before=await evl("({targets:document.querySelectorAll('.an-card.on').length,rows:document.querySelectorAll('.an-target-row').length})");
 await evl("(()=>{const b=document.querySelector('.an-card:not(.on)');if(b)b.click();return 1;})()");await sleep(2800);
@@ -36,14 +44,22 @@ const routes=await evl("({checked:document.querySelector('[data-param=routesEnab
 check("多路线开关可开启并显示路线", routes.checked===true&&routes.routeRows>=1, routes);
 // persistence: reload analysis? navigate away/back via deck library data
 await send("Page.navigate",{url:"http://127.0.0.1:8787/#/decks"});await sleep(1200);
-await evl("(()=>{const t=[...document.querySelectorAll('.deck-tile')].find(x=>x.textContent.includes('P6'));if(t)t.click();return !!t;})()");await sleep(400);
+await evl(demo.made
+  ? "(()=>{const t=[...document.querySelectorAll('.deck-tile')].find(x=>x.dataset.id==='" + demo.id + "'); if(t)t.click(); return !!t;})()"
+  : "(()=>{const t=[...document.querySelectorAll('.deck-tile')].find(x=>x.textContent.includes('P6'));if(t)t.click();return !!t;})()");await sleep(400);
 await evl("document.querySelector('.dp-data').click()");await sleep(2800);
 const persisted=await evl("({targets:document.querySelectorAll('.an-card.on').length,ret:document.querySelector('[data-param=retrievalEnabled]')?.checked,routes:document.querySelector('[data-param=routesEnabled]')?.checked})");
 check("analysis_states 重开恢复参数", persisted.targets>=2&&persisted.ret===true&&persisted.routes===true, persisted);
 // clear
 await evl("document.querySelector('#anClear').click()");await sleep(900);
 const cleared=await evl("Promise.all([fetch('/api/decks').then(r=>r.json()),Promise.resolve(!!document.querySelector('#anEmpty:not([hidden])'))])");
-check("清空导入即时生效且卡组仍在", cleared[1]===true&&cleared[0].items.some(x=>x.name.includes('P6')), {empty:cleared[1],decks:cleared[0].total});
+check("清空导入即时生效且卡组仍在", cleared[1]===true&&cleared[0].items.some(x=>demo.made? x.id===demo.id : x.name.includes('P6')), {empty:cleared[1],decks:cleared[0].total});
+} finally {
+if (demo.made) {
+  await evl("fetch('/api/decks/' + '" + demo.id + "', {method:'DELETE'}).then(r=>r.status).catch(e=>0)");
+  console.log("cleanup demo deck:", demo.id);
+}
+}
 console.log(results.join("\n"));console.log("summary: "+results.filter(x=>x.startsWith("PASS")).length+"/"+results.length);
 console.log(problems.length?"PROBLEMS:\n"+problems.join("\n"):"no console errors");
 ws.close();child.kill();process.exit(results.some(x=>x.startsWith("FAIL"))?1:0);

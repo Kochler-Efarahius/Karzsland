@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>预览3 · 设置页新增「数据分析说明」</title>
+<style>
+:root{
+  --font-ui:"Microsoft YaHei","PingFang SC","Segoe UI",system-ui,sans-serif;
+  --topbar-h:50px;
+  --bg:#F4F1EA; --surface:#FFFFFF; --surface-2:#FBFAF6;
+  --ink:#1B1D19; --ink-2:#3C403A; --muted:#73776D; --muted-2:#9B9F93;
+  --line:#C9C5B8; --line-soft:#E4E0D4;
+  --accent:#A8813A; --accent-soft:#F1E7D0; --accent-line:#DDC9A0; --accent-ink:#6B4E1A;
+  --role-light:#F7F5EF; --role-dark:#1E211C;
+  --shadow-1:0 1px 4px rgba(28,30,24,.07);
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:var(--font-ui);background:var(--bg);color:var(--ink);font-size:12px}
+.topbar{height:var(--topbar-h);background:var(--surface);border-bottom:1px solid var(--line-soft);display:flex;align-items:center;padding:0 16px;gap:10px}
+.topbar b{font-size:13px}.topbar span{font-size:10px;color:var(--muted)}
+.settings-page{height:calc(100vh - var(--topbar-h));overflow:auto;padding:16px 18px 26px;background:var(--bg)}
+.settings-head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:13px}
+.settings-head h1{font-size:24px;font-weight:800;margin-top:2px}
+.settings-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-items:start}
+.set-card{background:var(--surface);border:1px solid var(--line-soft);border-radius:9px;padding:11px 12px 13px;box-shadow:var(--shadow-1);display:flex;flex-direction:column;gap:8px;min-width:0}
+.set-card-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line-soft);padding-bottom:7px}
+.set-card-head h2{font-size:12px;font-weight:800}
+.set-card-head .tiny{font-size:8.5px;color:var(--muted-2)}
+.set-about{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+.set-about div{background:var(--surface-2);border-radius:6px;padding:5px 8px;display:flex;justify-content:space-between;font-size:10px;color:var(--muted)}
+.set-about b{color:var(--ink)}
+.set-note{font-size:8.5px;line-height:1.55;color:var(--muted)}
+.doc{font-size:10.5px;line-height:1.85;color:var(--ink-2)}
+.doc p{margin:3px 0}
+.doc .doc-hl{color:var(--accent-ink);font-weight:700}
+.doc ol{margin:2px 0 2px 18px}
+.doc li{margin:2px 0}
+.doc .file{font-family:Consolas,monospace;font-size:9.5px;background:var(--surface-2);border-radius:4px;padding:1px 5px}
+.doc .rule{margin-top:7px;padding:6px 9px;background:var(--surface-2);border-radius:6px;font-size:10px;color:var(--muted)}
+.span3{grid-column:1 / -1}
+</style>
+</head>
+<body>
+<div class="topbar"><b>卡兹大陆</b><span>设置 · 本地模式</span></div>
+<div class="settings-page">
+  <div class="settings-head"><div><span class="an-eyebrow" style="font-size:10px;letter-spacing:.16em;color:var(--muted-2)">SETTINGS</span><h1>设置</h1></div></div>
+  <div class="settings-grid">
+
+    <section class="set-card span3">
+      <div class="set-card-head"><h2>数据分析说明</h2><span class="tiny">口径与公式来源 · 配合分析页「怎么调参数」使用</span></div>
+      <div class="doc">
+        <p><span class="doc-hl">数据分析的数是怎么算的</span></p>
+        <p>全部指标来自 <span class="file">03_系统/计算公式/变量说明.md</span> 与 <span class="file">公式速查.md</span>（你的公式原文），引擎按它逐条实现。这里只讲口径，不重复推导：</p>
+        <ol>
+          <li><b>达标概率 S_t</b>：从起手（先手 4 张 / 后手 5 张）开始，按调度策略留牌，之后每回合按 k 张摸牌，累计「手里已有每类目标 ≥ c_i」的概率。摸完整个卡组必然达标，所以曲线最后到 100%。</li>
+          <li><b>E[D] 期望回合</b>：对 f_t（恰好在第 t 回合达标）加权平均，外加没达标部分的截断补偿。</li>
+          <li><b>t_q / CTE</b>：分位回合与条件尾部期望，q 默认 0.9。</li>
+          <li><b>η、C_b</b>：抽牌效率与过滤成本，分「净摸牌」和「物理手牌」两种口径，后者计入手牌里目标牌的沉没数量 E[d]。</li>
+          <li><b>β_i 瓶颈</b>：把某类目标的 c_i 加 1 后期望回合变慢多少，占总变慢的比例。</li>
+          <li><b>多路线 F36</b>：每条路线各自定 c，任一条凑齐即算达标，容斥并集。</li>
+        </ol>
+        <p class="rule">两条会自动改你输入的规则：目标总张数 Y 超过 M 时，M 按 Y 抬升；窗口 t1 &gt; t2 时自动交换。c_i 超过 y_i 时按公式截到 y_i 并提示。</p>
+      </div>
+    </section>
+
+    <section class="set-card">
+      <div class="set-card-head"><h2>关于</h2><span class="tiny">完全本地</span></div>
+      <div class="set-about">
+        <div><span>版本</span><b>v0.6.0 / P9</b></div>
+        <div><span>卡库</span><b>1646 张官方卡</b></div>
+        <div><span>网络</span><b>0 外网请求</b></div>
+        <div><span>数据</span><b>data/user.db</b></div>
+      </div>
+      <p class="set-note">备份与恢复会先保护当前数据；恢复前请确认。DIY 上限写入设置，供新建 DIY 卡组使用。</p>
+    </section>
+
+    <section class="set-card" style="grid-column:span 2">
+      <div class="set-card-head"><h2>数据与备份</h2><span class="tiny">本地 user.db</span></div>
+      <div style="display:flex;gap:8px"><button class="btn" type="button" style="background:var(--role-dark);color:var(--role-light);border-color:var(--role-dark)">立即备份</button><button class="btn" type="button">打开回收站</button></div>
+    </section>
+
+    <section class="set-card" style="grid-column:span 2;opacity:.55">
+      <div class="set-card-head"><h2>主题</h2><span class="tiny">12 套主题 · 即时切换（现状示意）</span></div>
+      <div style="display:flex;gap:6px"><span style="width:44px;height:26px;border-radius:5px;background:#F4F1EA;border:1px solid var(--line-soft)"></span><span style="width:44px;height:26px;border-radius:5px;background:#12140F;border:1px solid var(--line)"></span><span style="width:44px;height:26px;border-radius:5px;background:#F5EFE3;border:1px solid var(--line-soft)"></span><span style="width:44px;height:26px;border-radius:5px;background:#0C1120;border:1px solid var(--line)"></span></div>
+    </section>
+
+    <section class="set-card" style="opacity:.55">
+      <div class="set-card-head"><h2>导出与删除</h2><span class="tiny">默认行为（现状示意）</span></div>
+      <p class="set-note">卡组导出默认：代码 + 图片；删除卡组前二次确认。</p>
+    </section>
+
+  </div>
+</div>
+</body>
+</html>

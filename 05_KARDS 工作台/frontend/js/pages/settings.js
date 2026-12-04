@@ -230,7 +230,18 @@ function renderShell() {
       '<section class="set-card"><div class="set-card-head"><h2>导出与删除</h2><span class="tiny">默认行为</span></div><label class="set-field">卡组导出默认<select id="setExport"><option value="code">仅代码</option><option value="image">仅图片</option><option value="both">代码 + 图片</option></select></label><label class="set-check"><input type="checkbox" id="setConfirm"> 删除卡组前二次确认</label></section>',
       '<section class="set-card"><div class="set-card-head"><h2>DIY 上限</h2><span class="tiny">新建 DIY 卡组默认</span></div><div class="set-grid2"><label class="set-field">主国上限<input type="number" id="setMainCap" min="0" max="40"></label><label class="set-field">盟国上限<input type="number" id="setAllyCap" min="0" max="40"></label></div><label class="set-check"><input type="checkbox" id="setAllyGold"> 盟国允许金卡</label></section>',
       '<section class="set-card set-data-card"><div class="set-card-head"><h2>数据与备份</h2><span class="tiny">本地 user.db</span></div><div class="set-info" id="setInfo"></div><div class="set-actions"><button class="btn primary" id="setBackup" type="button">立即备份</button><button class="btn" id="setTrash" type="button">打开回收站</button></div><div class="set-backups" id="setBackups"></div></section>',
-      '<section class="set-card"><div class="set-card-head"><h2>关于</h2><span class="tiny">完全本地</span></div><div class="set-about"><div><span>版本</span><b>v0.5.0 / P8</b></div><div><span>卡库</span><b>1646 张官方卡</b></div><div><span>网络</span><b>0 外网请求</b></div><div><span>数据</span><b>data/user.db</b></div></div><p class="set-note">备份与恢复会先保护当前数据；恢复前请确认。DIY 上限写入设置，供新建 DIY 卡组使用。</p></section>',
+      '<section class="set-card set-doc-card"><div class="set-card-head"><h2>数据分析说明</h2><span class="tiny">口径与公式来源 · 配合分析页「怎么调参数」使用</span></div><div class="set-doc">' +
+        '<p><b>数据分析的数是怎么算的</b></p>' +
+        '<p>全部指标来自 <span class="set-file">03_系统/计算公式/变量说明.md</span> 与 <span class="set-file">公式速查.md</span>（你的公式原文），引擎按它逐条实现。这里只讲口径，不重复推导：</p>' +
+        '<p>1、达标概率 S_t：从起手（先手 4 张 / 后手 5 张）开始，按调度策略留牌，之后每回合按 k 张摸牌，累计「手里已有每类目标 ≥ c_i」的概率。摸完整个卡组必然达标，所以曲线最后到 100%。</p>' +
+        '<p>2、E[D] 期望回合：对 f_t（恰好在第 t 回合达标）加权平均，外加没达标部分的截断补偿。</p>' +
+        '<p>3、t_q / CTE：分位回合与条件尾部期望，q 默认 0.9。</p>' +
+        '<p>4、η、C_b：抽牌效率与过滤成本，分「净摸牌」和「物理手牌」两种口径，后者计入手牌里目标牌的沉没数量 E[d]。</p>' +
+        '<p>5、β_i 瓶颈：把某类目标的 c_i 加 1 后期望回合变慢多少，占总变慢的比例。</p>' +
+        '<p>6、多路线 F36：每条路线各自定 c，任一条凑齐即算达标，容斥并集。</p>' +
+        '<p class="set-doc-rule">两条会自动改你输入的规则：目标总张数 Y 超过 M 时，M 按 Y 抬升；窗口 t1 &gt; t2 时自动交换。c_i 超过 y_i 时按公式截到 y_i 并提示。</p>' +
+      '</div></section>' +
+      '<section class="set-card"><div class="set-card-head"><h2>关于</h2><span class="tiny">完全本地</span></div><div class="set-about"><div><span>版本</span><b>v0.6.0 / P9</b></div><div><span>卡库</span><b>1646 张官方卡</b></div><div><span>网络</span><b>0 外网请求</b></div><div><span>数据</span><b>data/user.db</b></div></div><p class="set-note">备份与恢复会先保护当前数据；恢复前请确认。DIY 上限写入设置，供新建 DIY 卡组使用。</p></section>',
     '</div>'
   ].join("");
   return page;

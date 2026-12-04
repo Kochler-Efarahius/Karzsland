@@ -19,7 +19,9 @@ const state = {
   timer: null,
   dirty: false,
   overlay: null,
-  routeCount: 2
+  routeCount: 2,
+  collapsed: new Set(),
+  guideOpen: true
 };
 
 let page = null;
@@ -32,9 +34,9 @@ function sumDeck(deck) {
 function defaultParams(deck) {
   const total = deck.totalWithHq || (deck.validation && deck.validation.totalWithHq) || (sumDeck(deck) + (deck.hqCode ? 1 : 0));
   return {
-    M: total || 40,
+    M: 39,
     deckTotal: total || 40,
-    x_s: 4, h_s: 4, k: 1, b: 0, q: 0.9,
+    x_s: 4, h_s: 5, k: 1, b: 0, q: 0.9,
     tstar: 4, t1: 2, t2: 5, t: 1,
     strategy: "new", p: "first",
     targets: [],
@@ -103,7 +105,7 @@ function toggleTarget(cardId) {
   const idx = state.params.targets.findIndex((t) => t.cardId === cardId);
   if (idx >= 0) state.params.targets.splice(idx, 1);
   else {
-    if (state.params.targets.length >= 4) { toast("目标种类最多 4 种，请先移除一张", "warn"); return; }
+    if (state.params.targets.length >= 12) { toast("目标种类已达当前实现上限 12（计算时间随种类数快速增长）", "warn"); return; }
     state.params.targets.push({ cardId, c: 1 });
   }
   state.params.routes = [];
@@ -166,7 +168,7 @@ function renderDeck() {
 }
 
 function targetParamRows() {
-  if (!state.params || !state.params.targets.length) return '<div class="an-hint">在左侧卡组面板点选 1–4 张目标牌</div>';
+  if (!state.params || !state.params.targets.length) return '<div class="an-hint">在左侧卡组面板点选目标牌（种类越多计算越慢）</div>';
   return state.params.targets.map((t) => {
     const row = targetById(t.cardId) || {};
     const card = row.card || {};
@@ -180,29 +182,64 @@ function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
+// 参数组折叠状态（会话内记忆，刷新复位）
+const GUIDE_TEXT =
+  '<p><b>先想清楚，再动参数。</b></p>' +
+  '<p>数学模型可以分析：我想要的这张（组）牌，<br>1、最快第几回合能到手？<br>2、上手稳定性怎么样？</p>' +
+  '<p>默认无过牌<br>存在过牌时，回合则表示目标牌在卡组中的次序</p>' +
+  '<p><b>基础操作方式：</b></p>' +
+  '<p>1、导入：导入具体卡组后，点击目标牌，会相应地出现在第 2 节里，y 表示其在卡组内的张数（自动带出，不用填）。</p>' +
+  '<p>2、调度：调整参数 c。c 是「调度时我打算留几张」。调度上限是稀有度约定的，不是工具有问题。</p>' +
+  '<p>3、读数：调整参数 t。t 是你关心的那个回合——比如想在第 4 回合启动，就填 4。所有「达标率」都指「到 t* 回合为止拿到手」的概率。</p>' +
+  '<p><b>进阶操作方式：</b></p>' +
+  '<p>1、调度策略三选一。「新」按填的 c 留牌；「旧」见目标就全留；「不调度」当对比组。第 5 节的表格会把三种摆在一起算。</p>' +
+  '<p>2、过牌：k 和 b 默认 1/0（每回合摸 1 张，不额外摸）。如果你卡组有过牌引擎，把 k 调大试；b 是「调度后额外摸几张」。</p>' +
+  '<p>3、检索：t_s 填检索时对应回合。</p>' +
+  '<p>4、多路线：「任一一条凑齐就算」——比如两套展开路线，哪条先来算哪条。</p>' +
+  '<p>图表：竖线永远是 t*，竖线旁边标的数字就是此时的读数</p>' +
+  '<p>关页面前会自动保存这套卡组的参数</p>';
+
+function renderGuide() {
+  const box = page.querySelector("#anGuide");
+  if (!box) return;
+  box.hidden = !state.guideOpen;
+  const btn = page.querySelector("#anGuideBtn");
+  if (btn) btn.textContent = "怎么调参数 " + (state.guideOpen ? "▴" : "▾");
+}
+
 function renderParams() {
   if (!refs.params) return;
   const p = state.params;
   if (!p) { refs.params.innerHTML = '<div class="an-hint">未导入卡组</div>'; return; }
   const num = (label, key, step = 1, min = 0, max = 99) => '<label class="an-field">' + label + '<input type="number" data-param="' + key + '" value="' + p[key] + '" min="' + min + '" max="' + max + '" step="' + step + '"></label>';
+  const isOpen = (g) => !state.collapsed.has(g);
+  const fold = (g) => '<span class="fold">' + (isOpen(g) ? "▲" : "▼") + '</span>';
+  const group = (g, title, extra, body) =>
+    '<div class="an-group' + (isOpen(g) ? "" : " closed") + '" data-group="' + g + '">' +
+    '<h3 data-fold="' + g + '"><b>' + g + '</b> ' + title + (extra || "") + fold(g) + '</h3>' +
+    '<div class="an-body">' + body + '</div></div>';
   refs.params.innerHTML =
-    '<div class="an-group"><h3><b>1</b> 模型输入</h3>' +
+    '<div class="an-guide-wrap"><button class="btn an-guide-btn" id="anGuideBtn" type="button">怎么调参数 ▾</button><div class="an-guide" id="anGuide">' + GUIDE_TEXT + '</div></div>' +
+    group(1, "模型输入", "",
       '<div class="an-grid2">' + num("M 卡组总张数", "M", 1, 1, 60) + '<div class="an-readonly">n 目标种类 <b>' + p.targets.length + '</b></div>' +
       '<div class="an-readonly">Y 目标总张数 <b id="anY">' + (state.result ? state.result.Y : "—") + '</b></div><div class="an-readonly">T_c 最晚牌位 <b id="anTc">' + (state.result ? state.result.kpi[state.p].T_c : "—") + '</b></div></div>' +
       '<div class="an-label">起手优先（KPI/图表口径）</div><div class="an-seg" id="anP"><button data-p="first" class="' + (state.p === "first" ? "on" : "") + '">先手</button><button data-p="second" class="' + (state.p === "second" ? "on" : "") + '">后手</button></div>' +
-      '<div class="an-grid2">' + num("先手起手 x_s", "x_s", 1, 1, 10) + num("后手起手 h_s", "h_s", 1, 1, 10) + '</div></div>' +
-    '<div class="an-group"><h3><b>2</b> 起手与调度</h3><div class="an-targets" id="anTargets">' + targetParamRows() + '</div>' +
-      '<label class="an-field">调度策略<select data-param="strategy"><option value="new"' + (p.strategy === "new" ? " selected" : "") + '>新：每种留到 c_i（当前）</option><option value="old"' + (p.strategy === "old" ? " selected" : "") + '>旧：全留目标</option><option value="none"' + (p.strategy === "none" ? " selected" : "") + '>不调度</option></select></label></div>' +
-    '<div class="an-group"><h3><b>3</b> 时间轴</h3><div class="an-grid2">' + num("回合游标 t", "t", 1, 1, 30) + num("关键回合 t*", "tstar", 1, 1, 30) + '</div><div class="an-grid2">' + num("窗口起 t1", "t1", 1, 1, 30) + num("窗口止 t2", "t2", 1, 1, 30) + '</div><div class="an-grid2">' + num("分位点 q", "q", 0.01, 0.01, 0.99) + '<div class="an-readonly">口径 <b>概率百分比</b></div></div></div>' +
-    '<div class="an-group"><h3><b>4</b> 核心指标 <span class="an-pill">只读</span></h3><div class="an-kpi" id="anKpi"></div></div>' +
-    '<div class="an-group"><h3><b>5</b> 调度与构筑边际</h3><div id="anMargins" class="an-margins"></div></div>' +
-    '<div class="an-group"><h3><b>6</b> 可变过牌速度</h3><div class="an-grid2">' + num("每回合抽牌 k", "k", 1, 1, 10) + num("调度后额外抽 b", "b", 1, 0, 30) + '</div><div class="an-hint">k=1、b=0 时退化为 F1–F31 基线；KPI 中的 E[Z_s] 已按 L(t) 重算。</div></div>' +
-    '<div class="an-group"><h3><b>7</b> 检索</h3><label class="an-check"><input type="checkbox" data-param="retrievalEnabled"' + (p.retrievalEnabled ? " checked" : "") + '> 启用单次检索（F35）</label><div class="an-grid2">' + num("检索回合 t_s", "ts", 1, 1, 30) + '<label class="an-field">检索种类 j<select data-param="j">' + p.targets.map((t, i) => '<option value="' + i + '"' + (Number(p.j) === i ? " selected" : "") + '>' + esc((targetById(t.cardId) || {}).card?.name || t.cardId) + '</option>').join("") + '</select></label></div><div class="an-hint">检索关时图表显示基线；开启后对比检索前后 S_t。</div></div>' +
-    '<div class="an-group"><h3><b>8</b> 多路线</h3><label class="an-check"><input type="checkbox" data-param="routesEnabled"' + (p.routesEnabled ? " checked" : "") + '> 启用多路线并集（F36）</label><div class="an-grid2"><label class="an-field">路线数<input type="number" id="anRouteCount" min="1" max="6" value="' + state.routeCount + '"></label><span class="an-hint">每条路线按当前目标顺序设置 c</span></div><div id="anRoutes" class="an-routes"></div></div>' +
+      '<div class="an-grid2">' + num("先手起手 x_s", "x_s", 1, 1, 10) + num("后手起手 h_s", "h_s", 1, 1, 10) + '</div>' +
+      '<div class="an-hint">预设：M=39、x_s=4、h_s=5（可随时改）</div>') +
+    group(2, "起手与调度", "", '<div class="an-targets" id="anTargets">' + targetParamRows() + '</div>' +
+      '<label class="an-field">调度策略<select data-param="strategy"><option value="new"' + (p.strategy === "new" ? " selected" : "") + '>新：每种留到 c_i（当前）</option><option value="old"' + (p.strategy === "old" ? " selected" : "") + '>旧：全留目标</option><option value="none"' + (p.strategy === "none" ? " selected" : "") + '>不调度</option></select></label>') +
+    group(3, "时间轴", "", '<div class="an-grid2">' + num("回合游标 t", "t", 1, 1, 30) + num("关键回合 t*", "tstar", 1, 1, 30) + '</div><div class="an-grid2">' + num("窗口起 t1", "t1", 1, 1, 30) + num("窗口止 t2", "t2", 1, 1, 30) + '</div><div class="an-grid2">' + num("分位点 q", "q", 0.01, 0.01, 0.99) + '<div class="an-readonly">口径 <b>概率百分比</b></div></div>') +
+    group(4, "核心指标", ' <span class="an-pill">只读</span>', '<div class="an-kpi" id="anKpi"></div>') +
+    group(5, "调度与构筑边际", "", '<div id="anMargins" class="an-margins"></div>') +
+    group(6, "可变过牌速度", "", '<div class="an-grid2">' + num("每回合抽牌 k", "k", 1, 1, 10) + num("调度后额外抽 b", "b", 1, 0, 30) + '</div><div class="an-hint">k=1、b=0 时退化为 F1–F31 基线；KPI 中的 E[Z_s] 已按 L(t) 重算。</div>') +
+    group(7, "检索", "", '<label class="an-check"><input type="checkbox" data-param="retrievalEnabled"' + (p.retrievalEnabled ? " checked" : "") + '> 启用单次检索（F35）</label><div class="an-grid2">' + num("检索回合 t_s", "ts", 1, 1, 30) + '<label class="an-field">检索种类 j<select data-param="j">' + p.targets.map((t, i) => '<option value="' + i + '"' + (Number(p.j) === i ? " selected" : "") + '>' + esc((targetById(t.cardId) || {}).card?.name || t.cardId) + '</option>').join("") + '</select></label><div class="an-hint">检索关时图表显示基线；开启后对比检索前后 S_t。</div>') +
+    group(8, "多路线", "", '<label class="an-check"><input type="checkbox" data-param="routesEnabled"' + (p.routesEnabled ? " checked" : "") + '> 启用多路线并集（F36）</label><div class="an-grid2"><label class="an-field">路线数<input type="number" id="anRouteCount" min="1" max="6" value="' + state.routeCount + '"></label><span class="an-hint">每条路线按当前目标顺序设置 c</span></div><div id="anRoutes" class="an-routes"></div>') +
     '<div class="an-group an-persist"><button class="btn" id="anReset" type="button">参数恢复默认</button><span class="an-hint">参数随计算写入 analysis_states，重开恢复。</span></div>';
   refs.kpi = page.querySelector("#anKpi");
   refs.margins = page.querySelector("#anMargins");
+  renderGuide();
   renderTargetRows();
+  renderKpis();
   renderMargins();
   renderRoutes();
   bindParamEvents();
@@ -221,8 +258,10 @@ function bindTargetEvents() {
   if (!box) return;
   for (const inp of box.querySelectorAll("[data-target-c]")) {
     inp.addEventListener("change", () => {
+      const row = (state.deck.cards || []).find((c) => c.cardId === inp.dataset.targetC);
+      const yMax = row ? Math.max(1, row.count) : 9; // c_i 定义域上限 = y_i
       const t = state.params.targets.find((x) => x.cardId === inp.dataset.targetC);
-      if (t) t.c = Math.max(1, Math.min(9, Number(inp.value) || 1));
+      if (t) t.c = Math.max(1, Math.min(yMax, Number(inp.value) || 1));
       scheduleCompute();
     });
   }
@@ -237,6 +276,15 @@ function bindTargetEvents() {
 
 function bindParamEvents() {
   const root = refs.params;
+  for (const h3 of root.querySelectorAll("[data-fold]")) {
+    h3.addEventListener("click", () => {
+      const g = h3.dataset.fold;
+      if (state.collapsed.has(g)) state.collapsed.delete(g); else state.collapsed.add(g);
+      renderParams();
+    });
+  }
+  const guideBtn = root.querySelector("#anGuideBtn");
+  if (guideBtn) guideBtn.addEventListener("click", () => { state.guideOpen = !state.guideOpen; renderGuide(); });
   for (const input of root.querySelectorAll("[data-param]")) {
     const key = input.dataset.param;
     const handler = () => {
@@ -309,6 +357,103 @@ function renderRoutes() {
   }
 }
 
+// KPI 配置表：分组 / 中文名 / 参数名 / 取值。加指标只改这张表。
+// state.p 决定口径（先手/后手）；shape 决定渲染色彩（up=越高越好，dn=越低越好）。
+function kpiRows(result, p) {
+  const k = result.kpi[p];
+  const ser = result.series[p];
+  const q = result.params.q;
+  const S = ser.S; // 注意：序列数组已切片，下标 i 对应回合 i+1
+  const tAt = (qv) => { for (let i = 0; i < S.length; i++) if (S[i] >= qv) return i + 1; return S.length; };
+  const rows = [
+    ["核心（当前口径：" + (p === "first" ? "先手" : "后手") + "）", [
+      ["关键回合达标率", "S_t*", PCT(k.S_tstar)],
+      ["当前回合达标率", "S_t", PCT(k.S_cursor)],
+      ["期望完成回合", "E[D]", NUM(k.E_D)],
+      ["未达标率", "1−S_t*", PCT(1 - k.S_tstar), "dn"],
+      ["分位回合", "t_q", String(k.t_q)],
+      ["尾部条件期望", "CTE_q", NUM(k.CTE)],
+      ["无调度自然达标率", "S_nat", PCT(k.S_nat)]
+    ]],
+    ["分布与分位", [
+      ["达标过半回合", "t50", String(tAt(0.5))],
+      ["70% 达标回合", "t70", String(tAt(0.7))],
+      ["90% 达标回合", "t90", String(tAt(0.9))],
+      ["恰好达标峰值回合", "argmax f_t", (() => {
+        const F = ser.f;
+        if (!F || !F.length) return "—";
+        return String(F.indexOf(Math.max(...F)) + 1);
+      })()],
+      ["条件风险率（t* 处）", "h_t*", (() => {
+        const H = ser.h || [];
+        const i = Math.min(result.params.tstar - 1, H.length - 1);
+        return i >= 0 ? NUM(H[i], 4) : "—";
+      })()],
+      ["最晚可完成回合", "Z_D", String(k.Z_D)]
+    ]],
+    ["效率与成本", [
+      ["抽牌效率", "η_D", NUM(k.eta_D)],
+      ["归一化抽牌效率", "η_Z*", NUM(k.eta_Zstar)],
+      ["净过滤成本", "C_b", NUM(k.Cb)],
+      ["物理过滤成本", "C_b^phys", NUM(k.Cb_phys)],
+      ["物理期望回合", "E[Z_phys]", NUM(k.E_Zphys)],
+      ["调度弃牌数", "E[d]", NUM(k.E_d)]
+    ]],
+    ["离散度", [
+      ["回合标准差", "σ_D", NUM(k.sigma)],
+      ["离散系数", "CV_D", NUM(k.CV)]
+    ]],
+    ["边际与对比", [
+      ["先后手期望差（先−后）", "ΔE[D]", result.delta && result.delta.E_D != null ? (result.delta.E_D >= 0 ? "+" : "") + NUM(result.delta.E_D) : "—", "plain"],
+      ["最优换牌收益", "ΔE[D]", (() => {
+        const sw = (result.margins[p] && result.margins[p].swaps || []).filter((x) => x.delta != null);
+        if (!sw.length) return "—";
+        const best = sw.reduce((a, b) => (b.delta > a.delta ? b : a));
+        return (best.delta >= 0 ? "+" : "") + NUM(best.delta);
+      })()],
+      ["压缩 1 张非目标", "ΔE[D]", result.margins[p] && result.margins[p].thin ? "+" + NUM(result.margins[p].thin.delta) : "—"],
+      ["最大瓶颈", "β_max", (() => {
+        const bs = (result.margins[p] && result.margins[p].bottlenecks || []).filter((x) => x.beta != null);
+        if (!bs.length) return "—";
+        const w = bs.reduce((a, b) => (b.beta > a.beta ? b : a));
+        return PCT(w.beta);
+      })(), "dn"],
+      ["旧策略期望差", "G_old", (() => {
+        const st = result.strategies[p] || {};
+        return st.old && st.new ? (st.old.E_D - st.new.E_D >= 0 ? "+" : "") + NUM(st.old.E_D - st.new.E_D) : "—";
+      })(), "dn"],
+      ["目标占比", "Y/M", result.M ? PCT(result.Y / result.M) : "—"],
+      ["起手最概形概率", "max A_k", (() => {
+        const hs = result.hands && result.hands[p] || [];
+        return hs.length ? PCT(hs[0].p) : "—";
+      })()]
+    ]]
+  ];
+  if (result.retrieval && result.retrieval.enabled) {
+    const rt = result.retrieval;
+    const sv = (arr) => arr[Math.min(result.params.tstar, arr.length - 1)];
+    rows.push(["检索（F35 已启用）", [
+      ["检索回合", "t_s", String(rt.ts)],
+      ["检索增益（t* 处）", "ΔS_t*", (() => {
+        const a = sv(rt.series[p].baseline), b2 = sv(rt.series[p].search);
+        const d2 = b2 - a;
+        return (d2 >= 0 ? "+" : "") + PCT(Math.abs(d2)) + (d2 >= 0 ? "" : "（负）");
+      })(), "up"]
+    ]]);
+  }
+  if (result.routes) {
+    const rS = result.routes.series[p].S;
+    const rsv = rS[Math.min(result.params.tstar, rS.length - 1)];
+    const base = k.S_tstar;
+    const d2 = rsv - base;
+    rows.push(["多路线（F36 已启用）", [
+      ["路线并集达标率（t* 处）", "S_t*^∪", PCT(rsv)],
+      ["相对单路线增益", "ΔS_t*", (d2 >= 0 ? "+" : "") + PCT(Math.abs(d2)), d2 >= 0 ? "up" : "dn"]
+    ]]);
+  }
+  return rows;
+}
+
 function renderKpis() {
   if (!refs.kpi) return;
   if (page) {
@@ -318,18 +463,17 @@ function renderKpis() {
   }
   refs.kpi.innerHTML = "";
   if (!state.result) { refs.kpi.innerHTML = '<div class="an-hint">选目标牌后自动计算</div>'; return; }
-  const k = state.result.kpi[state.p];
-  const items = [
-    ["S_t", PCT(k.S_cursor)], ["S_t*", PCT(k.S_tstar)], ["E[D]", NUM(k.E_D)], ["Z_D", String(k.Z_D)], ["E[Z_s]", NUM(k.E_Zs)],
-    ["σ_D", NUM(k.sigma)], ["CV_D", NUM(k.CV)], ["η_D", NUM(k.eta_D)], ["η_Z*", NUM(k.eta_Zstar)],
-    ["C_b", NUM(k.Cb)], ["C_b^phys", NUM(k.Cb_phys)], ["t_q", String(k.t_q)], ["CTE_q", NUM(k.CTE)], ["S_nat", PCT(k.S_nat)],
-    ["E[d]", NUM(k.E_d)], ["E[Z_phys]", NUM(k.E_Zphys)]
-  ];
-  for (const [label, value] of items) {
-    const div = el("div", "an-kpi-item");
-    div.appendChild(el("span", "", label));
-    div.appendChild(el("b", "", value));
-    refs.kpi.appendChild(div);
+  for (const [section, items] of kpiRows(state.result, state.p)) {
+    const sec = el("div", "an-kpi-sec", section);
+    refs.kpi.appendChild(sec);
+    for (const [label, param, value, tone] of items) {
+      const div = el("div", "an-kpi-item");
+      const span = el("span", "", label);
+      span.appendChild(el("i", "", "（" + param + "）"));
+      div.appendChild(span);
+      div.appendChild(el("b", tone || "", value));
+      refs.kpi.appendChild(div);
+    }
   }
 }
 
@@ -368,7 +512,9 @@ function chartDefs() {
   const defs = [];
   const xs = (arr) => arr.map((y, i) => ({ x: t[i], y }));
   const add = (key, title, sub, svg, unit = "") => defs.push({ key, title, sub, svg, unit });
-  add("St", "S_t · 累计达标概率", "F12/F8 · 纵轴概率，竖线 t*", lineChart({ series: [{ label: "S_t", values: xs(ser.S), color: PALETTE[0] }], xMax: k.Z_D, tStar: r.params.tstar, xLabel: "回合 t", yLabel: "S_t" }));
+  const tIdx = Math.min(r.params.tstar, ser.S.length - 1);
+  const stLabel = "S=" + PCT(ser.S[tIdx]);
+  add("St", "S_t · 累计达标概率", "F12/F8 · 纵轴概率，竖线 t*，交点标当前读数", lineChart({ series: [{ label: "S_t", values: xs(ser.S), color: PALETTE[0] }], xMax: k.Z_D, tStar: r.params.tstar, tStarLabel: stLabel, tStarValue: ser.S[tIdx], xLabel: "回合 t", yLabel: "S_t" }));
   add("ft", "f_t · 恰好达标概率", "F12 · 每回合增量", barChart({ items: xs(ser.f).map((d) => ({ label: String(d.x), value: d.y })), xLabel: "回合 t", yLabel: "f_t", percent: true, tStar: r.params.tstar }));
   add("ht", "h_t · 条件达标率", "F23 · 风险率", lineChart({ series: [{ label: "h_t", values: xs(ser.h), color: PALETTE[2] }], xMax: k.Z_D, tStar: r.params.tstar, xLabel: "回合 t", yLabel: "h_t" }));
   add("Rt", "R_t · 条件剩余回合", "F24 · 已拖到 t 的平均剩余", lineChart({ series: [{ label: "R_rem", values: xs(ser.R), color: PALETTE[3] }], xMax: k.Z_D, tStar: r.params.tstar, xLabel: "回合 t", yLabel: "回合" }));
@@ -394,17 +540,21 @@ function chartDefs() {
   add("hand", "起手分布 A_k", "F1–F3 · 概率最高的 8 个 k 向量", barChart({ items: (r.hands[p] || []).slice(0, 8).map((h) => ({ label: "(" + h.k.join(",") + ")", value: h.p })), percent: true, xLabel: "手牌向量 k", yLabel: "概率" }));
   const ret = r.retrieval;
   if (ret.enabled) {
-    add("retrieval", "检索前后对比", "F35 · t_s=" + ret.ts + " · 种类 " + (ret.j + 1), lineChart({ series: [
+    const sIdx = Math.min(r.params.tstar, ret.series[p].search.length - 1);
+    const retLabel = "S=" + PCT(ret.series[p].search[sIdx]);
+    add("retrieval", "检索前后对比", "F35 · t_s=" + ret.ts + " · 种类 " + (ret.j + 1) + " · 竖线交点标当前读数", lineChart({ series: [
       { label: "基线", values: xs(ret.series[p].baseline.slice(1)), color: PALETTE[4], dash: true },
       { label: "检索", values: xs(ret.series[p].search.slice(1)), color: PALETTE[1] }
-    ], xMax: k.Z_D, tStar: r.params.tstar, xLabel: "回合 t", yLabel: "S_t" }));
+    ], xMax: k.Z_D, tStar: r.params.tstar, tStarLabel: retLabel, tStarValue: ret.series[p].search[sIdx], xLabel: "回合 t", yLabel: "S_t" }));
   } else {
     add("retrieval", "检索对比", "F35 · 未启用", '<div class="chart-placeholder">在参数第 7 节开启检索后显示</div>');
   }
   if (r.routes) {
-    add("routes", "多路线并集", "F36 · 任一满足即达标", lineChart({ series: [
+    const rIdx = Math.min(r.params.tstar, r.routes.series[p].S.length - 1);
+    const rLabel = "S=" + PCT(r.routes.series[p].S[rIdx]);
+    add("routes", "多路线并集", "F36 · 任一满足即达标 · 竖线交点标当前读数", lineChart({ series: [
       { label: "并集", values: xs(r.routes.series[p].S.slice(1)), color: PALETTE[0] }
-    ], xMax: k.Z_D, tStar: r.params.tstar, xLabel: "回合 t", yLabel: "S_t" }));
+    ], xMax: k.Z_D, tStar: r.params.tstar, tStarLabel: rLabel, tStarValue: r.routes.series[p].S[rIdx], xLabel: "回合 t", yLabel: "S_t" }));
   } else {
     add("routes", "多路线并集", "F36 · 未启用", '<div class="chart-placeholder">在参数第 8 节开启多路线后显示</div>');
   }
@@ -426,9 +576,13 @@ function renderCharts() {
   const countNode = page.querySelector("#anChartCount");
   if (countNode) countNode.textContent = defs.length + " 张";
   for (const def of defs) {
-    const card = el("button", "an-chart-card");
-    card.type = "button";
+    const card = el("div", "an-chart-card");
     card.dataset.chart = def.key;
+    const zoom = el("button", "an-chart-zoom", "＋");
+    zoom.type = "button";
+    zoom.title = "放大";
+    zoom.addEventListener("click", (ev) => { ev.stopPropagation(); openOverlay(def.key); });
+    card.appendChild(zoom);
     card.appendChild(el("div", "an-chart-title", def.title));
     card.appendChild(el("div", "an-chart-sub", def.sub));
     const svg = el("div", "an-chart-svg");
@@ -486,7 +640,7 @@ async function compute(silent) {
       if (cInput) cInput.value = String(tgt.c);
     }
     renderKpis(); renderMargins(); renderCharts(); renderStatus();
-    if (!silent && result.warnings && result.warnings.length) toast("分析提示：" + result.warnings[0], "warn");
+    if (!silent && result.warnings && result.warnings.length) toast("分析提示：" + result.warnings.join("；"), "warn");
   } catch (err) {
     if (!silent && state.deck && state.deck.id === deckId) toast("计算失败：" + err.message, "bad");
   } finally {
@@ -576,8 +730,8 @@ function renderShell() {
     '<main class="an-chart-panel">' +
       '<div class="an-chart-head"><div><span class="an-eyebrow">图表</span><h2>卡组数据分析</h2></div><div class="an-chart-actions"><span id="anChartCount"></span><button class="btn" id="anRefresh" type="button">重算</button></div></div>' +
       '<div class="an-chart-grid" id="anChartGrid"></div>' +
-      '<div class="an-empty" id="anEmpty"><div class="an-empty-inner"><h3>还没有导入卡组</h3><p>从卡组库导入一套卡组，点选 1–4 张目标牌即可开始 F1–F36 分析。</p><button class="btn primary" id="anEmptyImport" type="button">从卡组库导入</button></div></div>' +
-      '<div class="an-overlay" id="anOverlay" hidden><div class="an-overlay-box"><div class="an-overlay-head"><div><span class="an-eyebrow">图表放大</span><h3 id="anOverlayTitle"></h3><p id="anOverlaySub"></p></div><div class="an-overlay-actions"><label class="an-field">t* <input type="number" id="anOverlayT" min="1" max="30"></label><button class="btn" id="anOverlayClose" type="button">关闭</button></div></div><div class="an-overlay-chart" id="anOverlayChart"></div></div></div>' +
+      '<div class="an-empty" id="anEmpty"><div class="an-empty-inner"><h3>还没有导入卡组</h3><p>从卡组库导入一套卡组，点选目标牌即可开始 F1–F36 分析（种类越多计算越慢）。</p><button class="btn primary" id="anEmptyImport" type="button">从卡组库导入</button></div></div>' +
+      '<div class="an-overlay" id="anOverlay" hidden><div class="an-overlay-head"><div><span class="an-eyebrow">图表放大</span><h3 id="anOverlayTitle"></h3><p id="anOverlaySub"></p></div><div class="an-overlay-actions"><label class="an-field">t* <input type="number" id="anOverlayT" min="1" max="30"></label><button class="an-overlay-min" id="anOverlayClose" type="button" title="复原">−</button></div></div><div class="an-overlay-chart" id="anOverlayChart"></div></div>' +
     '</main>';
   return page;
 }

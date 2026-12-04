@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>预览1 · 分析页整页（改后）</title>
+<style>
+:root{
+  --font-ui:"Microsoft YaHei","PingFang SC","Segoe UI",system-ui,sans-serif;
+  --topbar-h:50px;
+  --bg:#F4F1EA; --surface:#FFFFFF; --surface-2:#FBFAF6;
+  --ink:#1B1D19; --ink-2:#3C403A; --muted:#73776D; --muted-2:#9B9F93;
+  --line:#C9C5B8; --line-soft:#E4E0D4;
+  --accent:#A8813A; --accent-soft:#F1E7D0; --accent-line:#DDC9A0; --accent-ink:#6B4E1A;
+  --ok:#3E7D4E; --warn:#B0761F; --bad:#A33B33;
+  --role-light:#F7F5EF; --role-dark:#1E211C;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:var(--font-ui);background:var(--bg);color:var(--ink);font-size:12px}
+.topbar{height:var(--topbar-h);background:var(--surface);border-bottom:1px solid var(--line-soft);display:flex;align-items:center;padding:0 16px;gap:10px}
+.topbar b{font-size:13px}
+.topbar span{font-size:10px;color:var(--muted)}
+
+.analysis-page{display:grid;grid-template-columns:290px 430px minmax(0,1fr);height:calc(100vh - var(--topbar-h));min-height:0;position:relative;overflow:hidden}
+.an-deck-panel,.an-param-panel,.an-chart-panel{min-height:0;display:flex;flex-direction:column;background:var(--surface)}
+.an-deck-panel{border-right:1px solid var(--line-soft)}
+.an-param-panel{border-right:1px solid var(--line-soft)}
+.an-panel-head{padding:14px 16px 11px;display:flex;align-items:flex-start;gap:8px;border-bottom:1px solid var(--line-soft);flex:0 0 auto}
+.an-panel-head>div{min-width:0;flex:1}
+.an-eyebrow{font-size:10px;letter-spacing:.16em;color:var(--muted-2);text-transform:uppercase}
+.an-panel-head h2{font-size:16px;font-weight:800;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.an-panel-head p{font-size:10.5px;color:var(--muted);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.an-deck-list{flex:1;min-height:0;overflow:auto;padding:8px 9px}
+.an-card{display:flex;align-items:center;gap:8px;width:100%;padding:6px;border:1px solid transparent;border-radius:6px;text-align:left;background:transparent;cursor:pointer}
+.an-card.on{background:var(--accent-soft);border-color:var(--accent-line)}
+.an-card img{width:30px;aspect-ratio:208/292;object-fit:cover;border-radius:3px;flex:0 0 auto;background:var(--surface-2)}
+.an-card-info{display:flex;flex-direction:column;min-width:0;flex:1}
+.an-card-info b{font-size:11px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.an-card-info i{font-style:normal;font-size:9.5px;color:var(--muted)}
+.an-target{font-style:normal;font-size:9px;color:var(--accent-ink);white-space:nowrap}
+.an-deck-foot{flex:0 0 auto;padding:10px 12px 12px;border-top:1px solid var(--line-soft);display:flex;flex-direction:column;gap:5px}
+.an-hint{font-size:10px;color:var(--muted);line-height:1.5}
+.btn{height:30px;padding:0 12px;border-radius:7px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font-size:11.5px;display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer}
+.btn.primary{background:var(--role-dark);border-color:var(--role-dark);color:var(--role-light)}
+.btn.danger{color:var(--bad);border-color:var(--line)}
+
+/* ---- 参数面板（新版：加宽 430、字号 10-12、可折叠） ---- */
+.an-params{flex:1;min-height:0;overflow:auto;padding:10px 14px 16px;display:flex;flex-direction:column;gap:10px}
+.an-guide{border:1px solid var(--accent-line);background:var(--accent-soft);border-radius:8px;padding:9px 11px;font-size:10.5px;line-height:1.7;color:var(--ink-2)}
+.an-guide h4{font-size:11px;color:var(--accent-ink);margin-bottom:4px}
+.an-guide p{margin:2px 0}
+.an-group{border-bottom:1px solid var(--line-soft);padding-bottom:10px;display:flex;flex-direction:column;gap:7px}
+.an-group:last-child{border-bottom:0}
+.an-group h3{font-size:11px;color:var(--muted-2);letter-spacing:.08em;font-weight:700;display:flex;align-items:center;gap:7px;cursor:pointer;user-select:none}
+.an-group h3 b{display:grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--surface-2);color:var(--ink-2);font-size:9px}
+.an-group h3 .fold{margin-left:auto;font-size:10px;color:var(--muted-2)}
+.an-group.closed .an-body{display:none}
+.an-grid2{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.an-field{display:flex;flex-direction:column;gap:3px;font-size:10px;color:var(--muted);min-width:0}
+.an-field input,.an-field select{width:100%;height:30px;border:1px solid var(--line-soft);border-radius:6px;background:var(--surface);padding:0 7px;font-size:12px;color:var(--ink);min-width:0}
+.an-field input:focus{border-color:var(--accent);outline:none}
+.an-readonly{font-size:10px;color:var(--muted);background:var(--surface-2);border-radius:6px;padding:6px 8px;display:flex;justify-content:space-between;gap:4px}
+.an-readonly b{color:var(--ink);font-weight:600}
+.an-label{font-size:10px;color:var(--muted)}
+.an-seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.an-seg button{flex:1;height:28px;font-size:10.5px;color:var(--muted);background:var(--surface);border:0;cursor:pointer}
+.an-seg button.on{background:var(--role-dark);color:var(--role-light)}
+.an-targets{display:flex;flex-direction:column;gap:4px}
+.an-target-row{display:flex;align-items:center;gap:6px;background:var(--surface-2);border-radius:6px;padding:5px 7px}
+.an-target-name{font-size:10.5px;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.an-target-name i{font-style:normal;color:var(--muted);font-size:9.5px;margin-left:4px}
+.an-target-row label{display:flex;align-items:center;gap:3px;font-size:9.5px;color:var(--muted)}
+.an-target-row input{width:38px;height:24px;border:1px solid var(--line-soft);border-radius:5px;background:var(--surface);font-size:11px;padding:0 4px}
+.an-target-row .iconbtn{width:20px;height:20px;font-size:12px;color:var(--muted);background:none;border:0;cursor:pointer}
+.an-check{display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--ink-2)}
+
+/* ---- KPI：单列 + 中文（参数名） ---- */
+.an-kpi{display:flex;flex-direction:column;gap:3px}
+.an-kpi-sec{font-size:9px;color:var(--muted-2);letter-spacing:.08em;margin-top:4px}
+.an-kpi-item{background:var(--surface-2);border-radius:6px;padding:6px 10px;display:flex;align-items:baseline;justify-content:space-between;gap:6px}
+.an-kpi-item span{font-size:10.5px;color:var(--ink-2)}
+.an-kpi-item span i{font-style:normal;color:var(--muted-2);font-size:9.5px;margin-left:4px}
+.an-kpi-item b{font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--ink)}
+.an-kpi-item b.up{color:var(--ok)} .an-kpi-item b.dn{color:var(--bad)}
+.an-margins{display:flex;flex-direction:column;gap:4px}
+.an-mini{width:100%;border-collapse:collapse;font-size:10px}
+.an-mini th{text-align:left;color:var(--muted-2);font-weight:500;padding:3px 4px;border-bottom:1px solid var(--line-soft)}
+.an-mini td{padding:4px;border-bottom:1px solid var(--line-soft);font-variant-numeric:tabular-nums}
+.an-mini td:not(:first-child){text-align:right}
+.an-margin-row{display:flex;justify-content:space-between;gap:6px;font-size:10px;color:var(--muted);padding:2px 0}
+.an-margin-row b{color:var(--ink);font-weight:600}
+.an-persist .btn{height:28px;font-size:10.5px}
+.an-param-status{flex:0 0 auto;border-top:1px solid var(--line-soft);padding:8px 14px;font-size:10px;color:var(--muted);background:var(--surface)}
+
+/* ---- 图表区（新版：卡片右上 ＋，t* 交点标签） ---- */
+.an-chart-head{padding:13px 16px 10px;display:flex;align-items:flex-end;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line-soft);flex:0 0 auto}
+.an-chart-head h2{font-size:16px;font-weight:800;margin-top:3px}
+.an-chart-actions{display:flex;align-items:center;gap:10px;font-size:10px;color:var(--muted)}
+.an-chart-grid{flex:1;min-height:0;overflow:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:12px;align-content:start}
+.an-chart-card{position:relative;border:1px solid var(--line-soft);border-radius:9px;background:var(--surface);padding:9px;text-align:left;display:flex;flex-direction:column;gap:3px;min-width:0;min-height:225px;cursor:pointer}
+.an-chart-card:hover{border-color:var(--accent-line)}
+.an-chart-title{font-size:11.5px;font-weight:700;color:var(--ink)}
+.an-chart-sub{font-size:9.5px;color:var(--muted);line-height:1.35;min-height:26px}
+.an-chart-svg{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
+.an-chart-zoom{position:absolute;top:7px;right:7px;width:24px;height:24px;border-radius:6px;border:1px solid var(--line-soft);background:var(--surface);color:var(--ink-2);font-size:15px;line-height:1;display:grid;place-items:center;cursor:pointer}
+.an-chart-zoom:hover{border-color:var(--accent);color:var(--accent-ink)}
+.an-chart-svg svg{width:100%;height:auto;max-height:190px}
+.chart-grid{stroke:var(--line-soft);stroke-width:1}
+.chart-tick{font-size:10px;fill:var(--muted-2)}
+.chart-axis{font-size:9.5px;fill:var(--muted)}
+.chart-line{fill:none;stroke-width:2}
+.chart-tstar{stroke:#B4542E;stroke-width:1;stroke-dasharray:4 3}
+.chart-tstar-label{font-size:10px;fill:#B4542E;font-weight:700}
+.chart-dot{fill:#B4542E}
+.chart-bar{fill:var(--accent)}
+.chart-axisline{stroke:var(--line);stroke-width:1}
+
+/* 放大层：绝对定位铺满 .an-chart-panel（现有面板已有 position:relative） */
+.an-overlay{position:absolute;inset:0;background:var(--surface);z-index:30;display:flex;flex-direction:column;padding:16px 20px;overflow:auto}
+.an-overlay-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;border-bottom:1px solid var(--line-soft);padding-bottom:10px;flex:0 0 auto}
+.an-overlay-head h3{font-size:17px;font-weight:800;margin-top:3px}
+.an-overlay-head p{font-size:10.5px;color:var(--muted);margin-top:4px}
+.an-overlay-min{width:30px;height:30px;border-radius:8px;border:1px solid var(--line);background:var(--surface);font-size:18px;color:var(--ink-2);cursor:pointer}
+.an-overlay-min:hover{border-color:var(--accent);color:var(--accent-ink)}
+.an-overlay-chart{flex:1;display:flex;align-items:center;justify-content:center;padding:16px 0 0}
+.an-overlay-chart svg{width:100%;max-width:980px;height:auto}
+.an-overlay-chart svg .chart-line{stroke-width:2.5}
+.an-overlay-chart svg .chart-tstar{stroke-width:1.5}
+.an-overlay-chart svg .chart-tstar-label{font-size:14px}
+.an-overlay-chart svg .chart-tick{font-size:12px}
+.an-overlay-chart svg .chart-axis{font-size:11.5px}
+</style>
+</head>
+<body>
+<div class="topbar"><b>卡兹大陆</b><span>卡组数据分析 · F1–F36 · 本地模式</span></div>
+<div class="analysis-page">
+
+  <aside class="an-deck-panel">
+    <div class="an-panel-head"><div><span class="an-eyebrow">卡组</span><h2>苏联卡组 4</h2><p>40 张（M=39） · 苏联总部</p></div><button class="btn" type="button">导入</button></div>
+    <div class="an-deck-list" id="deckList"></div>
+    <div class="an-deck-foot"><button class="btn danger" type="button">清空导入</button><span class="an-hint">清空分析导入并删除保存参数，不删除卡组库数据。</span></div>
+  </aside>
+
+  <aside class="an-param-panel">
+    <div class="an-panel-head"><div><span class="an-eyebrow">参数</span><h2>F1–F36</h2></div><span class="an-pill" style="font-size:9.5px;padding:2px 7px;background:var(--surface-2);border-radius:99px;color:var(--muted)">1–8 节</span></div>
+    <div class="an-params">
+
+      <div class="an-guide" hidden>
+        <h4>怎么调参数</h4>
+        <p><b>先想清楚，再动参数。</b></p>
+        <p>数学模型可以分析：我想要的这张（组）牌，1、最快第几回合能到手？2、上手稳定性怎么样？</p>
+        <p>默认无过牌。存在过牌时，回合则表示目标牌在卡组中的次序。</p>
+        <p><b>基础操作方式：</b></p>
+        <p>1、导入：导入具体卡组后，点击目标牌，会相应地出现在第 2 节里，y 表示其在卡组内的张数（自动带出，不用填）。</p>
+        <p>2、调度：调整参数 c。c 是「调度时我打算留几张」。调度上限是稀有度约定的，不是工具有问题。</p>
+        <p>3、读数：调整参数 t。t 是你关心的那个回合——比如想在第 4 回合启动，就填 4。所有「达标率」都指「到 t* 回合为止拿到手」的概率。</p>
+      </div>
+
+      <div class="an-group">
+        <h3><b>1</b> 模型输入 <span class="fold">▼</span></h3>
+        <div class="an-body" style="display:none">
+          <div class="an-grid2">
+            <label class="an-field">M 卡组总张数<input value="39"></label>
+            <div class="an-readonly"><span>n 目标种类</span><b>3</b></div>
+          </div>
+          <div class="an-grid2">
+            <div class="an-readonly"><span>Y 目标总张数</span><b>9</b></div>
+            <div class="an-readonly"><span>T_c 最晚牌位</span><b>36</b></div>
+          </div>
+          <div class="an-label">起手优先（KPI/图表口径）</div>
+          <div class="an-seg"><button class="on">先手</button><button>后手</button></div>
+          <div class="an-grid2"><label class="an-field">先手起手 x_s<input value="4"></label><label class="an-field">后手起手 h_s<input value="5"></label></div>
+          <div class="an-hint">预设：M=39、x_s=4、h_s=5（可随时改）</div>
+        </div>
+      </div>
+
+      <div class="an-group">
+        <h3><b>2</b> 起手与调度 <span class="fold">▼</span></h3>
+        <div class="an-body" style="display:none">
+          <div class="an-targets">
+            <div class="an-target-row"><span class="an-target-name">喀秋莎火箭炮<i>y=3</i></span><label>c <input value="2"></label><button class="iconbtn">×</button></div>
+            <div class="an-target-row"><span class="an-target-name">T-34 1941 型<i>y=4</i></span><label>c <input value="1"></label><button class="iconbtn">×</button></div>
+            <div class="an-target-row"><span class="an-target-name">伊尔-2M3<i>y=2</i></span><label>c <input value="1"></label><button class="iconbtn">×</button></div>
+          </div>
+          <label class="an-field">调度策略<select><option>新：每种留到 c_i（当前）</option></select></label>
+        </div>
+      </div>
+
+      <div class="an-group closed"><h3><b>3</b> 时间轴 <span class="fold">▼</span></h3></div>
+
+      <div class="an-group">
+        <h3><b>4</b> 核心指标 <span class="an-pill">只读</span> <span class="fold">▲</span></h3>
+        <div class="an-body an-kpi" id="kpi"></div>
+      </div>
+
+      <div class="an-group closed"><h3><b>5</b> 调度与构筑边际 <span class="fold">▼</span></h3></div>
+      <div class="an-group closed"><h3><b>6</b> 可变过牌速度 <span class="fold">▼</span></h3></div>
+      <div class="an-group closed"><h3><b>7</b> 检索 <span class="fold">▼</span></h3></div>
+      <div class="an-group closed"><h3><b>8</b> 多路线 <span class="fold">▼</span></h3></div>
+
+      <div class="an-group an-persist"><button class="btn" type="button">参数恢复默认</button><span class="an-hint">参数随计算写入 analysis_states，重开恢复。</span></div>
+    </div>
+    <div class="an-param-status">已计算 · 先手 · S4=80.62% · 期望 2.52 回合</div>
+  </aside>
+
+  <main class="an-chart-panel">
+    <div class="an-chart-head"><div><span class="an-eyebrow">图表</span><h2>卡组数据分析</h2></div><div class="an-chart-actions"><span>12 张</span><button class="btn" type="button">重算</button></div></div>
+    <div class="an-chart-grid" id="grid"></div>
+  
+    <div class="an-overlay" id="anOverlay">
+      <div class="an-overlay-head">
+        <div><span class="an-eyebrow">图表放大</span><h3>S_t · 累计达标概率</h3><p>F12/F8 · 竖线 t*，交点标当前读数</p></div>
+        <button class="an-overlay-min" title="复原">−</button>
+      </div>
+      <div class="an-overlay-chart" id="ov"></div>
+    </div>
+</main>
+
+</div>
+<script>
+// 左栏目标牌（假数据）
+const deckCards=[["喀秋莎火箭炮",3,1,"on"],["T-34 1941 型",4,1,"on"],["伊尔-2M3",2,1,"on"],["波波沙 41",4,0],["第 39 近卫步兵师",2,0],["SU-76M",3,0],["雅克-9",2,0],["近卫迫击炮团",2,0]];
+const dl=document.getElementById("deckList");
+for(const [name,cnt,on] of deckCards){
+  const b=document.createElement("div");b.className="an-card"+(on?" on":"");
+  b.innerHTML='<img src="" style="width:30px;height:42px"><div class="an-card-info"><b>'+name+'</b><i>费用 — · ×'+cnt+'</i></div>'+(on?'<em class="an-target">y='+cnt+'</em>':"");
+  dl.appendChild(b);
+}
+// KPI 单列（中文（参数名））
+const kpiSec=(t,rows)=>'<div class="an-kpi-sec">'+t+'</div>'+rows.map(r=>'<div class="an-kpi-item"><span>'+r[0]+'<i>（'+r[1]+'）</i></span><b'+(r[2]?' class="'+r[2]+'"':"")+'>'+r[3]+'</b></div>').join("");
+document.getElementById("kpi").innerHTML=
+  kpiSec("核心（当前口径：先手）",[
+    ["关键回合达标率","S_t*",null,"80.62%"],["当前回合达标率","S_t",null,"63.40%"],["期望完成回合","E[D]",null,"2.52"],
+    ["未达标率","1−S_t*","dn","19.38%"],["分位回合","t_q",null,"5"],["尾部条件期望","CTE_q",null,"6.83"]])+
+  kpiSec("分布与分位",[
+    ["达标过半回合","t50",null,"4"],["70% 达标回合","t70",null,"5"],["90% 达标回合","t90",null,"7"],
+    ["恰好达标峰值回合","argmax f_t",null,"4"],["条件风险率（t* 处）","h_t*",null,"35.21%"],["最晚可完成回合","Z_D",null,"12"]])+
+  kpiSec("效率与成本",[
+    ["抽牌效率","η_D",null,"0.84"],["归一化抽牌效率","η_Z*",null,"0.71"],["净过滤成本","C_b",null,"0.41"],
+    ["物理过滤成本","C_b^phys",null,"0.52"],["物理期望回合","E[Z_phys]",null,"5.37"],["调度弃牌数","E[d]",null,"1.13"]])+
+  kpiSec("离散度",[
+    ["回合标准差","σ_D",null,"1.71"],["离散系数","CV_D",null,"0.68"]])+
+  kpiSec("边际与对比",[
+    ["先后手期望差（先−后）","ΔE[D]","up","+0.31"],["最优换牌收益","ΔE[D]","up","−0.18"],["压缩 1 张非目标","ΔE[D]","up","−0.09"],
+    ["最大瓶颈","β_max","dn","41.67%"],["旧策略期望差","G_old","dn","+0.44"],["目标占比","Y/M",null,"23.08%"],
+    ["起手最概形概率","max A_k",null,"9.84%"]]);
+
+// 右侧图卡（手绘简化 SVG；第一张带 t* 交点标签）
+function line(x0,y0,x1,y1,cls){return '<line x1="'+x0+'" y1="'+y0+'" x2="'+x1+'" y2="'+y1+'" class="'+cls+'"/>'}
+function axis(w,h,pad){let s="";for(let i=0;i<=4;i++){const yy=pad.t+(h-pad.t-pad.b)*i/4;s+=line(pad.l,yy,w-pad.r,yy,"chart-grid")}return s+line(pad.l,h-pad.b,w-pad.r,h-pad.b,"chart-axisline")}
+function stChart(w,h,tstarPct,label){
+  const pad={l:34,r:12,t:14,b:24},iw=w-pad.l-pad.r,ih=h-pad.t-pad.b;
+  const pts=[[1,0.12],[2,0.28],[3,0.52],[4,0.806],[5,0.88],[6,0.93],[7,0.96],[8,0.975],[9,0.985],[10,0.99],[11,0.995],[12,1]];
+  const sx=v=>pad.l+v/12*iw, sy=v=>pad.t+ih-v*ih;
+  let s='<svg viewBox="0 0 '+w+" "+h+'">'+axis(w,h,pad);
+  for(let t=1;t<=12;t+=2)s+='<text class="chart-tick" x="'+(sx(t)-4)+'" y="'+(h-8)+'">'+t+"</text>";
+  s+='<text class="chart-axis" x="'+(w/2-14)+'" y="'+(h-(-2))+'">回合 t</text>';
+  const d=pts.map((p,i)=>(i?"L":"M")+sx(p[0]).toFixed(1)+" "+sy(p[1]).toFixed(1)).join(" ");
+  s+='<path d="'+d+'" class="chart-line" stroke="#A8813A"/>';
+  const tx=sx(4),ty=sy(0.806);
+  s+=line(tx,pad.t,tx,h-pad.b,"chart-tstar")+'<circle cx="'+tx+'" cy="'+ty+'" r="3" class="chart-dot"/>';
+  s+='<text class="chart-tstar-label" x="'+(tx+6)+'" y="'+(ty-8)+'">t*='+4+" · S="+label+"</text>";
+  s+='<text class="chart-axis" x="4" y="'+(pad.t+4)+'" transform="rotate(-90 12 '+(pad.t+ih/2)+')">S_t</text></svg>';
+  return s;
+}
+function barChart(items,w,h){
+  const pad={l:30,r:8,t:12,b:22},iw=w-pad.l-pad.r,ih=h-pad.t-pad.b,mx=Math.max(...items.map(d=>d[1]));
+  let s='<svg viewBox="0 0 '+w+" "+h+'">'+axis(w,h,pad);
+  items.forEach((it,i)=>{
+    const bw=iw/items.length*0.55,x=pad.l+iw*(i+0.5)/items.length-bw/2,vh=it[1]/mx*ih;
+    s+='<rect class="chart-bar" x="'+x.toFixed(1)+'" y="'+(pad.t+ih-vh).toFixed(1)+'" width="'+bw.toFixed(1)+'" height="'+vh.toFixed(1)+'" rx="2"/>';
+    s+='<text class="chart-tick" x="'+(x+bw/2-5)+'" y="'+(h-7)+'">'+it[0]+"</text>";
+  });
+  return s+"</svg>";
+}
+const grid=document.getElementById("grid");
+const charts=[
+  ["S_t · 累计达标概率","F12/F8 · 竖线 t*，交点标当前读数",stChart(430,190,4,"80.6%")],
+  ["f_t · 恰好达标概率","F12 · 每回合增量",barChart([["1",12],["2",16],["3",24],["4",29],["5",7],["6",5]],430,190)],
+  ["h_t · 条件达标率","F23 · 风险率",stChart(430,190,4,"35.2%")],
+  ["R_t · 条件剩余回合","F24 · 已拖到 t 的平均剩余",stChart(430,190,4,"1.4")],
+  ["分位 / 尾部 CTE","F19/F25 · q=0.90 · t_q=5",barChart([["t_q",5],["t50",4],["t70",5],["t90",7],["CTE",7]],430,190)],
+  ["瓶颈 β_i","F29 · 哪类牌拖慢达标",barChart([["喀秋莎",0.42],["T-34",0.31],["伊尔-2",0.27]],430,190)],
+  ["调度策略 G_π","F27 · 相对当前规则的期望差",barChart([["不调度",0.31],["旧·全留",0.44],["新·留 c",0]],430,190)],
+  ["换牌 / 压缩边际","F28 · 正=期望回合减少",barChart([["换入1",-0.22],["换入2",-0.18],["换入3",-0.05],["压缩",-0.09]],430,190)],
+  ["起手分布 A_k","F1–F3 · 概率最高的 8 个 k 向量",barChart([["(2,1,1)",10],["(1,2,1)",9.8],["(1,1,2)",9.5],["(3,1,0)",8.9],["(0,2,2)",8.4],["(2,2,0)",8.1],["(4,0,0)",7.6],["(1,3,0)",7.2]],430,190)],
+  ["检索前后对比","F35 · 未启用",'<div class="an-hint" style="padding:40px 8px;text-align:center">在参数第 7 节开启检索后显示</div>'],
+  ["多路线并集","F36 · 未启用",'<div class="an-hint" style="padding:40px 8px;text-align:center">在参数第 8 节开启多路线后显示</div>'],
+  ["物理 / 归一化效率","F14/F17/F18 · 越高越好",barChart([["η_D",0.84],["η_Z*",0.71],["1/(1+Cb)",0.59],["1/(1+Cb Phys)",0.48]],430,190)],
+];
+for(const [title,sub,svg] of charts){
+  const card=document.createElement("div");card.className="an-chart-card";
+  card.innerHTML='<button class="an-chart-zoom" title="放大">＋</button><div class="an-chart-title">'+title+'</div><div class="an-chart-sub">'+sub+'</div><div class="an-chart-svg">'+svg+"</div>";
+  grid.appendChild(card);
+}
+</script>
+<script>
+document.getElementById("ov").innerHTML = document.querySelectorAll(".an-chart-svg")[0].innerHTML;
+document.querySelectorAll(".an-overlay")[0].hidden = false;
+</script>
+</body>
+</html>

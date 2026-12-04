@@ -18,7 +18,7 @@ await send("Page.navigate",{url:"http://127.0.0.1:8787/#/analysis"});await sleep
 await evl("document.querySelector('#anEmptyImport').click()");await sleep(700);
 const modal=await evl("({open:!!document.querySelector('.an-import-modal'),rows:document.querySelectorAll('.an-import-row').length})");
 check("空态从卡组库导入弹窗", modal.open&&modal.rows>=1, modal);
-await evl("(()=>{const r=[...document.querySelectorAll('.an-import-row')].find(x=>x.textContent.includes('P6'));if(r)r.click();return 1;})()");await sleep(3000);
+await evl("(()=>{const r=document.querySelector('.an-import-row');if(r)r.click();return !!r;})()");await sleep(3000);
 const q=await evl("({q:!!document.querySelector('[data-param=q]'),ftLine:document.querySelectorAll('#anChartGrid [data-chart=ft] .chart-tstar').length,groups:document.querySelectorAll('#anParams .an-group').length,kpi:document.querySelectorAll('#anKpi .an-kpi-item').length})");
 check("导入后 q 参数与 f_t 竖线存在", q.q&&q.ftLine>=1&&q.groups>=8, q);
 const shot=await send("Page.captureScreenshot",{format:"png"});writeFileSync(join(process.cwd(),"design","app-shots","52-analysis.png"),Buffer.from(shot.data,"base64"));
