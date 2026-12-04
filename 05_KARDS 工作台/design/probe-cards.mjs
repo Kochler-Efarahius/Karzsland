@@ -106,8 +106,9 @@ check("同板去重提示", toast2.indexOf("去重跳过 3 张") >= 0, toast2);
 
 await ev("document.querySelector('#modeSeg .segbtn[data-value=\"diy\"]').click()");
 await sleep(800);
-const diy = await ev("return { title: document.querySelector('.cards-empty .e-title') ? document.querySelector('.cards-empty .e-title').textContent : '', desc: document.querySelector('.cards-empty .e-desc') ? document.querySelector('.cards-empty .e-desc').textContent : '' }");
-check("DIY 模式空态引导", diy.title.indexOf("DIY") >= 0 && diy.desc.length > 0, diy);
+const diy = await ev("return { cards: document.querySelectorAll('.cc').length, hidden: document.querySelector('#cardsEmpty').hidden, title: document.querySelector('.cards-empty .e-title') ? document.querySelector('.cards-empty .e-title').textContent : '', desc: document.querySelector('.cards-empty .e-desc') ? document.querySelector('.cards-empty .e-desc').textContent : '' }");
+// 库里已有 DIY 卡时空态应隐藏；完全没有 DIY 卡时才要求引导文案
+check("DIY 模式空态引导", (diy.cards > 0 && diy.hidden) || (diy.title.indexOf("DIY") >= 0 && diy.desc.length > 0), diy);
 await shot("21-cards-diy-empty");
 
 await ev("document.querySelector('#modeSeg .segbtn[data-value=\"official\"]').click()");

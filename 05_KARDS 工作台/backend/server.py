@@ -79,8 +79,11 @@ def log_line(message):
     try:
         with _LOG_LOCK:
             loc.SERVER_LOG.parent.mkdir(parents=True, exist_ok=True)
-            if loc.SERVER_LOG.exists() and loc.SERVER_LOG.stat().st_size > 2 * 1024 * 1024:
-                loc.SERVER_LOG.unlink()
+            if loc.SERVER_LOG.exists() and loc.SERVER_LOG.stat().st_size > 5 * 1024 * 1024:
+                rotated = loc.SERVER_LOG.with_name(loc.SERVER_LOG.name + ".1")
+                if rotated.exists():
+                    rotated.unlink()
+                loc.SERVER_LOG.rename(rotated)
             with open(loc.SERVER_LOG, "a", encoding="utf-8") as fh:
                 fh.write(datetime.now().strftime("%Y-%m-%d %H:%M:%S ") + message + "\n")
     except OSError:

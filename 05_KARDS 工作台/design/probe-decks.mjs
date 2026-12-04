@@ -28,6 +28,9 @@ await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, dev
 await send('Page.navigate', { url: 'http://127.0.0.1:8787/#/decks' });
 await sleep(1800);
 console.log('A empty:', JSON.stringify(await evl("({ tiles: document.querySelectorAll('.deck-tile').length, empty: document.querySelector('.e-title')?.textContent })")));
+// 快照：本次运行开始前已存在的卡组 id 与高亮态，清理时只动差集，绝不动用户数据
+const beforeIds = await evl("fetch('/api/decks').then(r=>r.json()).then(d=>d.items.map(x=>x.id))");
+const beforeHl = await evl("fetch('/api/decks').then(r=>r.json()).then(d=>d.items.map(x=>({id:x.id,h:x.highlighted})))");
 await evl("document.querySelector('#btnNewDeck').click()"); await sleep(1300);
 console.log('B new:', JSON.stringify(await evl("({ cells: document.querySelectorAll('.dn-nation').length, disabled: [...document.querySelectorAll('.dn-nation')].filter(e=>e.disabled).length, create: document.querySelector('#dnCreate').disabled })")));
 await shot('38-deck-new-initial');
@@ -69,10 +72,20 @@ await evl("(()=>{const t=document.querySelector('.import-textarea'); t.value='" 
 await evl("document.querySelector('.modal-foot .btn.primary').click()"); await sleep(1800);
 console.log('O import result:', JSON.stringify(await evl("({ hash: location.hash, title: document.querySelector('.dp-title')?.textContent, body: document.body.innerText.slice(0,60) })")));
 await shot('41-import-success');
-// cleanup: delete all decks via API
-const ids = await evl("fetch('/api/decks').then(r=>r.json()).then(d=>d.items.map(x=>x.id))");
-for (const did of ids) { await evl("fetch('/api/decks/' + '" + did + "', {method:'DELETE'}).then(r=>r.status)"); }
-console.log('P cleanup ids:', ids.length);
+// cleanup: 删除本次新建/导入/克隆的卡组（快照差集），并把被动过的高亮恢复原值
+const afterIds = await evl("fetch('/api/decks').then(r=>r.json()).then(d=>d.items.map(x=>x.id))");
+const beforeSet = {}; for (const id of beforeIds) beforeSet[id] = 1;
+const created = afterIds.filter(id => !beforeSet[id]);
+for (const did of created) { await evl("fetch('/api/decks/' + '" + did + "', {method:'DELETE'}).then(r=>r.status)"); }
+let hlFixed = 0;
+for (const d of beforeHl) {
+  const now = await evl("fetch('/api/decks/' + '" + d.id + "').then(r=>r.json()).then(x=>x.highlighted).catch(()=>null)");
+  if (now !== null && !!now !== !!d.h) {
+    await evl("fetch('/api/decks/' + '" + d.id + "', {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({highlighted:" + (d.h ? "true" : "false") + "})}).then(r=>r.status)");
+    hlFixed++;
+  }
+}
+console.log('P cleanup created:', created.length, 'highlight-restored:', hlFixed);
 console.log(problems.length ? 'PROBLEMS:\n' + problems.join('\n') : 'no console errors');
 console.log('shots:', shots.join(','));
 ws.close(); child.kill(); process.exit(0);

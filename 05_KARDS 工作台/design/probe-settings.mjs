@@ -15,6 +15,8 @@ const evl=async(expression)=>{const r=await send("Runtime.evaluate",{expression,
 const check=(n,ok,x)=>results.push((ok?"PASS ":"FAIL ")+n+" :: "+JSON.stringify(x));
 await send("Page.enable");await send("Runtime.enable");await send("Emulation.setDeviceMetricsOverride",{width:1440,height:900,deviceScaleFactor:1,mobile:false});
 await send("Page.navigate",{url:"http://127.0.0.1:8787/#/settings"});await sleep(2200);
+// 快照：本探针会改主题/快捷栏/导出默认/上限，结束时恢复，避免污染真实 user.db
+const settingsBefore = await evl("fetch('/api/settings').then(r=>r.json()).then(d=>d.settings)");
 const base=await evl("({page:!!document.querySelector('.settings-page'),cards:document.querySelectorAll('.settings-grid .set-card').length,themes:document.querySelectorAll('.set-theme').length,stats:document.querySelectorAll('.set-stat-grid [data-stat]').length,backups:document.querySelectorAll('.set-backup-row').length,ver:document.querySelector('.set-about b')?.textContent})");
 check("P8 设置页六张卡片", base.page&&base.cards===6, base);
 check("主题 12 套 / 顶栏统计 4 项 / 备份列表", base.themes===12&&base.stats===4&&base.backups>=1, base);
@@ -43,6 +45,11 @@ await evl("document.querySelector('#setTrash').click()");await sleep(600);
 const trash=await evl("({open:!!document.querySelector('.modal'),text:document.querySelector('.modal-body')?.textContent})");
 check("回收站弹窗", trash.open, {open:trash.open});
 await evl("document.querySelector('.modal .iconbtn').click()");await sleep(300);
+// restore: 设置恢复快照（快照在 node 侧，经 base64 传进页面表达式）
+const b64 = Buffer.from(encodeURIComponent(JSON.stringify(settingsBefore)), "utf8").toString("base64");
+const restored = await evl("fetch('/api/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:decodeURIComponent(atob('" + b64 + "'))}).then(r=>r.status).catch(e=>0)");
+check("设置已恢复快照", restored===200, restored);
+await sleep(500);
 const shot=await send("Page.captureScreenshot",{format:"png"});writeFileSync(join(process.cwd(),"design","app-shots","54-settings.png"),Buffer.from(shot.data,"base64"));
 console.log(results.join("\n"));console.log("summary: "+results.filter(x=>x.startsWith("PASS")).length+"/"+results.length);
 console.log(problems.length?"PROBLEMS:\n"+problems.join("\n"):"no console errors");

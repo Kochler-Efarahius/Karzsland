@@ -66,5 +66,8 @@ check("刷新后对象完整恢复", reloaded.notes===2&&reloaded.links===1&&rel
 await send("Page.captureScreenshot",{format:"png"}).then(r=>writeFileSync(join(process.cwd(),"design","app-shots","48-board.png"),Buffer.from(r.data,"base64")));
 console.log(results.join("\n"));console.log("summary: "+results.filter(x=>x.startsWith("PASS")).length+"/"+results.length);
 console.log(problems.length?"PROBLEMS:\n"+problems.join("\n"):"no console errors");
-// cleanup current board via API; leave all others for final cleanup
+// cleanup: 删掉本次新建的白板并彻底清除，不动用户已有白板
+const delB = await evl("fetch('/api/boards/' + window.__kzBoard.boardId, {method:'DELETE'}).then(r=>r.status).catch(e=>0)");
+await evl("fetch('/api/trash/purge',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'board',id:window.__kzBoard.boardId})})");
+console.log("cleanup board:", delB);
 ws.close();child.kill();process.exit(results.some(x=>x.startsWith("FAIL"))?1:0);

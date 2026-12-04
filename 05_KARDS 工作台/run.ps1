@@ -44,6 +44,24 @@ if (Test-Health $base) {
   exit 0
 }
 
+# Startup baseline check (T13/A4): tools/verify.py data layer (--skip-tests, fast).
+# Warn only, never block the app from starting.
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
+$devDir = Get-ChildItem (Split-Path $root -Parent) -Directory | Where-Object { $_.Name -like "07_*" } | Select-Object -First 1
+if ($devDir) {
+  $verify = Join-Path $devDir.FullName "tools\verify.py"
+  if (Test-Path $verify) {
+    Write-Host "Running baseline check (verify.py --skip-tests) ..."
+    $vout = & $py $verify --skip-tests 2>&1
+    if ($LASTEXITCODE -eq 0) {
+      Write-Host "verify OK:" ($vout | Select-Object -Last 2 | ForEach-Object { $_.ToString() })
+    } else {
+      Write-Host "VERIFY WARNING: baseline check failed (exit $LASTEXITCODE); starting anyway." -ForegroundColor Yellow
+      $vout | Select-Object -Last 8 | ForEach-Object { Write-Host ("  | " + $_.ToString()) }
+    }
+  }
+}
+
 if (Test-Path $runtime) { Remove-Item $runtime -Force -ErrorAction SilentlyContinue }
 $proc = Start-Process -FilePath $py -ArgumentList ('"' + $server + '" --port ' + $Port) -PassThru -WindowStyle Hidden
 

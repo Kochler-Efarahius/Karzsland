@@ -15,8 +15,19 @@ const evl=async(expression)=>{const r=await send("Runtime.evaluate",{expression,
 const check=(n,ok,x)=>results.push((ok?"PASS ":"FAIL ")+n+" :: "+JSON.stringify(x));
 await send("Page.enable");await send("Runtime.enable");await send("Emulation.setDeviceMetricsOverride",{width:1440,height:900,deviceScaleFactor:1,mobile:false});
 await send("Page.navigate",{url:"http://127.0.0.1:8787/#/decks"});await sleep(1800);
-await evl("(()=>{const t=[...document.querySelectorAll('.deck-tile')].find(x=>x.textContent.includes('P6')); if(t)t.click(); return !!t;})()");await sleep(600);
+// 自备卡组：找不到历史「P6」卡组就自建演示卡组（复制若干官方卡），finally 里删除，不依赖用户数据
+const demo=await evl("(async()=>{const t=[...document.querySelectorAll('.deck-tile')].find(x=>x.textContent.includes('P6')); if(t){t.click(); return {made:false};} const r=await fetch('/api/decks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:'official',mainNation:'04苏联',allyNation:'05美国'})}).then(x=>x.json()); const items=(await fetch('/api/decks').then(x=>x.json())).items; const src=items.find(x=>x.id!==r.id); const d=src?await fetch('/api/decks/'+src.id).then(x=>x.json()):{cards:[]}; const ids=(d.cards||[]).slice(0,6).map(c=>c.cardId); for(const cid of ids){ await fetch('/api/decks/'+r.id+'/cards',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({cardId:cid,count:2})}); } return {made:true,id:r.id,cards:ids.length};})()");
+await sleep(900);
+if (demo.made) {
+  // 创建是走 API 的，当前列表 DOM 是旧的：绕行首页强制重渲染列表
+  await evl("location.hash='#/home'; 1"); await sleep(800);
+  await evl("location.hash='#/decks'; 1"); await sleep(1500);
+  await evl("(()=>{const t=[...document.querySelectorAll('.deck-tile')].find(x=>x.dataset.id==='"+demo.id+"'); if(t)t.click(); return !!t;})()"); await sleep(700);
+}
+try {
 await evl("document.querySelector('.dp-data').click()"); await sleep(3500);
+// 目标牌：页面会自动预选一部分；只补点未选中的，直到选中数 ≥2，避免把预选点反
+await evl("(()=>{const chips=[...document.querySelectorAll('.an-card')]; let on=chips.filter(c=>c.classList.contains('on')).length; for(const c of chips){ if(on>=2)break; if(!c.classList.contains('on')){c.click(); on++;} } return on;})()"); await sleep(2500);
 const pageState=await evl("({analysis:!!document.querySelector('.analysis-page'),groups:document.querySelectorAll('#anParams .an-group h3').length,deck:document.querySelector('#anDeckName')?.textContent,targets:document.querySelectorAll('.an-card.on').length,cards:document.querySelectorAll('#anChartGrid .an-chart-card').length,kpi:document.querySelectorAll('#anKpi .an-kpi-item').length,tstar:document.querySelectorAll('.chart-tstar').length,status:document.querySelector('#anStatus')?.textContent})");
 check("P6 页面加载", pageState.analysis&&pageState.deck&&pageState.targets>=1, pageState);
 check("参数 1–8 节与图表", pageState.groups===8&&pageState.cards===12, pageState);
@@ -31,6 +42,9 @@ const after=await evl("({tstar:document.querySelectorAll('#anOverlay .chart-tsta
 check("放大后改 t* 重算", after.tstar>=1, after);
 await evl("document.querySelector('#anOverlayClose').click()");await sleep(300);
 const shot=await send("Page.captureScreenshot",{format:"png"});writeFileSync(join(process.cwd(),"design","app-shots","52-analysis.png"),Buffer.from(shot.data,"base64"));
+} finally {
+if (demo.made) { await evl("fetch('/api/decks/' + '"+demo.id+"', {method:'DELETE'}).then(r=>r.status).catch(e=>0)"); console.log("cleanup demo deck:", demo.id); }
+}
 console.log(results.join("\n"));console.log("summary: "+results.filter(x=>x.startsWith("PASS")).length+"/"+results.length);
 console.log(problems.length?"PROBLEMS:\n"+problems.join("\n"):"no console errors");
 ws.close();child.kill();process.exit(results.some(x=>x.startsWith("FAIL"))?1:0);
