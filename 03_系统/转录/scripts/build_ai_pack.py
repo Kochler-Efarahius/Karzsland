@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """build_ai_pack.py —— 生成 00_AI速读：cards.index/text/relations/schema/counts/keywords/tags/paths。"""
-import json, os, sys
+import json, os, re, sys
 from collections import Counter
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from paths import AI, EXPORT
@@ -96,6 +96,98 @@ def main():
     json.dump({"cards": len(cards), "relations": len(rel), "hqs": len(hqs), "diy_hqs": len(diy_hqs), "categories": dict(counts),
                "nations": dict(nations), "official_version": "v54", "diy_cards": len(diy)}, open(os.path.join(AI, "counts.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     json.dump(dict(sorted(kws.items(), key=lambda x: -x[1])), open(os.path.join(AI, "keywords.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    # AI_START_HERE.md 也由本脚本生成（T08 收口，2026-12-04 起不再手改）。
+    # 要改内容就改这里的模板；数字用实际数据插值，避免口径漂移。
+    ai_template = """# AI_START_HERE
+
+> 本库的 AI 入口。任何任务先读本文件，再按需读 00_AI速读 的其他文件；不要先全库扫描。
+
+## 数据版本
+
+- 官方卡：@@CARDS@@ 张（官方 @@OFFICIAL@@、老兵 @@VETERAN@@、衍生物 @@DERIV@@）。
+- 总部：@@HQ@@ 个，独立计数；不写入 %% 代码。
+- 官方版本口径：文本/数据 = karsenal v54；卡图以官方 v54/zh-Hans 为主，其中 155 张为官方 v53/zh-Hans 中文卡面（2026-11-28 换入，见 `01_卡牌数据库/官方卡图报告.md`）。
+- 全部描述中文；卡名可含型号/英文缩写。
+- DIY 单独一套，不在这 @@CARDS@@ 张里。
+
+## 读取顺序
+
+1. 本文件。
+2. 00_AI速读/counts.json（总量/分类/国家）。
+3. 00_AI速读/schema.json（字段/枚举/命名）。
+4. 00_AI速读/cards.index.jsonl（一行一卡，定位用）。
+5. 00_AI速读/cards.text.jsonl（正文检索用）。
+6. 00_AI速读/cards.diy.jsonl / cards.diy.text.jsonl（DIY 卡，单独一套，来自工作台 user.db，条数随用户增减）。
+7. 00_AI速读/relations.jsonl（从属/衍生关系）。
+8. 00_AI速读/hqs.json（@@HQ@@ 个总部；HQ 不进 @@CARDS@@ 和 %% 代码）。
+9. 00_AI速读/deck-rules.json（40 张、盟国、同名、HQ 规则）。
+10. 00_AI速读/tags.json（触发/效果/目标定义与计数）。
+11. 00_AI速读/diy_hqs.json（DIY HQ；接口见 hq.py）。
+12. 需要精确正文/图片时，再打开 cards.index 里的 path 对应 md。
+
+## 不要做
+
+- 不要 cat 整个 01_卡牌数据库 或 02_卡牌图片库。
+- 不要先读 cards.jsonl（1.7MB）；先读 index/text。
+- 不要把“令牌”当术语；统一叫“衍生物”。
+- 不要把卡片“官方名”当别名；UN 御蔵号已纠正为 IJN 御藏号，不保留。
+- 不要把衍生物算进可构筑卡；是否可构筑字段为准。
+- 不要修改本目录；由 build_ai_pack.py 生成。
+
+## 常用查询
+
+按名字定位：
+
+    rg '"name":"M10 狼獾"' 00_AI速读/cards.index.jsonl
+
+按类别：
+
+    rg '"category":"衍生物"' 00_AI速读/cards.index.jsonl
+
+按国家 + 费用：
+
+    rg '"nation":"04苏联","cost":2' 00_AI速读/cards.index.jsonl
+
+按正文：
+
+    rg '抽 2 张反制' 00_AI速读/cards.text.jsonl
+
+按导入码：
+
+    rg '"importCode":"dt"' 00_AI速读/cards.index.jsonl
+
+按关系：
+
+    rg '"source":"outrage"' 00_AI速读/relations.jsonl
+
+用 Python 过滤：
+
+    import json
+    rows=[json.loads(x) for x in open('00_AI速读/cards.index.jsonl',encoding='utf-8')]
+    out=[r for r in rows if r['nation']=='04苏联' and r['cost']<=2 and r['playable']]
+
+## 字段约定
+
+- id：官方ID；DIY 用 DIY- 前缀（cards.diy.jsonl，importCode 为 DIY 自己的 16 位发号，不适用官方 2 字符规则）。
+- category：官方/老兵/衍生物/DIY。
+- variant：无/老兵。
+- playable：是否可构筑；衍生物为 false。
+- pool：活跃/预备/衍生/中立/DIY；只在 04_导出/cards.jsonl，cards.index.jsonl 里没有。
+- importCode：可构筑卡 2 字符；衍生物不占卡组代码（实际 84/85 张衍生物为 2 字符，1 张为 1 字符）。
+- relations：source→target，type=衍生物/老兵/衍生。
+- HQ：@@HQ@@ 个，独立 hqs.json；HQ 可选，文本卡表 HQ 行不写入 %% 代码。
+- tags：triggers/effects/targets/tagSource（tagSource 只在 04_导出/cards.jsonl，值为“规则”）；每卡至少一个“其他”兜底；自动标签可人工覆盖。
+
+## 备注
+
+- 04_导出/cards.jsonl 是完整导出；00_AI速读 是给 AI 的轻量索引。
+- 需要写代码/软件时，接口与字段见 00_AI速读/schema.json 和 05_KARDS 工作台/README.md。
+"""
+    ai_vals = {"CARDS": len(cards), "OFFICIAL": counts.get("官方", 0), "VETERAN": counts.get("老兵", 0),
+               "DERIV": counts.get("衍生物", 0), "HQ": len(hqs), "DIY": len(diy)}
+    ai_template = re.sub(r"@@(\w+)@@", lambda m: str(ai_vals[m.group(1)]), ai_template)
+    with open(os.path.join(AI, "AI_START_HERE.md"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(ai_template)
     tags_path = os.path.join(EXPORT, "..", "03_系统", "数据", "tags.json")
     tags_path = os.path.abspath(tags_path)
     if os.path.exists(tags_path):
