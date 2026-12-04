@@ -47,6 +47,9 @@ def main():
     diy_hq_path = os.path.abspath(diy_hq_path)
     diy_hqs = json.load(open(diy_hq_path, encoding="utf-8"))["hqs"] if os.path.exists(diy_hq_path) else []
     nations = Counter(c["nation"] for c in cards)
+    # official_version 指「文本/数据」的 karsenal 版本（v54），不代表卡图版本：
+    # 卡图以 v54/zh-Hans 为主，其中 155 张为 v53/zh-Hans 中文卡面（2026-11-28 换入，
+    # 见 01_卡牌数据库/官方卡图报告.md）。
     schema = {
         "version": 1, "language": "zh-Hans", "official_version": "v54",
         "card_fields": ["id", "name", "nation", "cost", "type", "category", "variant", "playable",
