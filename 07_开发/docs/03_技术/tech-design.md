@@ -1,6 +1,6 @@
 # 技术设计 · 卡兹大陆
 
-> 最后核对：2026-11-30　对象：`05_KARDS 工作台`（v0.5.0 / P8）
+> 最后核对：2026-12-04　对象：`05_KARDS 工作台`（v0.6.0 / P9）
 > 目的：让接手的 AI 知道**东西在哪、怎么串起来、哪里不能碰**；实现细节以代码为准，本文只写结构性事实。
 
 ## 1. 分层与数据流
@@ -36,7 +36,7 @@
 | 启动 | `run.ps1` 起进程 → 轮询 `data/runtime.json` → 用 Edge `--app` 打开；已有实例则复用 | `run.ps1` |
 | 日志 | `data/server.log`（只追加，无轮转） | `locations.py:26`、`server.py:77` |
 | 用户库 | `data/user.db`；每日首次启动自动备份，保留 7 份；手动备份另 7 份 | `store.py:314-350`、`maintenance.py` |
-| 版本号 | `APP = {"name":"卡兹大陆","version":"0.5.0","stage":"P8"}`，`/api/health` 回显 | `server.py:33` |
+| 版本号 | `APP = {"name":"卡兹大陆","version":"0.6.0","stage":"P9"}`，`/api/health` 回显 | `server.py:33` |
 
 ## 3. 后端模块
 

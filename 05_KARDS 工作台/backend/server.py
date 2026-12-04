@@ -31,7 +31,7 @@ import packs
 import settings as settings_mod
 import store
 
-APP = {"name": "卡兹大陆", "version": "0.5.0", "stage": "P8"}
+APP = {"name": "卡兹大陆", "version": "0.6.0", "stage": "P9"}
 DEFAULT_PORT = 8787
 PORT_TRIES = 20
 MAX_BODY = 8 * 1024 * 1024

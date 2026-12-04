@@ -1,6 +1,6 @@
 # 产品规格 · 卡兹大陆（05_KARDS 工作台）
 
-> 最后核对：2026-11-30　版本：v0.5.0 / P8　依据：`05_KARDS 工作台/README.md`、`backend/server.py:33`、实机 `/api/health`
+> 最后核对：2026-12-04　版本：v0.6.0 / P9　依据：`05_KARDS 工作台/README.md`、`backend/server.py:33`、实机 `/api/health`（P9 变化：方案 A 加固收版 + DIY 完整复刻，见 `design/P9验收报告.md`）
 > 本文只写**已经能用**的东西；没做的都在 `docs/04_计划/plan.md` 的「未开始 / 待定」里。
 
 ## 1. 一句话
