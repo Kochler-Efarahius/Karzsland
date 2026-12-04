@@ -214,7 +214,7 @@ function renderParams() {
   const p = state.params;
   if (!p) { refs.params.innerHTML = '<div class="an-hint">未导入卡组</div>'; return; }
   const num = (label, key, step = 1, min = 0, max = 99) => '<label class="an-field">' + label + '<input type="number" data-param="' + key + '" value="' + p[key] + '" min="' + min + '" max="' + max + '" step="' + step + '"></label>';
-  const isOpen = (g) => !state.collapsed.has(g);
+  const isOpen = (g) => !state.collapsed.has(String(g));
   const fold = (g) => '<span class="fold">' + (isOpen(g) ? "▲" : "▼") + '</span>';
   const group = (g, title, extra, body) =>
     '<div class="an-group' + (isOpen(g) ? "" : " closed") + '" data-group="' + g + '">' +
