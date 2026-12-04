@@ -39,6 +39,25 @@ def main():
     with open(os.path.join(AI, "relations.jsonl"), "w", encoding="utf-8") as f:
         for x in rel:
             f.write(json.dumps(x, ensure_ascii=False) + "\n")
+    # DIY 单独一套：来自 04_导出/cards_diy.jsonl（export_diy.py 产物），不进 1646
+    diy_path = os.path.join(EXPORT, "cards_diy.jsonl")
+    diy = jl(diy_path) if os.path.exists(diy_path) else []
+    diy_index = []
+    diy_text = []
+    for c in diy:
+        diy_index.append({"id": c["id"], "name": c["name"], "nation": c["nation"], "cost": c["cost"],
+                          "type": c["type"], "category": "DIY", "variant": "无",
+                          "playable": c["playable"], "keywords": c["keywords"], "triggers": c.get("triggers", []),
+                          "effects": c.get("effects", []), "targets": c.get("targets", []),
+                          "importCode": c["importCode"], "image": c.get("image"),
+                          "path": "04_导出/cards_diy.jsonl"})
+        diy_text.append({"id": c["id"], "name": c["name"], "text": c.get("textFlat", "")})
+    with open(os.path.join(AI, "cards.diy.jsonl"), "w", encoding="utf-8") as f:
+        for x in diy_index:
+            f.write(json.dumps(x, ensure_ascii=False) + "\n")
+    with open(os.path.join(AI, "cards.diy.text.jsonl"), "w", encoding="utf-8") as f:
+        for x in diy_text:
+            f.write(json.dumps(x, ensure_ascii=False) + "\n")
     counts = Counter(c["category"] for c in cards)
     hq_path = os.path.join(EXPORT, "..", "03_系统", "数据", "hqs.json")
     hq_path = os.path.abspath(hq_path)
@@ -59,6 +78,12 @@ def main():
         "nations": ["01德国", "02英国", "03日本", "04苏联", "05美国", "06法国", "07意大利",
                     "08波兰", "09芬兰", "10澳新", "11中立"],
         "import_code": "可构筑卡 2 字符；衍生物不占卡组代码（实际 84/85 张衍生物为 2 字符，1 张为 1 字符）",
+        "diy": {
+            "separate": "DIY 单独一套，不进 1646 与官方卡组代码；索引在 cards.diy.jsonl / cards.diy.text.jsonl",
+            "id_prefix": "DIY-",
+            "import_code": "DIY 用自己的 16 位发号（diy_codes.code），不适用官方 2 字符规则",
+            "source": "05_KARDS 工作台/data/user.db（export_diy.py 导出为 04_导出/cards_diy.jsonl）",
+        },
         "relation_types": ["衍生物", "老兵", "衍生"],
         "tag_fields": ["triggers", "effects", "targets", "tagSource"],
         "hq_fields": ["code", "nation", "name", "en", "defense", "image", "is_default", "source", "image_status", "note"],
@@ -69,7 +94,7 @@ def main():
     }
     json.dump(schema, open(os.path.join(AI, "schema.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     json.dump({"cards": len(cards), "relations": len(rel), "hqs": len(hqs), "diy_hqs": len(diy_hqs), "categories": dict(counts),
-               "nations": dict(nations), "official_version": "v54"}, open(os.path.join(AI, "counts.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+               "nations": dict(nations), "official_version": "v54", "diy_cards": len(diy)}, open(os.path.join(AI, "counts.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     json.dump(dict(sorted(kws.items(), key=lambda x: -x[1])), open(os.path.join(AI, "keywords.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     tags_path = os.path.join(EXPORT, "..", "03_系统", "数据", "tags.json")
     tags_path = os.path.abspath(tags_path)

@@ -141,6 +141,24 @@ def check_data():
     for item in mismatch[:5]:
         print("        %s %s" % item)
 
+    # DIY 单独一套（export_diy.py 产物；数据来自工作台 user.db，条数随用户增减，只查结构一致性）
+    diy_exp_path = EXPORT / "cards_diy.jsonl"
+    diy_ai_path = AI / "cards.diy.jsonl"
+    if not diy_exp_path.exists() or not diy_ai_path.exists():
+        record("DIY 索引与导出存在", False, "缺 %s" % (diy_exp_path if not diy_exp_path.exists() else diy_ai_path))
+    else:
+        diy_exp = load_jsonl(diy_exp_path)
+        diy_ai = load_jsonl(diy_ai_path)
+        bad = [r["id"] for r in diy_exp if not str(r.get("id", "")).startswith("DIY-")]
+        nocode = [r["id"] for r in diy_exp if r.get("playable") and not r.get("importCode")]
+        counts_json = json.load(open(AI / "counts.json", encoding="utf-8"))
+        record("cards_diy.jsonl 每行 id 带 DIY- 前缀", not bad, "异常 %d" % len(bad))
+        record("cards_diy.jsonl 可构筑卡均有发号", not nocode, "缺发号 %d" % len(nocode))
+        record("cards.diy.jsonl 与导出行数一致", len(diy_ai) == len(diy_exp),
+               "索引 %d / 导出 %d" % (len(diy_ai), len(diy_exp)))
+        record("counts.json diy_cards 一致", counts_json.get("diy_cards") == len(diy_exp),
+               "counts %s / 导出 %d" % (counts_json.get("diy_cards"), len(diy_exp)))
+
 
 def check_tests():
     print("\n[2/3] 软件层（unittest，cwd=%s）" % WB.name)

@@ -42,6 +42,11 @@
   "11中立"
  ],
  "import_code": "可构筑卡 2 字符；衍生物不占卡组代码（实际 84/85 张衍生物为 2 字符，1 张为 1 字符）",
+ "diy": {
+  "folder": "01_卡牌数据库/DIY",
+  "id_prefix": "DIY-",
+  "not_in_deck_code": true
+ },
  "relation_types": [
   "衍生物",
   "老兵",
@@ -67,10 +72,5 @@
  ],
  "hq_count": 15,
  "diy_hq_count": 0,
- "hq_note": "HQ 可选；不写入 %% 代码；不占 1646",
- "diy": {
-  "folder": "01_卡牌数据库/DIY",
-  "id_prefix": "DIY-",
-  "not_in_deck_code": true
- }
+ "hq_note": "HQ 可选；不写入 %% 代码；不占 1646"
 }
