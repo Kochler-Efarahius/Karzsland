@@ -742,6 +742,11 @@
 .chart-tstar-label{font-size:9px;fill:#B4542E}
 .chart-placeholder{font-size:9px;color:var(--muted);padding:30px 8px;text-align:center;line-height:1.5}
 .an-chart-empty{grid-column:1/-1;padding:60px 12px;text-align:center;font-size:10px;color:var(--muted)}
+.an-empty{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:24px}
+.an-empty-inner{text-align:center;max-width:420px}
+.an-empty-inner h3{font-size:13px;font-weight:700;color:var(--ink);margin-bottom:6px}
+.an-empty-inner p{font-size:10px;color:var(--muted);line-height:1.6;margin-bottom:12px}
+.an-empty[hidden]{display:none}
 /* P7 DIY 编辑器 */
 .diy-page{height:calc(100vh - var(--topbar-h));display:grid;grid-template-columns:300px minmax(0,1fr) 268px;background:var(--bg);overflow:hidden}
 .diy-modes{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:8px 14px 0}

@@ -357,7 +357,7 @@ def compute(deck, params):
     if Y > M:
         M = Y
         warnings.append("目标总张数 Y=%d 超过 M，M 已按 Y 抬升" % Y)
-    if n > 8:
+    elif n > 8:
         warnings.append("目标种类较多（%d 种），计算可能明显变慢" % n)
     x_s = _num(params.get("x_s", 4), 4, 1, M)
     h_s = _num(params.get("h_s", 4), 4, 1, M - 1 if M > 1 else 1)

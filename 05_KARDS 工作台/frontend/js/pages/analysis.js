@@ -21,7 +21,8 @@ const state = {
   overlay: null,
   routeCount: 2,
   collapsed: new Set(),
-  guideOpen: true
+  guideOpen: true,
+  lastWarn: ""
 };
 
 let page = null;
@@ -105,10 +106,11 @@ function toggleTarget(cardId) {
   const idx = state.params.targets.findIndex((t) => t.cardId === cardId);
   if (idx >= 0) state.params.targets.splice(idx, 1);
   else {
-    // 不设硬上限（公式 n 无上界）；种类多时弹窗提示，计算照做
-    if (state.params.targets.length >= 12) toast("目标种类较多，计算可能需要数分钟甚至更久", "warn");
-    else if (state.params.targets.length >= 8) toast("目标种类较多，计算可能明显变慢", "warn");
+    // 不设硬上限（公式 n 无上界）；阈值穿越时提示一次，计算照做
     state.params.targets.push({ cardId, c: 1 });
+    const L = state.params.targets.length;
+    if (L === 13) toast("目标种类较多，计算可能需要数分钟甚至更久", "warn");
+    else if (L === 9) toast("目标种类较多，计算可能明显变慢", "warn");
   }
   state.params.routes = [];
   renderAll();
@@ -129,6 +131,7 @@ function renderAll() {
 
 function renderDeck() {
   if (!refs.deckList) return;
+  const keepDeck = refs.deckList.scrollTop;
   refs.deckList.innerHTML = "";
   if (!state.deck) {
     refs.deckName.textContent = "未导入卡组";
@@ -167,6 +170,7 @@ function renderDeck() {
     if (target) btn.appendChild(el("em", "an-target", "y=" + row.count + " · c=" + target.c));
     refs.deckList.appendChild(btn);
   }
+  refs.deckList.scrollTop = keepDeck;
 }
 
 function targetParamRows() {
@@ -220,6 +224,7 @@ function renderParams() {
     '<div class="an-group' + (isOpen(g) ? "" : " closed") + '" data-group="' + g + '">' +
     '<h3 data-fold="' + g + '"><b>' + g + '</b> ' + title + (extra || "") + fold(g) + '</h3>' +
     '<div class="an-body">' + body + '</div></div>';
+  const keepParams = refs.params.scrollTop;
   refs.params.innerHTML =
     '<div class="an-guide-wrap"><button class="btn an-guide-btn" id="anGuideBtn" type="button">怎么调参数 ▾</button><div class="an-guide" id="anGuide">' + GUIDE_TEXT + '</div></div>' +
     group(1, "模型输入", "",
@@ -237,6 +242,7 @@ function renderParams() {
     group(7, "检索", "", '<label class="an-check"><input type="checkbox" data-param="retrievalEnabled"' + (p.retrievalEnabled ? " checked" : "") + '> 启用单次检索（F35）</label><div class="an-grid2">' + num("检索回合 t_s", "ts", 1, 1, 30) + '<label class="an-field">检索种类 j<select data-param="j">' + p.targets.map((t, i) => '<option value="' + i + '"' + (Number(p.j) === i ? " selected" : "") + '>' + esc((targetById(t.cardId) || {}).card?.name || t.cardId) + '</option>').join("") + '</select></label><div class="an-hint">检索关时图表显示基线；开启后对比检索前后 S_t。</div>') +
     group(8, "多路线", "", '<label class="an-check"><input type="checkbox" data-param="routesEnabled"' + (p.routesEnabled ? " checked" : "") + '> 启用多路线并集（F36）</label><div class="an-grid2"><label class="an-field">路线数<input type="number" id="anRouteCount" min="1" max="6" value="' + state.routeCount + '"></label><span class="an-hint">每条路线按当前目标顺序设置 c</span></div><div id="anRoutes" class="an-routes"></div>') +
     '<div class="an-group an-persist"><button class="btn" id="anReset" type="button">参数恢复默认</button><span class="an-hint">参数随计算写入 analysis_states，重开恢复。</span></div>';
+  refs.params.scrollTop = keepParams;
   refs.kpi = page.querySelector("#anKpi");
   refs.margins = page.querySelector("#anMargins");
   renderGuide();
@@ -263,7 +269,7 @@ function bindTargetEvents() {
       const row = (state.deck.cards || []).find((c) => c.cardId === inp.dataset.targetC);
       const yMax = row ? Math.max(1, row.count) : 9; // c_i 定义域上限 = y_i
       const t = state.params.targets.find((x) => x.cardId === inp.dataset.targetC);
-      if (t) t.c = Math.max(1, Math.min(yMax, Number(inp.value) || 1));
+      if (t) t.c = Math.max(1, Math.min(yMax, Math.round(Number(inp.value) || 1)));
       scheduleCompute();
     });
   }
@@ -569,6 +575,7 @@ function chartDefs() {
 
 function renderCharts() {
   if (!refs.grid) return;
+  const keepGrid = refs.grid.scrollTop;
   refs.grid.innerHTML = "";
   const defs = chartDefs();
   if (!defs.length) {
@@ -592,6 +599,7 @@ function renderCharts() {
     card.appendChild(svg);
     refs.grid.appendChild(card);
   }
+  refs.grid.scrollTop = keepGrid;
   if (state.overlay) renderOverlay();
 }
 
@@ -635,6 +643,11 @@ async function compute(silent) {
       const mInput = page && page.querySelector('[data-param="M"]');
       if (mInput) mInput.value = String(result.M);
     }
+    if (result.params && result.params.j != null && Number(result.params.j) !== Number(state.params.j)) {
+      state.params.j = Number(result.params.j);
+      const jSel = page && page.querySelector('[data-param="j"]');
+      if (jSel) jSel.value = String(state.params.j);
+    }
     for (const tgt of (result.targets || [])) {
       const local = state.params.targets.find((x) => x.cardId === tgt.cardId);
       if (local) local.c = tgt.c;
@@ -642,7 +655,8 @@ async function compute(silent) {
       if (cInput) cInput.value = String(tgt.c);
     }
     renderKpis(); renderMargins(); renderCharts(); renderStatus();
-    if (!silent && result.warnings && result.warnings.length) toast("分析提示：" + result.warnings.join("；"), "warn");
+    const warnMsg = result.warnings && result.warnings.length ? "分析提示：" + result.warnings.join("；") : "";
+    if (!silent && warnMsg && warnMsg !== state.lastWarn) { toast(warnMsg, "warn"); state.lastWarn = warnMsg; }
   } catch (err) {
     if (!silent && state.deck && state.deck.id === deckId) toast("计算失败：" + err.message, "bad");
   } finally {
