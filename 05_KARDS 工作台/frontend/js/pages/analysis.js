@@ -105,7 +105,9 @@ function toggleTarget(cardId) {
   const idx = state.params.targets.findIndex((t) => t.cardId === cardId);
   if (idx >= 0) state.params.targets.splice(idx, 1);
   else {
-    if (state.params.targets.length >= 12) { toast("目标种类已达当前实现上限 12（计算时间随种类数快速增长）", "warn"); return; }
+    // 不设硬上限（公式 n 无上界）；种类多时弹窗提示，计算照做
+    if (state.params.targets.length >= 12) toast("目标种类较多，计算可能需要数分钟甚至更久", "warn");
+    else if (state.params.targets.length >= 8) toast("目标种类较多，计算可能明显变慢", "warn");
     state.params.targets.push({ cardId, c: 1 });
   }
   state.params.routes = [];

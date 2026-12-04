@@ -350,10 +350,9 @@ def compute(deck, params):
     cs = [max(1, t["c"]) for t in targets]
     n = len(targets)
     if n > 12:
-        # n^H 枚举的组合数随 n 急剧增长：n>12 时单次计算可达分钟级且内存无界，
-        # 当前实现明确拒绝（公式 n 无上界；放开需调度枚举并入单趟 DP，另立任务）。
-        return {"ok": False, "code": "too_many_targets",
-                "message": "目标种类 n=%d 超过当前实现上限 12（计算时间随种类数快速增长）；请减少目标种类" % n}
+        # n^H 枚举的组合数随 n 急剧增长：n>12 单次计算可达分钟级以上。
+        # 功能保留（公式 n 无上界）；只提示，不拒绝。深度提速另立任务。
+        warnings.append("目标种类较多（%d 种），计算可能需要数分钟甚至更久" % n)
     Y = sum(ys)
     if Y > M:
         M = Y
