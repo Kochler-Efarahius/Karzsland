@@ -317,27 +317,33 @@ async function copyText(text) {
 async function exportSelected() {
   const deck = state.selected;
   if (!deck) return;
+  // 直链下载无法感知 404（错误体会被浏览器存成 .png），先确认卡组还在列表里
+  if (!state.items.some((d) => d.id === deck.id)) {
+    toast("卡组已不存在，请刷新列表", "bad");
+    state.selected = null;
+    renderAll();
+    return;
+  }
   const mode = (store.get("settings") || {}).exportDefault || "code";
+  // 图片走直接锚点：必须在点击手势内同步触发下载（服务端已带
+  // Content-Disposition: attachment）。fetch→blob 的程序化下载首个会消耗
+  // 手势授权，后续下载被浏览器「自动下载多个文件」拦截而静默丢失。
+  if (mode === "image" || mode === "both") {
+    const a = document.createElement("a");
+    a.href = "/api/decks/" + encodeURIComponent(deck.id) + "/export?format=image";
+    a.download = deck.name + "-" + new Date().toISOString().slice(0, 10) + ".png";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    toast("已导出卡组图片");
+  }
   try {
+    // 剪贴板复制是异步 await，会消耗手势授权，所以放在同步下载之后做
     if (mode === "code" || mode === "both") {
       const data = await api("/api/decks/" + encodeURIComponent(deck.id) + "/export?format=code");
       if (!data.content) throw new Error("卡组代码为空");
       const ok = await copyText(data.content);
       toast(ok ? "已复制卡组代码：" + data.content.slice(0, 18) + "…" : "复制失败，代码：" + data.content, ok ? "ok" : "warn");
-    }
-    if (mode === "image" || mode === "both") {
-      const resp = await fetch("/api/decks/" + encodeURIComponent(deck.id) + "/export?format=image");
-      if (!resp.ok) throw new Error("图片导出失败");
-      const blob = await resp.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = deck.name + "-" + new Date().toISOString().slice(0, 10) + ".png";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 2000);
-      toast("已导出卡组图片");
     }
   } catch (err) { toast("导出失败：" + err.message, "bad"); }
 }
@@ -592,6 +598,10 @@ export default async function render({ view }) {
   });
   page.querySelector("#btnImportDeck").addEventListener("click", openImportModal);
   renderDataButtons();
+  // 快捷栏导入卡组包成功后会派发 kz:data；本页开着时跟随刷新（同 home.js 约定）
+  const onData = () => { if (!state.loading) load(); };
+  window.addEventListener("kz:data", onData);
   await load();
   renderAll();
+  return () => window.removeEventListener("kz:data", onData);
 }

@@ -3,6 +3,8 @@ import { api, getHealth, getMeta, getSettings, putSettings } from "./api.js";
 import { store } from "./store.js";
 import { Router } from "./router.js";
 import { toast } from "./ui/toast.js";
+import { el } from "./ui/empty.js";
+import { openModal } from "./ui/modal.js";
 import { THEME_LIST } from "./themes.js";
 import "./ui/num-field.js";
 
@@ -223,6 +225,68 @@ function renderStats() {
   }
 }
 
+// ---- 快捷栏 · 压缩包四按钮（DIY / 卡组库）----
+// 直接锚点下载：必须在点击手势内同步触发（fetch→blob 的程序化下载会被
+// 浏览器「自动下载多个文件」拦截）；文件名取服务端 Content-Disposition。
+function downloadPack(path) {
+  const a = document.createElement("a");
+  a.href = path;
+  // 兜底文件名：成功路径以服务端 Content-Disposition 为准；失败（无该头）
+  // 时触发下载而非整页导航到错误 JSON
+  a.download = "kards-pack.zip";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+function showPackReport(data) {
+  const body = el("div", "trash-list");
+  const groups = [
+    ["已导入（" + ((data.decks || []).length) + "）", data.decks || [], (d) => [d.name, d.cards + " 张"]],
+    ["跳过（" + ((data.skipped || []).length) + "）", data.skipped || [], (s) => [s.name || "（未命名）", s.reason || ""]],
+    ["失败（" + ((data.errors || []).length) + "）", data.errors || [], (e) => [e.name || "（未命名）", e.error || ""]]
+  ];
+  for (const [heading, rows, fmt] of groups) {
+    if (!rows.length) continue;
+    body.appendChild(el("div", "menu-title", heading));
+    for (const row of rows) {
+      const [left, right] = fmt(row);
+      const line = el("div", "trash-row");
+      line.appendChild(el("span", "", left));
+      line.appendChild(el("span", "tiny", right));
+      body.appendChild(line);
+    }
+  }
+  openModal({
+    title: "卡组库导入报告",
+    body,
+    footer: [{ label: "关闭", onClick: (close) => close() }]
+  });
+}
+
+function importDecksPack(file) {
+  if (!file) return;
+  if (!/\.zip$/i.test(file.name)) { toast("请选择 .zip 压缩包", "warn"); return; }
+  const reader = new FileReader();
+  reader.onload = async () => {
+    try {
+      const data = await api("/api/import/decks", { method: "POST", body: { data: String(reader.result || "").split(",")[1] || "" } });
+      const skipped = data.skipped || [];
+      const errors = data.errors || [];
+      toast(
+        "已导入 " + data.imported + " 套卡组"
+        + (skipped.length ? "，跳过 " + skipped.length + " 条" : "")
+        + (errors.length ? "，失败 " + errors.length + " 条" : ""),
+        data.imported ? "ok" : "warn"
+      );
+      if (skipped.length || errors.length) showPackReport(data);
+      // 卡组库页若开着会响应 kz:data 刷新列表；不在本页则下次进入自然重载
+      window.dispatchEvent(new Event("kz:data"));
+    } catch (err) { toast("导入失败：" + err.message, "bad"); }
+  };
+  reader.readAsDataURL(file);
+}
+
 function bindChrome() {
   $("#btnCollapse").addEventListener("click", () => {
     store.set({ topbarCollapsed: !store.get("topbarCollapsed") });
@@ -230,7 +294,7 @@ function bindChrome() {
 
   const searchmini = $(".searchmini");
   if (searchmini) {
-    searchmini.title = "搜索卡牌（Ctrl+K）";
+    searchmini.title = "搜索卡牌 / 卡组（Ctrl+K）";
     searchmini.addEventListener("click", focusCardSearch);
   }
 
@@ -286,6 +350,24 @@ function bindChrome() {
 
   for (const btn of document.querySelectorAll("[data-soon]")) {
     btn.addEventListener("click", () => toast(btn.dataset.soon + " 将在后续阶段接入", "warn"));
+  }
+
+  const decksPackFile = $("#decksPackFile");
+  if (decksPackFile) {
+    decksPackFile.addEventListener("change", () => {
+      const file = decksPackFile.files && decksPackFile.files[0];
+      decksPackFile.value = "";
+      importDecksPack(file);
+    });
+  }
+  for (const btn of document.querySelectorAll("[data-pack]")) {
+    btn.addEventListener("click", () => {
+      const kind = btn.dataset.pack;
+      if (kind === "decks-export") downloadPack("/api/export/decks");
+      else if (kind === "diy-export") downloadPack("/api/export/diy");
+      else if (kind === "decks-import") { if (decksPackFile) decksPackFile.click(); }
+      else if (kind === "diy-import") { location.hash = "#/diy"; toast("请在 DIY 页导入"); }
+    });
   }
 
   document.addEventListener("keydown", (ev) => {

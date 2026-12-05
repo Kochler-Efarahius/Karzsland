@@ -532,17 +532,16 @@ async function exportPng() {
   }
 }
 
-async function exportZip() {
-  try {
-    const res = await fetch("/api/export/diy");
-    if (!res.ok) throw new Error("导出失败 " + res.status);
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url; a.download = "kards-diy.zip"; a.click();
-    URL.revokeObjectURL(url);
-    toast("已导出 DIY zip");
-  } catch (err) { toast("导出 zip 失败：" + err.message, "bad"); }
+// 直接锚点下载：服务端已带 Content-Disposition: attachment，手势内同步触发即可；
+// fetch→blob 的程序化下载会被浏览器「自动下载多个文件」拦截（首个之后全部静默丢失）。
+function exportZip() {
+  const a = document.createElement("a");
+  a.href = "/api/export/diy";
+  a.download = "kards-diy.zip";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  toast("已导出 DIY zip");
 }
 
 // ---- 视图：自由缩放与拖动（只动 CSS transform，画布位图永远 1000×1404）----

@@ -56,7 +56,7 @@
       <button class="stats-trigger" id="statsBtn" type="button" title="选择顶栏数据" aria-haspopup="true" aria-expanded="false">
         <span class="stat-slots" id="statSlots"></span>
       </button>
-      <div class="searchmini" role="search" title="P3 接入全文搜索">
+      <div class="searchmini" role="search" title="搜索卡牌 / 卡组（Ctrl+K）">
         <svg class="i"><use href="#i-search"/></svg><span>搜索卡牌 / 卡组</span><kbd>Ctrl K</kbd>
       </div>
       <button class="iconbtn" id="btnTheme" title="切换主题" aria-label="切换主题" aria-haspopup="true" aria-expanded="false">
@@ -72,15 +72,15 @@
       <div class="qblock">
         <div class="lbl">DIY 压缩包</div>
         <div class="qrow">
-          <button class="qbtn" data-soon="DIY 包导入（P7）"><svg class="i"><use href="#i-up"/></svg>导入</button>
-          <button class="qbtn" data-soon="DIY 包导出（P7）"><svg class="i"><use href="#i-down"/></svg>导出</button>
+          <button class="qbtn" data-pack="diy-import" title="导入 DIY zip（在 DIY 页内进行）"><svg class="i"><use href="#i-up"/></svg>导入</button>
+          <button class="qbtn" data-pack="diy-export" title="下载全部 DIY 卡牌 zip"><svg class="i"><use href="#i-down"/></svg>导出</button>
         </div>
       </div>
       <div class="qblock">
         <div class="lbl">卡组库压缩包</div>
         <div class="qrow">
-          <button class="qbtn" data-soon="卡组库包导入（P8）"><svg class="i"><use href="#i-up"/></svg>导入</button>
-          <button class="qbtn" data-soon="卡组库包导出（P8）"><svg class="i"><use href="#i-down"/></svg>导出</button>
+          <button class="qbtn" data-pack="decks-import" title="导入卡组库 zip"><svg class="i"><use href="#i-up"/></svg>导入</button>
+          <button class="qbtn" data-pack="decks-export" title="下载全部官方卡组 zip"><svg class="i"><use href="#i-down"/></svg>导出</button>
         </div>
       </div>
       <div class="nav">
@@ -94,6 +94,7 @@
       <a class="navbtn" href="#/settings" data-route="/settings"><svg class="i"><use href="#i-set"/></svg>设置</a>
       <div class="grip" id="quickGrip" title="拖拽调整快捷栏宽度（双击隐藏）" role="separator" aria-orientation="vertical"></div>
     </nav>
+    <input type="file" id="decksPackFile" accept=".zip" hidden>
 
     <main class="view" id="view" tabindex="-1"></main>
   </div>
