@@ -166,7 +166,8 @@ def build_md(card, rec, stem="", official=None, eval_md=""):
     L.append("国家: " + yaml_scalar(card["country"]))
     L.append("费用: %d" % card["cost"])
     L.append("行动花费: " + (str(card["act"]) if card["is_unit"] else ""))
-    L.append("稀有度: " + yaml_scalar(card["rarity"]))
+    # 稀有度以 card_fields.json 的 rarity 覆盖为准（卡图文件名不改名，见 parse.py）
+    L.append("稀有度: " + yaml_scalar(official.get("rarity") or card["rarity"]))
     L.append("类型: " + yaml_scalar(type_label))
     L.append("系列: " + yaml_scalar(card["series"]))
     if kws:
@@ -338,7 +339,8 @@ def main():
                 link = "[[01_卡牌数据库/%s/%s/%s|%s]]" % (country, g, stem, stem)
                 cat = official.get(c["file"], {}).get("category", "")
                 cat_tag = "" if cat in ("", "官方") else " · " + cat
-                L.append("- " + link + " · " + c["rarity"] + " · " + TYPE_LABEL.get(c["type"], c["type"]) + cat_tag + tag)
+                rar = (official.get(c["file"]) or {}).get("rarity") or c["rarity"]
+                L.append("- " + link + " · " + rar + " · " + TYPE_LABEL.get(c["type"], c["type"]) + cat_tag + tag)
             L.append("")
         idx_path = os.path.join(a.db, country, country + "索引.md")
         with open(idx_path, "w", encoding="utf-8") as f:

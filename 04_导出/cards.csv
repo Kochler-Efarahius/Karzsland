@@ -841,7 +841,7 @@ polikarpov_po2,polikarpov_po2,波-2,04苏联,1,1,铁卡,轰炸机单位,忠诚,�
 polikarpov_po2ii,polikarpov_po2ii,波-2-II（衍生物）,04苏联,1,1,铁卡,轰炸机单位,衍生物,衍生物,无,False,衍生,,亡计,其他,手牌,1,2,jc,POLIKARPOV PO-2-II,新建,,亡计：将 1 张“来自人民”加入手牌。
 3rd_morskoi_pekhoty,3rd_morskoi_pekhoty,海军步兵第 3 旅,04苏联,1,1,铜卡,步兵单位,澳新风暴,官方,无,True,活跃,,部署,其他,其他,1,1,zC,3rd MORSKOI PEKHOTY,保留,,部署：将 1 个“轻步兵”加入支援阵线，将 1 张“爆破”加入手中。
 6th_naval_brigade,6th_naval_brigade,海军步兵第 6 旅,04苏联,1,0,铜卡,步兵单位,基础,官方,无,True,活跃,,其他,其他,其他,3,1,8Q,6th NAVAL BRIGADE,保留,,
-burning_sky,burning_sky,燃烧的天空,04苏联,1,,金卡,指令,基础,官方,无,True,活跃,,其他,伤害,其他,,,7J,BURNING SKY,保留,,对 1 个敌方空军造成 4 点伤害。
+burning_sky,burning_sky,燃烧的天空,04苏联,1,,铁卡,指令,基础,官方,无,True,活跃,,其他,伤害,其他,,,7J,BURNING SKY,保留,,对 1 个敌方空军造成 4 点伤害。
 surveil,surveil,监视,04苏联,1,,铁卡,指令,海战,官方,无,True,活跃,,其他,其他,手牌,,,u4,SURVEIL,保留,,选择 1 张手牌。将其转换为 1 个单位。
 bloody_sickle,bloody_sickle,血红镰刀,04苏联,1,,铁卡,指令,基础,官方,无,True,活跃,,其他,"伤害,抽牌","友方总部,友方单位",,,7H,BLOODY SICKLE,保留,,对 1 个单位和友方总部造成 1 点伤害，抽 1 张牌。
 veteran_pilots,veteran_pilots,资深飞行员,04苏联,1,,铁卡,指令,忠诚,官方,无,True,预备,,抉择,增益,其他,,,8a,VETERAN PILOTS,保留,,抉择：使 1 个苏联空军获得+1+2 或 在本回合具有免疫。

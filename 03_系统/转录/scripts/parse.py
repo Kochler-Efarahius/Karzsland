@@ -5,10 +5,13 @@
     python parse.py [--src <卡图根目录>] [--out data/index.json]
 """
 import argparse, json, os, re, sys
-from paths import IMAGES, TRANSCRIPTS
+from paths import IMAGES, TRANSCRIPTS, OFFICIAL
 
 DEFAULT_SRC = IMAGES
 DEFAULT_OUT = os.path.join(TRANSCRIPTS, "data", "index.json")
+# 卡图文件名是来源 ID（不改名），个别文件的稀有度段写错时在 card_fields.json 里
+# 用 "rarity" 覆盖；parse 与 ingest 都按它出数，保证 index/md/导出 一致。
+FIELDS = os.path.join(OFFICIAL, "card_fields.json")
 
 UNIT_TYPES = ("步兵", "坦克", "火炮", "战斗机", "轰炸机")
 CARD_TYPES = ("指令", "反制")
@@ -79,6 +82,21 @@ def parse_one(dirname: str, filename: str):
     return rec
 
 
+def apply_rarity_overrides(cards):
+    """card_fields.json 写了 rarity 的卡以它为准；返回覆盖数量。"""
+    if not os.path.exists(FIELDS):
+        return 0
+    with open(FIELDS, encoding="utf-8") as f:
+        fields = json.load(f)
+    n = 0
+    for c in cards:
+        r = (fields.get(c["file"]) or {}).get("rarity")
+        if r and r != c["rarity"]:
+            c["rarity"] = r
+            n += 1
+    return n
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", default=DEFAULT_SRC)
@@ -114,6 +132,7 @@ def main():
                     warnings.append({"file": rel, "error": "费用目录 %s 与文件名费用不符（应为 %s）" % (folder, want)})
             cards.append(rec)
 
+    overridden = apply_rarity_overrides(cards)
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
     payload = {"src": a.src, "total": len(cards), "errors": errors, "warnings": warnings, "cards": cards}
     with open(a.out, "w", encoding="utf-8") as f:
@@ -122,7 +141,7 @@ def main():
     by_country = {}
     for c in cards:
         by_country[c["country"]] = by_country.get(c["country"], 0) + 1
-    print("total", len(cards), "errors", len(errors), "warnings", len(warnings))
+    print("total", len(cards), "errors", len(errors), "warnings", len(warnings), "rarity_overrides", overridden)
     for k in sorted(by_country):
         print(k, by_country[k])
 
