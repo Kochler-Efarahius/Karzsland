@@ -144,7 +144,10 @@ def check_data():
     # DIY 单独一套（export_diy.py 产物；数据来自工作台 user.db，条数随用户增减，只查结构一致性）
     diy_exp_path = EXPORT / "cards_diy.jsonl"
     diy_ai_path = AI / "cards.diy.jsonl"
-    if not diy_exp_path.exists() or not diy_ai_path.exists():
+    if not diy_exp_path.exists() and not diy_ai_path.exists():
+        # 公开仓库不含个人 DIY 导出（见 .gitignore）；本地未生成时视为「不适用」，不算失败
+        record("DIY 索引与导出存在", True, "无 DIY 导出，跳过（本地跑 export_diy.py 后会自动校验）")
+    elif not diy_exp_path.exists() or not diy_ai_path.exists():
         record("DIY 索引与导出存在", False, "缺 %s" % (diy_exp_path if not diy_exp_path.exists() else diy_ai_path))
     else:
         diy_exp = load_jsonl(diy_exp_path)

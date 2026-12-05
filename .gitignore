@@ -18,6 +18,18 @@ __pycache__/
 .obsidian/workspace.json
 .obsidian/cache
 
+# ---- 个人创作数据：不进公开仓库（2026-12-06，公开上传前清理）----
+# DIY 卡牌：数据源是 data/user.db，导出物属个人创作，公开仓不含
+04_导出/cards_diy.jsonl
+00_AI速读/cards.diy.jsonl
+00_AI速读/cards.diy.text.jsonl
+# 卡组导出：只保留 README 引用的那份示例，其余为个人卡组
+01_卡牌数据库/卡组/*.txt
+!01_卡牌数据库/卡组/宇 宙 苏.txt
+
+# ---- 同步脚本日志 ----
+07_开发/logs/
+
 # ---- 系统垃圾 ----
 .DS_Store
 Thumbs.db
