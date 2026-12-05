@@ -84,13 +84,18 @@ foreach ($line in $porcelain) {
 }
 
 if ($changed.Count -eq 0) {
-    $ahead = (& git rev-list --count '@{u}..HEAD' 2>$null)
-    if ($LASTEXITCODE -eq 0 -and $ahead -gt 0) {
-        Log "没有新改动，但有 $ahead 个提交未推送，继续推送"
+    $upRef = (& git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>$null)
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($upRef)) {
+        Log "没有新改动，但仓库从未推送过（无上游），直接推送"
     } else {
-        Log "没有需要同步的改动，结束"
-        Write-Host "[完成] 已是最新，无需上传。" -ForegroundColor Green
-        exit 0
+        $ahead = (& git rev-list --count '@{u}..HEAD' 2>$null)
+        if ($LASTEXITCODE -eq 0 -and [int]$ahead -gt 0) {
+            Log "没有新改动，但有 $ahead 个提交未推送，继续推送"
+        } else {
+            Log "没有需要同步的改动，结束"
+            Write-Host "[完成] 已是最新，无需上传。" -ForegroundColor Green
+            exit 0
+        }
     }
 } else {
     Log "待同步路径 $($changed.Count) 个（其中新增/修改 $($payload.Count) 个）"
