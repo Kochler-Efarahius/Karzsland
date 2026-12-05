@@ -15,10 +15,6 @@ def _load():
     return _cache
 
 
-def all_hqs():
-    return list(_load())
-
-
 def list_hqs(nation=None):
     items = _load()
     if nation:

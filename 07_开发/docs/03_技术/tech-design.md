@@ -34,7 +34,7 @@
 | 进程 | 单进程 `ThreadingHTTPServer`，只绑 `127.0.0.1` | `server.py:762-772` |
 | 端口 | 默认 8787，被占用自动 +1（上限 `PORT_TRIES`）；`allow_reuse_address = False` 保证真单实例 | `server.py:762-770`、`run.ps1` |
 | 启动 | `run.ps1` 起进程 → 轮询 `data/runtime.json` → 用 Edge `--app` 打开；已有实例则复用 | `run.ps1` |
-| 日志 | `data/server.log`（只追加，无轮转） | `locations.py:26`、`server.py:77` |
+| 日志 | `data/server.log`（5MB 轮转，保留 1 份 `.1`） | `server.py` 的 `log_line` |
 | 用户库 | `data/user.db`；每日首次启动自动备份，保留 7 份；手动备份另 7 份 | `store.py:314-350`、`maintenance.py` |
 | 版本号 | `APP = {"name":"卡兹大陆","version":"0.6.0","stage":"P9"}`，`/api/health` 回显 | `server.py:33` |
 
@@ -42,25 +42,25 @@
 
 | 文件 | 行数 | 职责 |
 |---|---|---|
-| `server.py` | 826 | 路由表、静态资源、Host/Origin 校验、请求体上限、错误 JSON |
-| `store.py` | 381 | `user.db` 建库/迁移/事务/每日备份（`SCHEMA_VERSION = 2`：v2 给 `diy_cards` 补 9 个版式列） |
-| `cards.py` | 512 | 官方卡只读查询、筛选/分面、详情、卡图裁切（Pillow） |
-| `decks.py` | 552 | 卡组 CRUD、40 张/同名/盟国校验、代码与文本导入导出、4×10 PNG |
-| `packs.py` | 156 | 卡组库 zip：导出（可选带图）、导入（按代码解析、同名改名、DIY 跳过） |
-| `boards.py` | 285 | 测评白板数据、便签链接、外部图片（sha256 去重） |
-| `analysis.py` | 550 | F1–F36 概率与效率引擎（纯函数）+ 参数保存 |
-| `diy.py` | 470 | DIY 制卡：16 位发号、CRUD、版式字段、416×585 缩略、zip 导入导出（含查重改号/事务/原因）、版本列表与回滚 |
-| `deck_image.py` | 117 | 4 行 × 10 列卡组图（Pillow） |
-| `maintenance.py` | 140 | 备份列表/创建/恢复、统一回收站、数据信息 |
-| `settings.py` | 89 | 设置默认值与类型/范围校验、12 套主题白名单 |
-| `hqs.py` | 38 | 总部只读（`03_系统/数据/hqs.json`） |
-| `locations.py` | 36 | 统一路径，全部由 `__file__` 推导，不写盘符 |
+| `server.py` | 908 | 路由表、静态资源、Host/Origin 校验、请求体上限、错误 JSON |
+| `store.py` | 588 | `user.db` 建库/迁移/事务/每日备份（`SCHEMA_VERSION = 6`：v3 插画缩放 art_scale / v4 版式列＋`diy_templates` 模板预设表 / v5 flash_text 闪卡字色 / v6 art_height 拆列） |
+| `cards.py` | 538 | 官方卡只读查询、筛选/分面、详情、卡图裁切（Pillow） |
+| `decks.py` | 554 | 卡组 CRUD、40 张/同名/盟国校验、代码与文本导入导出、4×10 PNG |
+| `packs.py` | 160 | 卡组库 zip：导出（可选带图）、导入（按代码解析、同名改名、DIY 跳过） |
+| `boards.py` | 284 | 测评白板数据、便签链接、外部图片（sha256 去重） |
+| `analysis.py` | 575 | F1–F36 概率与效率引擎（纯函数）+ 参数保存 |
+| `diy.py` | 841 | DIY 制卡：16 位发号、CRUD、版式字段、416×585 缩略、zip 导入导出（含查重改号/事务/原因）、版本列表与回滚 |
+| `deck_image.py` | 116 | 4 行 × 10 列卡组图（Pillow） |
+| `maintenance.py` | 207 | 备份列表/创建/恢复、统一回收站、数据信息 |
+| `settings.py` | 88 | 设置默认值与类型/范围校验、12 套主题白名单 |
+| `hqs.py` | 34 | 总部只读（`03_系统/数据/hqs.json`） |
+| `locations.py` | 35 | 统一路径，全部由 `__file__` 推导，不写盘符 |
 
 ## 4. API 约定
 
 - **成功**：直接返回对象，如 `/api/health` → `{"ok":true,"app":{...},"official":{...}}`。
 - **失败**：`{"error":{"code":"...","message":"...","detail":...}}` + 4xx/5xx；`code` 是稳定标识（`server.py:140-145`）。
-- **路由**：静态表 `ROUTES`（29 条）+ `_dispatch` 里的动态前缀（`/api/cards/{id}`、`/api/decks/{id}/...`、`/api/boards/{id}/...`、`/api/analysis/{id}`、`/api/diy/cards/{id}[/versions|/revert]`）。改路由要两处一起改：`server.py:539-572` 与 `server.py:592-720`。
+- **路由**：静态表 `ROUTES`（32 条）+ `_dispatch` 里的动态前缀（`/api/cards/{id}`、`/api/decks/{id}/...`、`/api/boards/{id}/...`、`/api/analysis/{id}`、`/api/diy/cards/{id}[/versions|/revert]`、`/api/diy/templates/{id}`）。改路由要两处一起改：`server.py` 的 `routes()` 与 `_dispatch`。
 - **二进制响应**：handler 自己写回（如 zip/PNG），返回 `None` 时 `_dispatch` 不再补发 JSON。
 - **安全**：`Host` 必须是 `127.0.0.1`/`localhost`；写请求校验 `Origin`；请求体上限 8MB；静态资源按前缀白名单（`/css /js /vendor /assets /images /thumbs /hq /art /user-images /diy-assets`）并做 `relative_to` 路径穿越拦截。
 - **静态前缀顺序**：`/art/` 单独在 `_dispatch` 里处理（按卡 id 现裁图并缓存），其余走 `_static_root`。
@@ -100,6 +100,8 @@
 - 第三方依赖实际只有 **Pillow**（`cards.py:11`、`deck_image.py:6`，本机 12.3.0）。`数据库总说明书.md:120` 写的「stdlib MVP，无第三方依赖」与代码不符，见 `docs/06_评审/一致性盘点-2026-11-30.md`。
 - 两份 Python 并存：`run.ps1` 写死的 DSH 运行时（3.12，含 Pillow）与 PATH 上的 3.15（也含 Pillow）。**换机器必须改 `run.ps1:9`**。
 - `00_AI速读/schema.json:44` 说衍生物导入码 1 字符，实际数据 84/85 是 2 字符，生成器 `build_ai_pack.py:58` 同错。
+- 程序方案 §5 的 `num-field` 数值控件（`frontend/js/ui/num-field.js`，198 行）实际未启用：零实例化，仅 `app.js:7` 副作用 import 挂着；页面用原生 `<input type=number>`，min/max 前端镜像、后端 `_num` 钳制。
+- `deck_image.py:24` 写死 `C:\Windows\Fonts\msyh*.ttc` 字体路径，违背 `locations.py`「不写盘符」声明；非 Windows 静默退回 `ImageFont.load_default()`（本机无影响）。
 
 ## 9. 加东西的最小路径
 
@@ -110,7 +112,7 @@
 
 ## 10. 交接检查表
 
-- [ ] `tools/verify.py` 全 PASS（21 数据项 + 81 单测 + 2 运行项，共 24 项）
+- [ ] `tools/verify.py --url` 全 PASS（28 项，含 85 项单测）
 - [ ] 服务能起、`/api/health` 版本与代码一致（不一致 = 旧进程没重启）
 - [ ] 动过数据 → 06_归档 有备份；动过 `user.db` 结构 → 写了迁移分支
 - [ ] `docs/04_计划/plan.md` 状态与 `docs/05_进度/` 已更新
