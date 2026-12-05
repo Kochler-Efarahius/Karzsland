@@ -17,7 +17,7 @@
 
 | 文件 | 说明 |
 |---|---|
-| `locationEngNameFonts/FangZhengKaiTiJianTi-1.ttf` | 方正楷体简体的商业授权字体，**不随仓库分发**；已在 `.gitignore` 中排除 |
+| `locationEngNameFonts/FangZhengKaiTiJianTi-1.ttf` | 方正楷体简体的商业授权字体，**不随仓库分发**（本地保留） |
 
 代码对 `FangZhengKaiTi` 字族做了回退：先加载本地方正楷体，加载失败（例如别人 clone 下来的公开仓库）
 则自动改用 OFL 授权的 `NotoSerifSC-Regular.ttf`。因此本地渲染与往年像素基准完全一致，公开仓库也能正常出图。
