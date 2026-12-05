@@ -348,10 +348,6 @@ function bindChrome() {
   const restore = $("#quickRestore");
   if (restore) restore.addEventListener("click", () => store.set({ quickbarHidden: false }));
 
-  for (const btn of document.querySelectorAll("[data-soon]")) {
-    btn.addEventListener("click", () => toast(btn.dataset.soon + " 将在后续阶段接入", "warn"));
-  }
-
   const decksPackFile = $("#decksPackFile");
   if (decksPackFile) {
     decksPackFile.addEventListener("change", () => {
