@@ -19,12 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-适用范围：本许可证只覆盖本项目作者原创的**代码**——`05_KARDS 工作台/backend`、
-`05_KARDS 工作台/frontend`、`05_KARDS 工作台/tests`、`03_系统/转录/scripts`、`07_开发/tools`
-及其中的脚本与构建配置。
-
-不覆盖：卡牌数据与文档（见 LICENSE-CC-BY-NC-4.0.txt）、第三方游戏素材
-（卡图、图标、字体等，版权归 1939 Games 及各自权利人所有，见 版权声明.md）。
