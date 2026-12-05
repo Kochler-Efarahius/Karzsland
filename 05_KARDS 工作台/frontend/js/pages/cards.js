@@ -22,7 +22,6 @@ const GROUPS = [
   { key: "type", title: "类型＋类别" },
   { key: "relation", title: "关系" }
 ];
-const CHUNK = 160;
 
 const state = {
   mode: "official",

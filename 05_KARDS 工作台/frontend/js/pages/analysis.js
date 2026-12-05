@@ -4,7 +4,7 @@ import { store } from "../store.js";
 import { toast } from "../ui/toast.js";
 import { el } from "../ui/empty.js";
 import { openModal, confirmDialog } from "../ui/modal.js";
-import { lineChart, barChart, comboBars, PALETTE, fmt } from "../charts.js";
+import { lineChart, barChart, PALETTE, fmt } from "../charts.js";
 
 const PCT = (v) => v == null || Number.isNaN(Number(v)) ? "—" : (Number(v) * 100).toFixed(2) + "%";
 const NUM = (v, d = 2) => v == null || Number.isNaN(Number(v)) ? "—" : Number(v).toFixed(d);
@@ -505,8 +505,9 @@ function renderMargins() {
 }
 
 function tAt(S, q) {
-  for (let t = 1; t < S.length; t++) if (S[t] >= q) return t;
-  return S.length - 1;
+  // S 为切片数组（下标 i 对应回合 i+1），与 kpiRows 内 tAt 同口径
+  for (let i = 0; i < S.length; i++) if (S[i] >= q) return i + 1;
+  return S.length;
 }
 
 function chartDefs() {
@@ -752,13 +753,6 @@ function renderShell() {
   return page;
 }
 
-function getOrCreateEl(container, tag, className) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  container.appendChild(node);
-  return node;
-}
-
 export default async function render({ view }) {
   view.innerHTML = "";
   const shell = renderShell();
@@ -792,6 +786,9 @@ export default async function render({ view }) {
     scheduleCompute();
   });
   shell.querySelector("#anOverlay").addEventListener("click", (ev) => { if (ev.target.id === "anOverlay") closeOverlay(); });
+  const onKeydown = (ev) => {
+    if (ev.key === "Escape" && refs.overlay && !refs.overlay.hidden) closeOverlay();
+  };
   const wanted = store.get("analysisDeckId");
   if (wanted) {
     store.set({ analysisDeckId: null });
@@ -799,5 +796,7 @@ export default async function render({ view }) {
   } else {
     renderAll();
   }
-  return () => {};
+  // 注册放在全部 await 之后：loadDeck 抛错时 router 走错误页、cleanup 不会注册，避免泄漏监听器
+  document.addEventListener("keydown", onKeydown);
+  return () => document.removeEventListener("keydown", onKeydown);
 }

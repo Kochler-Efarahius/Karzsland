@@ -121,44 +121,4 @@ export function barChart(opts) {
   return out;
 }
 
-export function comboBars(opts) {
-  const width = opts.width || 420;
-  const height = opts.height || 190;
-  const groups = opts.groups || [];
-  const max = niceMax(groups.flatMap((g) => g.values || []), 1);
-  const pad = { l: 38, r: 12, t: 16, b: 36 };
-  const iw = width - pad.l - pad.r;
-  const ih = height - pad.t - pad.b;
-  const gw = iw / Math.max(1, groups.length);
-  let out = '<svg class="chart-svg" viewBox="0 0 ' + width + " " + height + '">';
-  for (let i = 0; i <= 4; i++) {
-    const y = pad.t + (ih * i) / 4;
-    out += '<line x1="' + pad.l + '" y1="' + y + '" x2="' + (width - pad.r) + '" y2="' + y + '" class="chart-grid"/>';
-    out += '<text x="' + (pad.l - 6) + '" y="' + (y + 3) + '" class="chart-tick" text-anchor="end">' + (opts.percent ? ((max * (1 - i / 4)) * 100).toFixed(0) + "%" : fmt(max * (1 - i / 4), 1)) + "</text>";
-  }
-  const colors = opts.colors || PALETTE;
-  groups.forEach((g, gi) => {
-    const vals = g.values || [];
-    const bw = Math.min(20, (gw * 0.7) / Math.max(1, vals.length));
-    vals.forEach((v, vi) => {
-      const x = pad.l + gw * gi + gw / 2 - (bw * vals.length) / 2 + vi * bw;
-      const h = Math.max(0, (Number(v) || 0) / max * ih);
-      out += '<rect x="' + x.toFixed(1) + '" y="' + (pad.t + ih - h).toFixed(1) + '" width="' + Math.max(1, bw - 2).toFixed(1) + '" height="' + h.toFixed(1) + '" rx="2" fill="' + colors[vi % colors.length] + '"/>';
-    });
-    out += '<text x="' + (pad.l + gw * gi + gw / 2) + '" y="' + (height - 10) + '" class="chart-tick" text-anchor="middle">' + esc(g.label) + "</text>";
-  });
-  let lx = pad.l;
-  (opts.legend || []).forEach((label, i) => {
-    out += '<rect x="' + lx + '" y="4" width="8" height="8" rx="2" fill="' + colors[i % colors.length] + '"/>';
-    out += '<text x="' + (lx + 12) + '" y="11" class="chart-legend">' + esc(label) + "</text>";
-    lx += 16 + String(label).length * 7;
-  });
-  out += "</svg>";
-  return out;
-}
-
-export function barsFromObject(obj, order, opts = {}) {
-  return barChart({ ...opts, items: order.filter((k) => obj && obj[k] != null).map((k) => ({ label: opts.labels?.[k] || k, value: obj[k] })) });
-}
-
 export { PALETTE, fmt };
