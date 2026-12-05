@@ -164,7 +164,9 @@ def build_md(card, rec, stem="", official=None, eval_md=""):
     L = ["---"]
     L.append("卡名: " + yaml_scalar(card["name"]))
     L.append("国家: " + yaml_scalar(card["country"]))
-    L.append("费用: %d" % card["cost"])
+    # 费用以 card_fields.json 的 cost 覆盖为准；只改字段值，卡图目录仍按文件名（见 parse.py）
+    cost = official.get("cost") if official.get("cost") is not None else card["cost"]
+    L.append("费用: %d" % cost)
     L.append("行动花费: " + (str(card["act"]) if card["is_unit"] else ""))
     # 稀有度以 card_fields.json 的 rarity 覆盖为准（卡图文件名不改名，见 parse.py）
     L.append("稀有度: " + yaml_scalar(official.get("rarity") or card["rarity"]))

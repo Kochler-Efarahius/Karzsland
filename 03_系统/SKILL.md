@@ -71,7 +71,7 @@
 1. 图放 02_卡牌图片库/{国家}/{费用}/{卡名}/。
 2. parse.py。
 3. 写 transcripts/zz_fixups 记录（id=文件名去 .jpg）。
-4. card_fields.json 补官方ID/导入码/卡池/英文名/类别/可构筑/关系；卡图文件名里的稀有度段写错时加 `"rarity"` 覆盖（parse/ingest 都认，例：燃烧的天空 金卡→铁卡）。
+4. card_fields.json 补官方ID/导入码/卡池/英文名/类别/可构筑/关系；卡图文件名里的稀有度段/费用段写错时加 `"rarity"` / `"cost"` 覆盖（parse/ingest 都认，例：燃烧的天空 金卡→铁卡、B-29 费用 15→12）。
 5. ingest + check + export + AI pack。
 
 ## 5. DIY
