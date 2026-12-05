@@ -15,7 +15,7 @@
 ## 快速开始
 
 1. 人：先看 [[结构说明书]]，再打开 [[01_卡牌数据库/总索引]]。
-2. AI：先读 [[00_AI速读/AI_START_HERE]]；优先用 cards.index.jsonl / cards.text.jsonl / relations.jsonl，不要先扫全库。
+2. 程序：直接读 `00_AI速读/cards.index.jsonl`、`cards.text.jsonl`、`relations.jsonl` 定位，不要先扫全库。
 3. 软件：启动 [[05_KARDS 工作台/README|KARDS 工作台]]，打开 http://127.0.0.1:8787。
 4. 查单卡：Obsidian Ctrl+O 搜卡名，或看国家索引。
 5. 组卡：用工作台卡组页；规则/代码细节见 [[03_系统/说明/卡组与导入代码]]。
@@ -24,16 +24,15 @@
 
 | 目录 | 用途 |
 |---|---|
-| 00_AI速读/ | AI 轻量索引：cards.index、cards.text、relations、schema、counts、paths |
+| 00_AI速读/ | 轻量索引：cards.index、cards.text、relations、schema、counts、paths |
 | 01_卡牌数据库/ | 数据：md、国家索引、卡组、DIY、总索引、官方对账、关系索引 |
 | 02_卡牌图片库/ | 卡图：官方 416×585、DIY 图、国家/版本图标 |
 | 03_系统/ | 脚本、说明、模板、视图、注册表（nations/keywords/tags） |
-| 04_导出/ | cards.jsonl/csv、kards.sqlite、relations.jsonl、thumbs |
+| 04_导出/ | cards.jsonl/csv、kards.sqlite、relations.jsonl |
 | 05_KARDS 工作台/ | 本地软件：卡牌库/卡组/DIY/数据 |
-| 06_归档/ | 迁移备份、旧版、合并卡 |
-| 07_开发/ | 工程交接：规格、技术设计、计划、进度、基线校验工具 |
+| 07_开发/ | 工程文档：需求规格、技术设计、程序方案、参考手册、基线校验工具 |
 
-01 与 02 严格分开：数据在 01，图片在 02。
+数据与图片严格分开：数据在 01，图片在 02。
 
 ## 当前状态
 
@@ -46,7 +45,7 @@
 - 标签：1646 张全部有触发/效果/目标；tags.json 非空；标签索引/高频复核已生成。
 - 旧图：已删除 15,208 张（约 2.0 GB）；活动库仍 1646 张官方图。
 - HQ：官方 15 + DIY/通用接口；官方 HQ 图仍占位。
-- 程序：05_KARDS 工作台 已到 v0.6.0（P9），9 个页面可用，81 项单测通过；验收见 `05_KARDS 工作台/design/P9验收报告.md`，工程交接与下一步见 [[07_开发/README]]。
+- 程序：05_KARDS 工作台 v0.6.0，9 个页面可用，81 项单测通过；接口与字段见 `05_KARDS 工作台/README.md`。
 - 令牌术语已废弃，统一“衍生物”；澳新军团系列已纠正为澳新风暴。
 - UN 御蔵号已纠正为 IJN 御藏号，不保留别名。
 - DIY 预留：新国家、版本图标、自定义关键词；不占官方计数/卡组代码。
@@ -80,5 +79,5 @@ MIT 只覆盖我们自己写的代码，不延伸至游戏素材。
 
 ## 备注
 
-- 已建 git 仓库（`main`，基线 `f64fa72`，2026-11-30）；`data/`、缩略图、设计截图、`06_归档` 不入库，见 `.gitignore`；迁移前整库备份仍在 `D:/桌面/卡兹陆/归档/卡牌数据库_迁移前_2026-11-26`。
-- 公开仓库：<https://github.com/Kochler-Efarahius/Karzsland>（2026-12-06 首推）；一键同步见 `上传到GitHub.bat`。
+- 版本库只收录可公开的资料；用户数据（`05_KARDS 工作台/data/`）、缩略图、设计截图、本地归档（`06_归档/`）不入库，见 `.gitignore`。
+- 公开仓库：<https://github.com/Kochler-Efarahius/Karzsland>；一键同步见 `上传到GitHub.bat`。

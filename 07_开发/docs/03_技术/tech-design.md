@@ -97,7 +97,7 @@
 
 ## 8. 依赖与已知偏差
 
-- 第三方依赖实际只有 **Pillow**（`cards.py:11`、`deck_image.py:6`，本机 12.3.0）。`数据库总说明书.md:120` 写的「stdlib MVP，无第三方依赖」与代码不符，见 `docs/06_评审/一致性盘点-2026-11-30.md`。
+- 第三方依赖实际只有 **Pillow**（`cards.py:11`、`deck_image.py:6`，本机 12.3.0）。`数据库总说明书.md:120` 写的「stdlib MVP，无第三方依赖」与代码不符。
 - 两份 Python 并存：`run.ps1` 写死的 DSH 运行时（3.12，含 Pillow）与 PATH 上的 3.15（也含 Pillow）。**换机器必须改 `run.ps1:9`**。
 - `00_AI速读/schema.json:44` 说衍生物导入码 1 字符，实际数据 84/85 是 2 字符，生成器 `build_ai_pack.py:58` 同错。
 - 程序方案 §5 的 `num-field` 数值控件（`frontend/js/ui/num-field.js`，198 行）实际未启用：零实例化，仅 `app.js:7` 副作用 import 挂着；页面用原生 `<input type=number>`，min/max 前端镜像、后端 `_num` 钳制。
@@ -108,11 +108,11 @@
 - **加一个 API**：`server.py` 的 `ROUTES` 或 `_dispatch` 加分支 → 在对应模块写函数 → `tests/test_api.py` 加断言 → 重启服务 → `tools/verify.py --url`。
 - **加一个页面**：`js/pages/x.js` 导出 `render` → `router.js` 的 `loaders` 与 `ROUTES` 各加一条 → `index.html` 顶栏加入口 → CSS 进 `pages.css`。
 - **加一个卡片字段**：`03_系统/转录/scripts` 的 ingest/export 改 → 重跑流水线 → `04_导出` → `cards.py` 的 `_load_official` 与 `_public` 同步 → 前端消费 → 单测。
-- **每步都要**：跑 `tools/verify.py`，在 `docs/05_进度/` 留一行。
+- **每步都要**：跑 `tools/verify.py` 并留下验证记录。
 
 ## 10. 交接检查表
 
 - [ ] `tools/verify.py --url` 全 PASS（28 项，含 85 项单测）
 - [ ] 服务能起、`/api/health` 版本与代码一致（不一致 = 旧进程没重启）
 - [ ] 动过数据 → 06_归档 有备份；动过 `user.db` 结构 → 写了迁移分支
-- [ ] `docs/04_计划/plan.md` 状态与 `docs/05_进度/` 已更新
+- [ ] 改动与文档说明已同步

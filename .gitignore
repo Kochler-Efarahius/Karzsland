@@ -32,6 +32,19 @@ __pycache__/
 # ---- 同步脚本日志 ----
 07_开发/logs/
 
+# ---- 开发过程材料：仅本地保留，不进公开仓库 ----
+07_开发/docs/04_计划/
+07_开发/docs/05_进度/
+07_开发/docs/06_评审/
+07_开发/docs/90_参考/AI_START_HERE-手改前-*.md
+05_KARDS 工作台/design/P*验收报告.md
+05_KARDS 工作台/design/对抗式评审-*.md
+05_KARDS 工作台/design/B-29费用修正说明.md
+05_KARDS 工作台/design/卡面中文化报告.md
+AGENTS.md
+00_AI速读/AI_START_HERE.md
+00_AI速读/DO_NOT_EDIT.md
+
 # ---- 系统垃圾 ----
 .DS_Store
 Thumbs.db
