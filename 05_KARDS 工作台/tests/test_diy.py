@@ -38,6 +38,23 @@ class DiyTest(unittest.TestCase):
         self.assertRegex(a, r"^[0-9A-Z]{16}$")
         self.assertNotEqual(a, b)
 
+    def test_suffix_increment_stays_base36(self):
+        # 复现：兜底递增（diy.py 的冲突后 24 次随机全撞分支）旧实现用 format(n,"04X")
+        # 十六进制输出，解析却按 36 进制——含 G-Z 的后缀（如 "ZZ9Z"）会产出 6 位
+        # 十六进制，拼出 22 位码，破坏 16 位契约。修复后统一 base36 输出。
+        for s in ("ZZ9Z", "ZZZZ", "00YG", "0MFC"):
+            n = int(s, 36)
+            out = diy._base36(n)
+            self.assertEqual(len(out), 4, s)
+            self.assertRegex(out, r"^[0-9A-Z]{4}$")
+            self.assertEqual(int(out, 36), n)
+        self.assertEqual(diy._base36(0), "0000")
+        self.assertEqual(diy._base36(9), "0009")
+        self.assertEqual(diy._base36(35), "000Z")
+        self.assertEqual(diy._base36(36), "0010")
+        self.assertEqual(diy._base36(int("ZZ9Z", 36) + 1), "ZZA0")
+        self.assertEqual(diy._base36(36 ** 4 - 1), "ZZZZ")
+
     def test_crud_image_and_zip(self):
         data_url = "data:image/png;base64," + base64.b64encode(PNG).decode()
         card = diy.save_card({

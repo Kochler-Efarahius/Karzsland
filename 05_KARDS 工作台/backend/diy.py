@@ -42,6 +42,16 @@ def _suffix():
     return "".join(random.choice(string.digits + string.ascii_uppercase) for _ in range(4))
 
 
+def _base36(n):
+    """冲突兜底递增的后缀格式化：与 _suffix 同一 36 进制字符集，恒 4 位。"""
+    chars = string.digits + string.ascii_uppercase
+    out = ""
+    while n:
+        out = chars[n % 36] + out
+        n //= 36
+    return out.rjust(4, "0")
+
+
 def next_code():
     prefix = datetime.now().strftime("%Y%m%d%H%M")
     code = prefix + _suffix()
@@ -50,11 +60,11 @@ def next_code():
         if not exists:
             return code
         code = prefix + _suffix()
-    # 极端情况下按基数递增
+    # 极端情况下按基数递增（36 进制进 36 进制出，杜绝混进制）
     base = int(code[12:], 36)
     for i in range(1, 36 ** 4):
         n = (base + i) % (36 ** 4)
-        candidate = prefix + format(n, "04X")
+        candidate = prefix + _base36(n)
         if not store.one("SELECT 1 FROM diy_cards WHERE id=?", (candidate,)) and not store.one("SELECT 1 FROM diy_codes WHERE code=?", (candidate,)):
             return candidate
     raise ValueError("导入码发号失败")
