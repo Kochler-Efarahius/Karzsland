@@ -363,7 +363,7 @@ oxford,oxford,牛津,02英国,2,1,金卡,战斗机单位,世纪大战,官方,无
 vildebeest,vildebeest,牛羚,02英国,2,1,银卡,轰炸机单位,战友,官方,无,True,预备,,其他,伤害,"敌方总部,敌方单位,友方单位",1,2,ly,VILDEBEEST,保留,,友方单位造成 1 点对战伤害时，对敌方总部造成 2 点伤害。
 valentine_mk_ii,valentine_mk_ii,瓦伦丁 Mk II,02英国,2,1,铁卡,坦克单位,国土阵线,官方,无,True,活跃,"协力,奋战",部署,其他,其他,2,3,w0,VALENTINE Mk II,保留,,"协力,奋战部署：若上回合友方部署过英国步兵，获得闪击。"
 his_majestys_chosen,his_majestys_chosen,皇家旨意,02英国,2,,金卡,指令,战区,官方,无,True,活跃,,其他,其他,手牌,,,0F,HIS MAJESTY'S CHOSEN,保留,,从 3 张随机英国精英单位中选择1 张加入手牌。
-royal_scots,royal_scots,皇家苏格兰团,02英国,2,1,铜卡,步兵单位,突破,官方,无,True,预备,,其他,其他,自身,1,5,gD,ROYAL SCOTS,保留,,本单位在手中或场上时，始终是随机效果的目标。
+royal_scots,royal_scots,皇家苏格兰团,02英国,2,1,铁卡,步兵单位,突破,官方,无,True,预备,,其他,其他,自身,1,5,gD,ROYAL SCOTS,保留,,本单位在手中或场上时，始终是随机效果的目标。
 supply_drop,supply_drop,空投补给,02英国,2,,铁卡,指令,基础,官方,无,True,预备,,其他,增益,其他,,,0x,SUPPLY DROP,保留,,使 1 个坦克或步兵获得 +4 防御力和守护，失去烟幕。
 1st_gurkha_rifles,1st_gurkha_rifles,第 1 廓尔喀团,02英国,2,1,银卡,步兵单位,军团,官方,无,True,活跃,守护,其他,增益,其他,1,4,hR,1st GURKHA RIFLES,保留,,守护友方使用指令时，获得 +1 攻击力。
 no_1_commando,no_1_commando,第 1 突击队,02英国,2,1,铜卡,步兵单位,战区,官方,无,True,活跃,烟幕,其他,"伤害,消灭",自身,1,3,1W,No. 1 COMMANDO,保留,,烟幕消灭受到本单位对战伤害的单位。
@@ -836,7 +836,7 @@ road_to_berlin,road_to_berlin,柏林之路,04苏联,1,,金卡,指令,军团,官�
 321st_rifle_regiment,321st_rifle_regiment,步兵第 321 团,04苏联,1,1,铁卡,步兵单位,基础,官方,无,True,预备,闪击,亡计,其他,其他,1,2,8H,321st RIFLE REGIMENT,保留,,闪击亡计：将 1 个“轻步兵”加入支援阵线。
 51st_rifle_brigade,51st_rifle_brigade,步兵第 51 旅,04苏联,1,1,铁卡,步兵单位,海战,官方,无,True,活跃,守护,其他,增益,其他,0,2,t6,51st RIFLE BRIGADE,保留,,守护友方转换卡牌时，获得 +1+2。
 89th_infantry_regiment,89th_infantry_regiment,步兵第 89 团,04苏联,1,1,铁卡,步兵单位,基础,官方,无,True,活跃,守护,其他,其他,其他,1,3,8X,89th INFANTRY REGIMENT,保留,,守护
-97th_rifles,97th_rifles,步兵第 97 团,04苏联,1,1,银卡,步兵单位,基础,官方,无,True,活跃,守护,亡计,抽牌,牌堆,1,2,pp,97th RIFLES,保留,,守护亡计：将 1 张“步兵第 414 团”洗入卡组，抽 1 张牌。
+97th_rifles,97th_rifles,步兵第 97 团,04苏联,1,1,金卡,步兵单位,基础,官方,无,True,活跃,守护,亡计,抽牌,牌堆,1,2,pp,97th RIFLES,保留,,守护亡计：将 1 张“步兵第 414 团”洗入卡组，抽 1 张牌。
 polikarpov_po2,polikarpov_po2,波-2,04苏联,1,1,铁卡,轰炸机单位,忠诚,官方,无,True,活跃,,其他,其他,其他,1,2,9i,POLIKARPOV PO-2,保留,,
 polikarpov_po2ii,polikarpov_po2ii,波-2-II（衍生物）,04苏联,1,1,铁卡,轰炸机单位,衍生物,衍生物,无,False,衍生,,亡计,其他,手牌,1,2,jc,POLIKARPOV PO-2-II,新建,,亡计：将 1 张“来自人民”加入手牌。
 3rd_morskoi_pekhoty,3rd_morskoi_pekhoty,海军步兵第 3 旅,04苏联,1,1,铜卡,步兵单位,澳新风暴,官方,无,True,活跃,,部署,其他,其他,1,1,zC,3rd MORSKOI PEKHOTY,保留,,部署：将 1 个“轻步兵”加入支援阵线，将 1 张“爆破”加入手中。
