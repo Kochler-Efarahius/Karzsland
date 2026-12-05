@@ -41,7 +41,7 @@ await evl("(()=>{const i=document.querySelector('#anOverlayT');i.value=6;i.dispa
 const after=await evl("({tstar:document.querySelectorAll('#anOverlay .chart-tstar').length,status:document.querySelector('#anStatus').textContent})");
 check("放大后改 t* 重算", after.tstar>=1, after);
 await evl("document.querySelector('#anOverlayClose').click()");await sleep(300);
-const shot=await send("Page.captureScreenshot",{format:"png"});writeFileSync(join(process.cwd(),"design","app-shots","52-analysis.png"),Buffer.from(shot.data,"base64"));
+const shot=await send("Page.captureScreenshot",{format:"png"});mkdirSync(join(process.cwd(),"design","app-shots"),{recursive:true});writeFileSync(join(process.cwd(),"design","app-shots","52-analysis.png"),Buffer.from(shot.data,"base64"));
 } finally {
 if (demo.made) { await evl("fetch('/api/decks/' + '"+demo.id+"', {method:'DELETE'}).then(r=>r.status).catch(e=>0)"); console.log("cleanup demo deck:", demo.id); }
 }

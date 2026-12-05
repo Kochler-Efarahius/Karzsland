@@ -50,7 +50,7 @@ const b64 = Buffer.from(encodeURIComponent(JSON.stringify(settingsBefore)), "utf
 const restored = await evl("fetch('/api/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:decodeURIComponent(atob('" + b64 + "'))}).then(r=>r.status).catch(e=>0)");
 check("设置已恢复快照", restored===200, restored);
 await sleep(500);
-const shot=await send("Page.captureScreenshot",{format:"png"});writeFileSync(join(process.cwd(),"design","app-shots","54-settings.png"),Buffer.from(shot.data,"base64"));
+const shot=await send("Page.captureScreenshot",{format:"png"});mkdirSync(join(process.cwd(),"design","app-shots"),{recursive:true});writeFileSync(join(process.cwd(),"design","app-shots","54-settings.png"),Buffer.from(shot.data,"base64"));
 console.log(results.join("\n"));console.log("summary: "+results.filter(x=>x.startsWith("PASS")).length+"/"+results.length);
 console.log(problems.length?"PROBLEMS:\n"+problems.join("\n"):"no console errors");
 ws.close();child.kill();process.exit(results.some(x=>x.startsWith("FAIL"))?1:0);

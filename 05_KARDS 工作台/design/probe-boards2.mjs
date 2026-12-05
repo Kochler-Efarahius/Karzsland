@@ -14,11 +14,16 @@ const send=(method,params={})=>new Promise((resolve,reject)=>{const mid=++id;pen
 const evl=async(expression)=>{const r=await send("Runtime.evaluate",{expression,awaitPromise:true,returnByValue:true});if(r.exceptionDetails)throw new Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);return r.result.value;};
 const click=async(x,y)=>{await send("Input.dispatchMouseEvent",{type:"mousePressed",x,y,button:"left",clickCount:1});await send("Input.dispatchMouseEvent",{type:"mouseReleased",x,y,button:"left",clickCount:1});await sleep(180);};
 const check=(name,ok,extra)=>results.push((ok?"PASS ":"FAIL ")+name+" :: "+JSON.stringify(extra));
+const withTimeout=(p,ms)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error("timeout")),ms))]);
+let beforeBoards=null; // 新建前白板 id 快照，finally 只清差集，绝不猜 id
+try {
 await send("Page.enable");await send("Runtime.enable");await send("Emulation.setDeviceMetricsOverride",{width:1440,height:900,deviceScaleFactor:1,mobile:false});
 await send("Page.navigate",{url:"http://127.0.0.1:8787/#/boards"});await sleep(3000);
 const initial=await evl("({page:!!document.querySelector('.boards-page'),canvas:!!document.querySelector('.upper-canvas'),tabs:document.querySelectorAll('.board-tab').length,board:document.querySelector('.board-tab.on span')?.textContent})");
 check("白板页与 Fabric 画布加载", initial.page&&initial.canvas&&initial.tabs>0, initial);
-// 新建白板并加两个便签
+// 新建白板并加两个便签（先拍白板 id 快照，finally 按差集清理）
+try { beforeBoards = await evl("fetch('/api/boards').then(r=>r.json()).then(d=>d.items.map(x=>x.id))"); } catch (e) {}
+if (!Array.isArray(beforeBoards)) beforeBoards = null;
 await evl("document.querySelector('#boardNew').click()"); await sleep(1200);
 for (const txt of ["便签甲","便签乙"]) { await evl("document.querySelector('#noteBtn').click()"); await sleep(500); await evl("document.querySelector('.note-text').value='" + txt + "'; document.querySelector('.modal-foot .btn.primary').click()"); await sleep(650); }
 const notes=await evl("window.__kzBoard.canvas.getObjects().filter(o=>o.kind==='note').length");
@@ -32,10 +37,15 @@ check("撤销 / 重做便签", undone===1&&redone===2, {undone,redone});
 // 将第二个便签移开，避免重叠
 await evl("(()=>{const s=window.__kzBoard; const notes=s.canvas.getObjects().filter(o=>o.kind==='note'); if(notes[1]){notes[1].set({left:notes[1].left+260,top:notes[1].top+80}); notes[1].setCoords(); s.canvas.renderAll();} return 1;})()"); await sleep(300);
 const pts=await evl("(()=>{const s=window.__kzBoard,c=s.canvas,r=c.upperCanvasEl.getBoundingClientRect(),vt=c.viewportTransform;return c.getObjects().filter(o=>o.kind==='note').map(o=>{const p=o.getCenterPoint();return {x:r.left+p.x*c.getZoom()+vt[4],y:r.top+p.y*c.getZoom()+vt[5]};});})()");
-await evl("document.querySelector('[data-tool=link]').click()"); await sleep(300);
-await click(pts[0].x,pts[0].y); await click(pts[1].x,pts[1].y); await sleep(500);
-const linkRes=await evl("({links:window.__kzBoard.canvas.getObjects().filter(o=>o.kind==='link').length,arrows:window.__kzBoard.canvas.getObjects().filter(o=>o.kind==='linkArrow').length})");
-check("实际鼠标创建便签链接", linkRes.links===1&&linkRes.arrows>=1, linkRes);
+if (Array.isArray(pts) && pts.length>=2) {
+  await evl("document.querySelector('[data-tool=link]').click()"); await sleep(300);
+  await click(pts[0].x,pts[0].y); await click(pts[1].x,pts[1].y); await sleep(500);
+  const linkRes=await evl("({links:window.__kzBoard.canvas.getObjects().filter(o=>o.kind==='link').length,arrows:window.__kzBoard.canvas.getObjects().filter(o=>o.kind==='linkArrow').length})");
+  check("实际鼠标创建便签链接", linkRes.links===1&&linkRes.arrows>=1, linkRes);
+} else {
+  // 便签数不足 2（如撤销步骤偶发把便签清空）时不再用 pts[0] 崩溃，记 FAIL 后继续
+  check("实际鼠标创建便签链接", false, {notes:Array.isArray(pts)?pts.length:"bad"});
+}
 await evl("document.querySelector('#linkViewBtn').click()"); await sleep(300);
 const view=await evl("window.__kzBoard.linkView"); check("链接视图开关", view===true, {view});
 // 文字 + 橡皮擦
@@ -63,11 +73,27 @@ check("刷新后数据已保存", saved.notes===2&&saved.links===1&&saved.cards=
 await send("Page.reload"); await sleep(2800);
 const reloaded=await evl("({notes:window.__kzBoard.canvas.getObjects().filter(o=>o.kind==='note').length,links:window.__kzBoard.canvas.getObjects().filter(o=>o.kind==='link').length,cards:window.__kzBoard.canvas.getObjects().filter(o=>o.kind==='card').length})");
 check("刷新后对象完整恢复", reloaded.notes===2&&reloaded.links===1&&reloaded.cards===1, reloaded);
-await send("Page.captureScreenshot",{format:"png"}).then(r=>writeFileSync(join(process.cwd(),"design","app-shots","48-board.png"),Buffer.from(r.data,"base64")));
-console.log(results.join("\n"));console.log("summary: "+results.filter(x=>x.startsWith("PASS")).length+"/"+results.length);
-console.log(problems.length?"PROBLEMS:\n"+problems.join("\n"):"no console errors");
-// cleanup: 删掉本次新建的白板并彻底清除，不动用户已有白板
-const delB = await evl("fetch('/api/boards/' + window.__kzBoard.boardId, {method:'DELETE'}).then(r=>r.status).catch(e=>0)");
-await evl("fetch('/api/trash/purge',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'board',id:window.__kzBoard.boardId})})");
-console.log("cleanup board:", delB);
-ws.close();child.kill();process.exit(results.some(x=>x.startsWith("FAIL"))?1:0);
+await send("Page.captureScreenshot",{format:"png"}).then(r=>{mkdirSync(join(process.cwd(),"design","app-shots"),{recursive:true});writeFileSync(join(process.cwd(),"design","app-shots","48-board.png"),Buffer.from(r.data,"base64"));});
+} catch (e) {
+  results.push("FAIL 探针步骤异常 :: "+String((e&&e.message)||e));
+} finally {
+  // cleanup: 按「新建前快照差集」删掉本次新建的白板并彻底清除，任何路径（含 throw）都清场；
+  // 快照拿不到就什么都不删，绝不猜 id（避免并发运行或页面状态异常时误删他人/用户白板）
+  try {
+    if (Array.isArray(beforeBoards)) {
+      const after = await withTimeout(evl("fetch('/api/boards').then(r=>r.json()).then(d=>d.items.map(x=>x.id))"), 5000);
+      const created = (Array.isArray(after) ? after : []).filter(x => !beforeBoards.includes(x));
+      for (const bid of created) {
+        const delB = await withTimeout(evl("fetch('/api/boards/' + '" + bid + "', {method:'DELETE'}).then(r=>r.status).catch(e=>0)"), 5000);
+        try { await withTimeout(evl("fetch('/api/trash/purge',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'board',id:'" + bid + "'})})"), 5000); } catch (e) {}
+        console.log("cleanup board:", bid, delB);
+      }
+      if (created.length === 0) console.log("cleanup boards: none (diff empty)");
+    } else {
+      console.log("cleanup boards: skipped (no before snapshot)");
+    }
+  } catch (e) { console.log("cleanup error:", String((e&&e.message)||e)); }
+  console.log(results.join("\n"));console.log("summary: "+results.filter(x=>x.startsWith("PASS")).length+"/"+results.length);
+  console.log(problems.length?"PROBLEMS:\n"+problems.join("\n"):"no console errors");
+  ws.close();child.kill();process.exit(results.some(x=>x.startsWith("FAIL"))?1:0);
+}
