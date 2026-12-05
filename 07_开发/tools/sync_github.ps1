@@ -197,7 +197,7 @@ if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($upstream)) {
 
 # ---------------------------------------------------------------- 6. 推送
 Write-Host ""
-Write-Host "正在推送（首次推送约 220 MB，请耐心等待）…" -ForegroundColor Cyan
+Write-Host "正在推送…（首次约 220 MB；之后只传改动）" -ForegroundColor Cyan
 $pushOut = (& git push -u origin main 2>&1 | Out-String)
 if ($LASTEXITCODE -ne 0) {
     Log "推送失败：`n$pushOut" 'FAIL'
