@@ -43,6 +43,10 @@ CASES = {
                                                          "routes": [[1, 1, 1, 1, 1], [1, 1, 1, 0, 0]]}),
     "n6_old_second": ([2] * 6, [1] * 6, {"strategy": "old", "p": "second", "t": 3}),
     "n8_y2": ([2] * 8, [1] * 8, {}),
+    # T23 阶段二 E3-P1：钉住检索 d0 钳制语义——draw_of(ts)=3 > deck_left=M−H=1 时
+    # 旧引擎 search 序列恒 0（自相矛盾），现与 baseline 口径一致（E3 建议保留新行为）
+    "n2_ret_d0clamp": ([4, 2], [1, 1], {"retrievalEnabled": True, "ts": 3, "j": 0,
+                                          "M": 6, "k": 1, "b": 0, "ep": 1}),
 }
 
 

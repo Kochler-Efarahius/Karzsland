@@ -179,6 +179,9 @@ def run_case(rng, heavy=False):
     # 多路线语义：调度保留 c_keep=1 上界，完成配额 cJ 随机
     c_keep = [min(y_i, 1) for y_i in ys]
     cJ = [rng.randint(1, y_i) for y_i in ys]
+    if rng.random() < 0.25:  # E3-P2：覆盖越界配额（c_sched>c、c_sched=0、c_comp>y）
+        c_keep = [rng.randint(0, 2) for _ in ys]
+        cJ = [rng.randint(0, y_i + 2) for y_i in ys]
     A_ck = _mulligan_ref(M, Y, ys, c_keep, H, strategy)
     ref2_S, ref2_f = _probability_table_ref(M, Y, H, ys, cJ, A_ck, max_t, draw_of)
     new2_S, new2_f = analysis.series_dp(M, Y, ys, cJ, H, strategy, draw_of, max_t, cs_sched=c_keep)
