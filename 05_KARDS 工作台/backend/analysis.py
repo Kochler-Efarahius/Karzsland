@@ -52,8 +52,13 @@ def comb_product(vals):
 
 # ---------- F1–F3 起手与调度 ----------
 
-def start_distribution(M, Y, ys, H):
-    """F1: 起手构成 r 的概率。"""
+@lru_cache(maxsize=4096)
+def _start_distribution_cached(M, Y, ys, H):
+    """F1: 起手构成 r 的概率（T23 阶段一：按 (M,Y,ys,H) 缓存）。
+
+    边际分析的瓶颈扰动只改 c_i，起手分布不变——缓存后 2n 次 bottleneck
+    调用共享同一次起手枚举。返回的 dict 只读共享，调用方均不修改。
+    """
     denom = C(M, H)
     out = {}
     if denom == 0:
@@ -66,10 +71,19 @@ def start_distribution(M, Y, ys, H):
     return out
 
 
-def mulligan_distribution(M, Y, ys, cs, H, strategy="new"):
-    """F2–F3/F27: 调度后手牌向量 k 的概率。"""
+def start_distribution(M, Y, ys, H):
+    return _start_distribution_cached(M, Y, tuple(ys), H)
+
+
+@lru_cache(maxsize=4096)
+def _mulligan_cached(M, Y, ys, cs, H, strategy):
+    """F2–F3/F27: 调度后手牌向量 k 的概率（T23 阶段一：按参数缓存）。
+
+    策略对比块对同一 (ys,cs) 连算三种策略、主口径与 series 复用同参——
+    缓存后同参调用只枚举一次。
+    """
     out = {}
-    for r, pr in start_distribution(M, Y, ys, H).items():
+    for r, pr in _start_distribution_cached(M, Y, ys, H).items():
         if strategy == "none":
             out[r] = out.get(r, 0.0) + pr
             continue
@@ -90,6 +104,10 @@ def mulligan_distribution(M, Y, ys, cs, H, strategy="new"):
             if p:
                 out[k] = out.get(k, 0.0) + p
     return out
+
+
+def mulligan_distribution(M, Y, ys, cs, H, strategy="new"):
+    return _mulligan_cached(M, Y, tuple(ys), tuple(cs), H, strategy)
 
 
 # ---------- F8/F9/F34 达标概率 ----------
@@ -147,13 +165,53 @@ def completion_given_state(M, Y, H, ys, cs, k, draws, remaining=None, deck_left=
 
 
 def probability_table(M, Y, H, ys, cs, A, max_t, draw_of):
-    """K 分布 A 下，返回 t=1..max_t 的达标/确切概率。"""
+    """K 分布 A 下，返回 t=1..max_t 的达标/确切概率。
+
+    T23 阶段一：每只手只推导一次 rem/needs/非目标数与组合数行，逐 t 复用；
+    逐 t 对每只手的求和顺序与 completion_given_state 完全一致，浮点值不变。
+    """
+    n = len(ys)
+    prepared = []
+    for k, pk in A.items():
+        deck_left = M - H
+        remaining = [ys[i] - k[i] for i in range(n)]
+        deck_left = min(deck_left, sum(remaining) + (M - Y - H + sum(k)))
+        needs = tuple(max(0, cs[i] - k[i]) for i in range(n))
+        rem = tuple(remaining)
+        impossible = any(needs[i] > rem[i] for i in range(n))
+        non_target = deck_left - sum(rem)
+        zero_case = 1.0 if all(k[i] >= cs[i] for i in range(n)) else 0.0
+        row_top = max(0, min(non_target, deck_left))
+        row = [C(non_target, j) for j in range(row_top + 1)]
+        prepared.append((pk, rem, needs, impossible, non_target, deck_left, zero_case, row))
     S = [0.0] * (max_t + 1)
     for t in range(1, max_t + 1):
-        draws = draw_of(t)
+        draws_raw = draw_of(t)
         total = 0.0
-        for k, pk in A.items():
-            total += pk * completion_given_state(M, Y, H, ys, cs, k, draws)
+        for pk, rem, needs, impossible, non_target, deck_left, zero_case, row in prepared:
+            if draws_raw < 0:
+                val = 0.0
+            else:
+                draws = min(draws_raw, deck_left)
+                if draws == 0:
+                    val = zero_case
+                elif impossible:
+                    val = 0.0
+                else:
+                    denom = C(deck_left, draws)
+                    if denom == 0:
+                        val = 0.0
+                    else:
+                        f = _completion_hist(rem, needs)
+                        sub = 0.0
+                        for s in range(0, min(draws, len(f) - 1) + 1):
+                            w = f[s]
+                            if w:
+                                nt = draws - s
+                                if nt <= non_target:
+                                    sub += w * row[nt]
+                        val = clamp01(sub / denom)
+            total += pk * val
         S[t] = clamp01(total)
     if max_t >= 1:
         S[max_t] = 1.0
