@@ -79,5 +79,6 @@ MIT 只覆盖我们自己写的代码，不延伸至游戏素材。
 
 ## 备注
 
-- 版本库只收录可公开的资料；用户数据（`05_KARDS 工作台/data/`）、缩略图、设计截图、本地归档（`06_归档/`）不入库，见 `.gitignore`。
+- 版本库只收录可公开的资料；用户数据（`05_KARDS 工作台/data/`）、缩略图、设计截图、本地归档（`06_归档/`）、本机 Obsidian 配置不入库，见 `.gitignore`。
+- `00_AI速读/counts.json` 里的 `diy_cards` 只是本地 DIY 卡的**数量**（生成器写入，不含任何 DIY 正文与图片）；DIY 内容文件已按 `.gitignore` 排除在公开仓之外。
 - 公开仓库：<https://github.com/Kochler-Efarahius/Karzsland>；一键同步见 `上传到GitHub.bat`。
