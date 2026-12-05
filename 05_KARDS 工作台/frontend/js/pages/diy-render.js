@@ -6,6 +6,8 @@ export const CH = 1404;
 const RADIUS = 29;
 
 // 8 个卡面字族 + 5 个国家英文名字体（原版 CSS/FontFace 组合）
+// 第三项是「开源替代」：公开仓库不含商业字体（方正楷体），缺失时自动改载 OFL 字体，
+// 本地有原字体则行为完全不变。见 fonts/OFL-NotoSerifSC.txt。
 export const FONT_FILES = [
   ["Roboto-Black", "fonts/Roboto-Black.ttf"],
   ["Frank-Gothic-Demi-Cond", "fonts/FRADMCN.ttf"],
@@ -13,7 +15,8 @@ export const FONT_FILES = [
   ["Franklin-Gothic-Demi", "fonts/Franklin-Gothic-Demi.ttf"],
   ["SiYuanHeiTiBold", "fonts/SourceHanSansCN-Bold.otf"],
   ["SiYuanHeiTiNormal", "fonts/SiYuanHeiTi-Normal.otf"],
-  ["FangZhengKaiTi", "fonts/locationEngNameFonts/FangZhengKaiTiJianTi-1.ttf"],
+  ["FangZhengKaiTi", "fonts/locationEngNameFonts/FangZhengKaiTiJianTi-1.ttf",
+    "fonts/locationEngNameFonts/NotoSerifSC-Regular.ttf"],
   ["D-DAY", "fonts/D-DAY.ttf"],
   ["Ger", "fonts/locationEngNameFonts/Ger.woff2"],
   ["Eng", "fonts/locationEngNameFonts/Eng.woff2"],
@@ -26,11 +29,17 @@ let fontsPromise = null;
 
 export function ensureFonts(assetUrl) {
   if (fontsPromise) return fontsPromise;
-  const jobs = FONT_FILES.map(([name, file]) => {
+  const loadFace = (name, file) => {
+    const face = new FontFace(name, "url(\"" + assetUrl(file) + "\")");
+    document.fonts.add(face);
+    return face.load();
+  };
+  const jobs = FONT_FILES.map(([name, file, fallback]) => {
     try {
-      const face = new FontFace(name, "url(\"" + assetUrl(file) + "\")");
-      document.fonts.add(face);
-      return face.load().catch(() => null);
+      // 先试原字体；失败（公开仓库里没有这个商业字体）再试开源替代
+      return loadFace(name, file)
+        .catch(() => (fallback ? loadFace(name, fallback) : Promise.reject(new Error("missing"))))
+        .catch(() => null);
     } catch (e) {
       return Promise.resolve(null);
     }

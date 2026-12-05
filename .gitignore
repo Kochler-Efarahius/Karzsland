@@ -26,6 +26,8 @@ __pycache__/
 # 卡组导出：只保留 README 引用的那份示例，其余为个人卡组
 01_卡牌数据库/卡组/*.txt
 !01_卡牌数据库/卡组/宇 宙 苏.txt
+# 商业字体：本地保留（渲染效果不变），公开仓库用 OFL 替代（NotoSerifSC-Regular.ttf）
+*FangZhengKaiTi*
 
 # ---- 同步脚本日志 ----
 07_开发/logs/
