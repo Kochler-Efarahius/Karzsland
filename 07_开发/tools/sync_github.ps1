@@ -198,8 +198,20 @@ if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($upstream)) {
 # ---------------------------------------------------------------- 6. 推送
 Write-Host ""
 Write-Host "正在推送…（首次约 220 MB；之后只传改动）" -ForegroundColor Cyan
-$pushOut = (& git push -u origin main 2>&1 | Out-String)
-if ($LASTEXITCODE -ne 0) {
+# GitHub 的 443 端口在本机链路上会间歇性被重置，失败就退避重试，别让用户手动点第二次
+$pushOut = ""
+$pushOk = $false
+for ($attempt = 1; $attempt -le 5; $attempt++) {
+    $pushOut = (& git push -u origin main 2>&1 | Out-String)
+    if ($LASTEXITCODE -eq 0) { $pushOk = $true; break }
+    if ($pushOut -match 'Permission denied \(publickey\)|rejected|non-fast-forward') { break }
+    if ($attempt -lt 5) {
+        Write-Host ("  第 {0} 次失败（{1}），{2} 秒后重试…" -f $attempt, ($pushOut -split "`n")[0].Trim(), (5 * $attempt)) -ForegroundColor Yellow
+        Log ("推送第 $attempt 次失败，退避重试：" + ($pushOut -split "`n")[0].Trim()) 'WARN'
+        Start-Sleep -Seconds (5 * $attempt)
+    }
+}
+if (-not $pushOk) {
     Log "推送失败：`n$pushOut" 'FAIL'
     Write-Host ""
     if ($pushOut -match 'Permission denied \(publickey\)') {
