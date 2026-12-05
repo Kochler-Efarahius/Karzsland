@@ -633,6 +633,7 @@ async function compute(silent) {
   if (state.loading) { state.pending = true; return; }
   state.loading = true;
   const deckId = state.deck.id;
+  if (refs.cancel) refs.cancel.hidden = false;
   renderStatus();
   try {
     const result = await api("/api/analysis/compute", { method: "POST", body: { deckId, params: paramsForApi() } });
@@ -659,9 +660,13 @@ async function compute(silent) {
     const warnMsg = result.warnings && result.warnings.length ? "分析提示：" + result.warnings.join("；") : "";
     if (!silent && warnMsg && warnMsg !== state.lastWarn) { toast(warnMsg, "warn"); state.lastWarn = warnMsg; }
   } catch (err) {
-    if (!silent && state.deck && state.deck.id === deckId) toast("计算失败：" + err.message, "bad");
+    // 取消是用户主动行为：静默恢复状态，不弹错误
+    if (!(err && err.code === "analysis_cancelled") && !silent && state.deck && state.deck.id === deckId) {
+      toast("计算失败：" + err.message, "bad");
+    }
   } finally {
     state.loading = false;
+    if (refs.cancel) refs.cancel.hidden = true;
     if (state.pending) { state.pending = false; compute(false); }
     else renderStatus();
   }
@@ -745,7 +750,7 @@ function renderShell() {
     '</aside>' +
     '<aside class="an-param-panel"><div class="an-panel-head an-param-head"><div><span class="an-eyebrow">参数</span><h2>F1–F36</h2></div><span class="an-pill">1–8 节</span></div><div class="an-params" id="anParams"></div><div class="an-param-status" id="anStatus">未导入卡组</div></aside>' +
     '<main class="an-chart-panel">' +
-      '<div class="an-chart-head"><div><span class="an-eyebrow">图表</span><h2>卡组数据分析</h2></div><div class="an-chart-actions"><span id="anChartCount"></span><button class="btn" id="anRefresh" type="button">重算</button></div></div>' +
+      '<div class="an-chart-head"><div><span class="an-eyebrow">图表</span><h2>卡组数据分析</h2></div><div class="an-chart-actions"><span id="anChartCount"></span><button class="btn" id="anCancel" type="button" hidden>取消</button><button class="btn" id="anRefresh" type="button">重算</button></div></div>' +
       '<div class="an-chart-grid" id="anChartGrid"></div>' +
       '<div class="an-empty" id="anEmpty"><div class="an-empty-inner"><h3>还没有导入卡组</h3><p>从卡组库导入一套卡组，点选目标牌即可开始 F1–F36 分析（种类越多计算越慢）。</p><button class="btn primary" id="anEmptyImport" type="button">从卡组库导入</button></div></div>' +
       '<div class="an-overlay" id="anOverlay" hidden><div class="an-overlay-head"><div><span class="an-eyebrow">图表放大</span><h3 id="anOverlayTitle"></h3><p id="anOverlaySub"></p></div><div class="an-overlay-actions"><label class="an-field">t* <input type="number" id="anOverlayT" min="1" max="30"></label><button class="an-overlay-min" id="anOverlayClose" type="button" title="复原">−</button></div></div><div class="an-overlay-chart" id="anOverlayChart"></div></div>' +
@@ -764,7 +769,7 @@ export default async function render({ view }) {
     status: shell.querySelector("#anStatus"), grid: shell.querySelector("#anChartGrid"),
     empty: shell.querySelector("#anEmpty"), overlay: shell.querySelector("#anOverlay"),
     overlayTitle: shell.querySelector("#anOverlayTitle"), overlaySub: shell.querySelector("#anOverlaySub"),
-    overlayT: shell.querySelector("#anOverlayT"),
+    overlayT: shell.querySelector("#anOverlayT"), cancel: shell.querySelector("#anCancel"),
     kpi: null, margins: null
   };
   refs.deckImport.addEventListener("click", importDeckModal);
@@ -781,6 +786,9 @@ export default async function render({ view }) {
   });
   shell.querySelector("#anOverlayClose").addEventListener("click", closeOverlay);
   shell.querySelector("#anRefresh").addEventListener("click", () => compute(false));
+  shell.querySelector("#anCancel").addEventListener("click", () => {
+    api("/api/analysis/cancel", { method: "POST" }).catch(() => {});
+  });
   shell.querySelector("#anOverlayT").addEventListener("change", () => {
     state.params.tstar = Math.max(1, Math.min(30, Number(shell.querySelector("#anOverlayT").value) || 1));
     scheduleCompute();

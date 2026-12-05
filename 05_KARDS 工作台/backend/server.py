@@ -19,6 +19,7 @@ from pathlib import Path
 
 import base64
 import analysis
+import analysis_pool
 import boards
 import diy
 import cards
@@ -35,6 +36,10 @@ APP = {"name": "卡兹大陆", "version": "0.6.0", "stage": "P9"}
 DEFAULT_PORT = 8787
 PORT_TRIES = 20
 MAX_BODY = 8 * 1024 * 1024
+
+# T23：分析计算常驻子进程（大 n 期间其他 API 不被 GIL 卡住，支持取消）。
+# ANALYSIS_SYNC=1 时 compute 走同步回退（测试/排查用）。
+_ANALYSIS_POOL = analysis_pool.AnalysisWorker()
 
 STATIC_PREFIXES = (
     ("/css/", loc.FRONTEND / "css"),
@@ -385,7 +390,20 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(404, "deck_not_found", "卡组不存在")
         params = body.get("params") or {}
         try:
-            result = analysis.compute(deck, params)
+            result = None
+            if os.environ.get("ANALYSIS_SYNC") != "1":
+                # T23：默认走常驻子进程（大 n 不阻塞其他 API，可取消）；
+                # 子进程不可用时回退同步路径，行为与旧版一致
+                try:
+                    result = _ANALYSIS_POOL.compute(deck, params)
+                except analysis_pool.AnalysisCancelled:
+                    raise ApiError(400, "analysis_cancelled", "计算已取消")
+                except analysis_pool.AnalysisUnavailable as exc:
+                    log_line("analysis pool unavailable, fallback to sync: %s" % exc)
+            if result is None:
+                result = analysis.compute(deck, params)
+        except ApiError:
+            raise
         except ValueError as exc:
             raise ApiError(400, "invalid_params", str(exc))
         except Exception as exc:
@@ -395,6 +413,10 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, result.get("code") or "invalid_params", result.get("message") or "参数不合法")
         analysis.save_state(deck_id, params)
         return result
+
+    def _api_analysis_cancel(self, body):
+        cancelled = _ANALYSIS_POOL.cancel()
+        return {"ok": True, "cancelled": cancelled}
 
     def _api_analysis_get(self, deck_id):
         state = analysis.get_state(deck_id)
@@ -595,6 +617,7 @@ class Handler(BaseHTTPRequestHandler):
                 ("GET", "/api/diy/templates"): lambda self, q, b: self._api_diy_templates(q),
                 ("POST", "/api/diy/templates"): lambda self, q, b: self._api_diy_template_save(None, b),
                 ("POST", "/api/analysis/compute"): lambda self, q, b: self._api_analysis_compute(b),
+                ("POST", "/api/analysis/cancel"): lambda self, q, b: self._api_analysis_cancel(b),
                 ("GET", "/api/boards"): lambda self, q, b: self._api_boards(q),
                 ("POST", "/api/boards"): lambda self, q, b: self._api_board_create(b),
                 ("GET", "/api/decks"): lambda self, q, b: self._api_decks(q),
@@ -701,7 +724,7 @@ class Handler(BaseHTTPRequestHandler):
                     if method == "DELETE":
                         self._send_json(self._api_diy_delete(card_id)); return
                     raise ApiError(405, "method_not_allowed", "DIY 卡只支持 GET/PUT/DELETE")
-                if path.startswith("/api/analysis/") and path != "/api/analysis/compute":
+                if path.startswith("/api/analysis/") and path not in ("/api/analysis/compute", "/api/analysis/cancel"):
                     rest = path[len("/api/analysis/"):]
                     parts = [x for x in rest.split("/") if x]
                     if len(parts) == 1:

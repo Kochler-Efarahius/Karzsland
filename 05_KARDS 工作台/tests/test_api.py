@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """P1 接口冒烟与安全边界（临时 user.db，隔离真实数据）。"""
 import json
+import os
 import socket
 import sys
 import threading
@@ -21,6 +22,9 @@ from support import TempStore  # noqa: E402
 class ApiTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # 接口冒烟走同步分析路径（不 spawn 子进程，保持用例快且确定）；
+        # 子进程池本身的行为在 test_analysis_pool.py 单独覆盖
+        os.environ["ANALYSIS_SYNC"] = "1"
         cls.ctx = TempStore().__enter__()
         cls.httpd = server.create_server(0)
         cls.port = cls.httpd.server_address[1]
@@ -32,6 +36,7 @@ class ApiTest(unittest.TestCase):
         cls.httpd.shutdown()
         cls.httpd.server_close()
         cls.ctx.__exit__(None, None, None)
+        os.environ.pop("ANALYSIS_SYNC", None)
 
     # ---------- helpers ----------
     def _url(self, path):
