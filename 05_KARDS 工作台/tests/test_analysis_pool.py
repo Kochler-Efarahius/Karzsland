@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 """T23 子进程池：池内 compute 与同步一致、空闲取消返回 False、在途任务可取消。"""
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -47,6 +49,35 @@ class AnalysisPoolTest(unittest.TestCase):
     def test_cancel_when_idle_returns_false(self):
         worker = analysis_pool.AnalysisWorker()
         self.assertFalse(worker.cancel())
+
+    def test_cancel_inflight_task(self):
+        deck = make_deck([2] * 9)  # n=9/y2 秒级耗时，足够捕获在途窗口
+        params = make_params(9)
+        worker = analysis_pool.AnalysisWorker()
+        try:
+            box = {}
+
+            def job():
+                try:
+                    box["r"] = worker.compute(deck, params)
+                except Exception as exc:  # noqa: BLE001 - 断言异常类型
+                    box["r"] = exc
+
+            th = threading.Thread(target=job)
+            th.start()
+            deadline = time.time() + 15
+            while time.time() < deadline and not worker._busy:
+                time.sleep(0.05)
+            self.assertTrue(worker._busy, "任务未进入在途状态")
+            self.assertTrue(worker.cancel())
+            th.join(timeout=20)
+            r = box.get("r")
+            self.assertIsInstance(r, analysis_pool.AnalysisCancelled)
+            # 取消后池可继续使用
+            again = worker.compute(make_deck([2, 2]), make_params(2))
+            self.assertTrue(again.get("ok"))
+        except analysis_pool.AnalysisUnavailable:
+            self.skipTest("子进程在本环境不可用")
 
 
 if __name__ == "__main__":

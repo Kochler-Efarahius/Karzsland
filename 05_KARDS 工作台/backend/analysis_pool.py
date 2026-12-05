@@ -44,6 +44,9 @@ def _worker_loop(job_q, out_q):
         try:
             _, deck, params = job
             out_q.put(("ok", analysis.compute(deck, params)))
+        except ValueError as exc:
+            # 参数类错误单独回传，主进程映射为 invalid_params（与同步路径同码）
+            out_q.put(("value_error", str(exc)))
         except Exception as exc:  # noqa: BLE001 - 错误原文回传主进程
             out_q.put(("err", str(exc)))
 
@@ -84,11 +87,12 @@ class AnalysisWorker:
         """在子进程里跑 analysis.compute；被取消抛 AnalysisCancelled。"""
         with self._flight:
             with self._ctl:
-                self._ensure_locked()
                 self._cancel.clear()
                 self._busy = True
                 gen = self._gen
                 try:
+                    # _ensure 也在 try 内：spawn 失败映射为 Unavailable，调用方回退同步
+                    self._ensure_locked()
                     self._job_q.put(("compute", deck, params))
                 except Exception as exc:
                     self._reset_locked()
@@ -103,6 +107,8 @@ class AnalysisWorker:
                         continue
                     if kind == "ok":
                         return payload
+                    if kind == "value_error":
+                        raise ValueError(payload)
                     raise AnalysisJobError(payload)
             except (EOFError, OSError):
                 # worker 意外死亡：若是刚被取消，按取消处理；否则回退同步

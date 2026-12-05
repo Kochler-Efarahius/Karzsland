@@ -24,6 +24,7 @@ class ApiTest(unittest.TestCase):
     def setUpClass(cls):
         # 接口冒烟走同步分析路径（不 spawn 子进程，保持用例快且确定）；
         # 子进程池本身的行为在 test_analysis_pool.py 单独覆盖
+        cls._sync_env = os.environ.get("ANALYSIS_SYNC")
         os.environ["ANALYSIS_SYNC"] = "1"
         cls.ctx = TempStore().__enter__()
         cls.httpd = server.create_server(0)
@@ -36,7 +37,10 @@ class ApiTest(unittest.TestCase):
         cls.httpd.shutdown()
         cls.httpd.server_close()
         cls.ctx.__exit__(None, None, None)
-        os.environ.pop("ANALYSIS_SYNC", None)
+        if cls._sync_env is None:
+            os.environ.pop("ANALYSIS_SYNC", None)
+        else:
+            os.environ["ANALYSIS_SYNC"] = cls._sync_env
 
     # ---------- helpers ----------
     def _url(self, path):
@@ -453,6 +457,12 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(status, 400)
         self._json("/api/decks/" + deck_id, "DELETE")
         self._json("/api/decks/" + deck_id + "/purge", "DELETE")
+
+    def test_analysis_cancel_route(self):
+        status, result = self._json("/api/analysis/cancel", "POST", {})
+        self.assertEqual(status, 200)
+        self.assertTrue(result["ok"])
+        self.assertFalse(result["cancelled"])
 
 if __name__ == "__main__":
     unittest.main()

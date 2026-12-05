@@ -787,6 +787,8 @@ export default async function render({ view }) {
   shell.querySelector("#anOverlayClose").addEventListener("click", closeOverlay);
   shell.querySelector("#anRefresh").addEventListener("click", () => compute(false));
   shell.querySelector("#anCancel").addEventListener("click", () => {
+    // 同时丢弃排队中的重算，否则取消后待办立即自动重启，观感是「取消没用」
+    state.pending = false;
     api("/api/analysis/cancel", { method: "POST" }).catch(() => {});
   });
   shell.querySelector("#anOverlayT").addEventListener("change", () => {

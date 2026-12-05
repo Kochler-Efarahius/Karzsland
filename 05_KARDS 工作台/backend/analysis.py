@@ -52,7 +52,7 @@ def comb_product(vals):
 
 # ---------- F1–F3 起手与调度 ----------
 
-@lru_cache(maxsize=4096)
+@lru_cache(maxsize=256)
 def _start_distribution_cached(M, Y, ys, H):
     """F1: 起手构成 r 的概率（T23 阶段一：按 (M,Y,ys,H) 缓存）。
 
@@ -75,7 +75,7 @@ def start_distribution(M, Y, ys, H):
     return _start_distribution_cached(M, Y, tuple(ys), H)
 
 
-@lru_cache(maxsize=4096)
+@lru_cache(maxsize=256)
 def _mulligan_cached(M, Y, ys, cs, H, strategy):
     """F2–F3/F27: 调度后手牌向量 k 的概率（T23 阶段一：按参数缓存）。
 
