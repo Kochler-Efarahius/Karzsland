@@ -2,7 +2,7 @@
 rem ============================================================
 rem  Double-click to sync this repository to GitHub.
 rem  All logic lives in 07_*\tools\sync_github.ps1  (guards + log)
-rem  Log: 07_开发\logs\sync.log
+rem  Log: 07_??????\logs\sync.log
 rem ============================================================
 chcp 65001 >nul
 setlocal
@@ -15,7 +15,7 @@ echo.
 if "%RC%"=="0" (
   echo [DONE] Sync finished.
 ) else (
-  echo [FAILED] Exit code %RC% - see 07_开发\logs\sync.log
+  echo [FAILED] Exit code %RC% - see 07_??????\logs\sync.log
 )
 echo.
 pause
