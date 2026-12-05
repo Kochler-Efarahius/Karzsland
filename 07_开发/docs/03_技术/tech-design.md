@@ -31,12 +31,12 @@
 
 | 项 | 事实 | 依据 |
 |---|---|---|
-| 进程 | 单进程 `ThreadingHTTPServer`，只绑 `127.0.0.1` | `server.py:762-772` |
-| 端口 | 默认 8787，被占用自动 +1（上限 `PORT_TRIES`）；`allow_reuse_address = False` 保证真单实例 | `server.py:762-770`、`run.ps1` |
+| 进程 | 单进程 `ThreadingHTTPServer`，只绑 `127.0.0.1` | `server.py:842-850`、`:869-905` |
+| 端口 | 默认 8787，被占用自动 +1（上限 `PORT_TRIES`）；`allow_reuse_address = False` 保证真单实例 | `server.py:35-36`、`:844`、`:880-891`、`run.ps1` |
 | 启动 | `run.ps1` 起进程 → 轮询 `data/runtime.json` → 用 Edge `--app` 打开；已有实例则复用 | `run.ps1` |
 | 日志 | `data/server.log`（5MB 轮转，保留 1 份 `.1`） | `server.py` 的 `log_line` |
-| 用户库 | `data/user.db`；每日首次启动自动备份，保留 7 份；手动备份另 7 份 | `store.py:314-350`、`maintenance.py` |
-| 版本号 | `APP = {"name":"卡兹大陆","version":"0.6.0","stage":"P9"}`，`/api/health` 回显 | `server.py:33` |
+| 用户库 | `data/user.db`；每日首次启动自动备份，保留 7 份；手动备份另 7 份 | `store.py:412`（调用）、`:448-473`（原子备份）、`:509-541`（每日/手动）、`maintenance.py` |
+| 版本号 | `APP = {"name":"卡兹大陆","version":"0.6.0","stage":"P9"}`，`/api/health` 回显 | `server.py:34` |
 
 ## 3. 后端模块
 
@@ -72,15 +72,15 @@
 表：`cards`、`card_keywords`、`card_relations`、`metadata`。
 注意表名是 **`card_relations`**，不是 `relations`（写错就会 `no such table`）。
 
-### 5.2 用户库 `data/user.db`（可写，`SCHEMA_VERSION = 1`）
+### 5.2 用户库 `data/user.db`（可写，`SCHEMA_VERSION = 6`）
 
-15 张表：`settings`、`schema_migrations`、`decks`、`deck_cards`、`boards`、`board_links`、`board_assets`、`analysis_states`、`diy_cards`、`diy_codes`、`diy_versions`、`diy_nations`、`diy_keywords`、`diy_packs`、`trash`。
+16 张表：`settings`、`schema_migrations`、`decks`、`deck_cards`、`boards`、`board_links`、`board_assets`、`analysis_states`、`diy_cards`、`diy_codes`、`diy_versions`、`diy_templates`、`diy_nations`、`diy_keywords`、`diy_packs`、`trash`。
 删除是**软删**（`deleted_at`），回收站统一在 `trash` 表；白板外部图片存 `data/user-images/<boardId>/<sha256>.<ext>`。
 
 ## 6. 前端
 
 - 无构建、无打包：`index.html` + ES Module；`js/router.js` 是 hash 路由（9 条），页面按需 `import()`。
-- 页面：`js/pages/{home,cards,decks,deck-new,deck-edit,boards,analysis,diy,settings}.js`。
+- 页面：`js/pages/{home,cards,decks,deck-new,deck-edit,boards,analysis,diy,settings}.js`（另有 `diy-render.js`：DIY 卡面渲染模块，被 diy.js 引用，不是路由页）。
 - 公共件：`js/api.js`（fetch 包装）、`js/ui/{modal,toast,empty,num-field}.js`、`js/charts.js`（SVG 图表）、`js/themes.js`（12 套主题）。
 - 样式分层：`tokens.css`（变量）→ `base.css` → `layout.css` → `components.css` → `pages.css` → `themes.css`。新增样式优先加进 `pages.css` 对应页区块，别新开文件。
 - `vendor/fabric.min.js` 只服务白板；vendor 目录不许随意升级。
@@ -99,7 +99,11 @@
 
 - 第三方依赖实际只有 **Pillow**（`cards.py:11`、`deck_image.py:6`，本机 12.3.0）。`数据库总说明书.md:120` 写的「stdlib MVP，无第三方依赖」与代码不符。
 - 两份 Python 并存：`run.ps1` 写死的 DSH 运行时（3.12，含 Pillow）与 PATH 上的 3.15（也含 Pillow）。**换机器必须改 `run.ps1:9`**。
-- `00_AI速读/schema.json:44` 说衍生物导入码 1 字符，实际数据 84/85 是 2 字符，生成器 `build_ai_pack.py:58` 同错。
+- `00_AI速读/schema.json` 与生成器的衍生物导入码描述曾同错（1 字符口径），T04 已改对（现为「84/85 张 2 字符、1 张 1 字符」），此条留作变更记录。
+- `window.__kzBoard`（boards.js:870）、`window.__kzDiy/__kzDiyRender`（diy.js:1061）是 design/ 下探针与导出脚本的承重把手，不是调试残留，勿删。
+- 兜底 except 不特判连接中断：客户端断开会被记成 500 + 完整 traceback（`server.py:812-815`）；n≥14 长计算并发超时期能在 server.log 看到，属日志噪音非故障。
+- `decks.py:18-21` 把 `03_系统/转录/scripts` 塞进 sys.path 并 `import deck as deck_rules`（同名/盟国金卡校验实现在那边，方案 §9.5）——05 对 03 有运行时只读依赖。
+- `design/run-probes.ps1:39` 也写死 DSH Python 路径（与 `run.ps1:9` 同款），换机器一并改。
 - 程序方案 §5 的 `num-field` 数值控件（`frontend/js/ui/num-field.js`，198 行）实际未启用：零实例化，仅 `app.js:7` 副作用 import 挂着；页面用原生 `<input type=number>`，min/max 前端镜像、后端 `_num` 钳制。
 - `deck_image.py:24` 写死 `C:\Windows\Fonts\msyh*.ttc` 字体路径，违背 `locations.py`「不写盘符」声明；非 Windows 静默退回 `ImageFont.load_default()`（本机无影响）。
 
