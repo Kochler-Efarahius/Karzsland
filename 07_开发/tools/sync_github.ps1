@@ -5,6 +5,7 @@
 .DESCRIPTION
     双击库根目录的「上传到GitHub.bat」即可调用本脚本。
     推送前先过四道闸门：禁用路径 / 个人 DIY 导出 / 单文件体积 / 密钥扫描。
+    闸门同时覆盖「工作区改动」与「已提交但尚未推送的提交」。
     任何一道不过就中止，不提交、不推送。
 
     日志：07_开发\logs\sync.log
@@ -62,6 +63,10 @@ if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($remote)) {
 }
 $remote = $remote.Trim()
 Log "远程 origin = $remote"
+if ($remote -notmatch '(?i)github\.com[:/]Kochler-Efarahius/Karzsland(\.git)?$') {
+    Log "origin 指向的不是 Karzsland：$remote；已中止，避免推错仓库。" 'FAIL'
+    exit 2
+}
 
 $branch = (& git rev-parse --abbrev-ref HEAD).Trim()
 if ($branch -ne 'main') {
@@ -83,23 +88,38 @@ foreach ($line in $porcelain) {
     if ($flag -notmatch 'D' -and (Test-Path -LiteralPath $p -PathType Leaf)) { $payload += $p }
 }
 
+# 2b. 未推送提交：工作区已看不到的内容也必须一起过闸门
+$upRef = (& git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>$null)
+$hasUpstream = ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($upRef))
+$ahead = 0
+$pendingPaths = @()
+$pendingDiff = ""
+if ($hasUpstream) {
+    $ahead = [int](& git rev-list --count '@{u}..HEAD' 2>$null)
+    if ($ahead -gt 0) {
+        $pendingPaths = @(& git diff --name-only --diff-filter=ACMR '@{u}..HEAD' 2>$null)
+        $pendingDiff = (& git diff -U0 '@{u}..HEAD' -- . 2>$null | Out-String)
+    }
+} else {
+    # 首次推送：全库已跟踪文件都过一遍闸门
+    $pendingPaths = @(& git ls-files)
+}
+$scanPaths = @($payload + $pendingPaths | Sort-Object -Unique)
+
 if ($changed.Count -eq 0) {
-    $upRef = (& git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>$null)
-    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($upRef)) {
+    if (-not $hasUpstream) {
         Log "没有新改动，但仓库从未推送过（无上游），直接推送"
+    } elseif ($ahead -gt 0) {
+        Log "没有新改动，但有 $ahead 个提交未推送，继续推送"
     } else {
-        $ahead = (& git rev-list --count '@{u}..HEAD' 2>$null)
-        if ($LASTEXITCODE -eq 0 -and [int]$ahead -gt 0) {
-            Log "没有新改动，但有 $ahead 个提交未推送，继续推送"
-        } else {
-            Log "没有需要同步的改动，结束"
-            Write-Host "[完成] 已是最新，无需上传。" -ForegroundColor Green
-            exit 0
-        }
+        Log "没有需要同步的改动，结束"
+        Write-Host "[完成] 已是最新，无需上传。" -ForegroundColor Green
+        exit 0
     }
 } else {
     Log "待同步路径 $($changed.Count) 个（其中新增/修改 $($payload.Count) 个）"
 }
+if ($ahead -gt 0) { Log "待推送提交 $ahead 个（一并过闸门）" }
 
 # ---------------------------------------------------------------- 3. 闸门
 function Fail-Guard([string]$reason) {
@@ -119,7 +139,7 @@ $forbidden = @(
     '05_KARDS 工作台/design/theme-shots/',
     '.obsidian/plugins/'
 )
-$bad = @($payload | Where-Object {
+$bad = @($scanPaths | Where-Object {
     $p = $_.Replace('\', '/')
     $hit = $false
     foreach ($f in $forbidden) { if ($p.StartsWith($f)) { $hit = $true; break } }
@@ -128,26 +148,30 @@ $bad = @($payload | Where-Object {
 if ($bad.Count -gt 0) { Fail-Guard ("出现个人数据/归档路径：" + ($bad -join '、')) }
 
 # 3.2 个人 DIY / 卡组导出
-$personal = @($payload | Where-Object { $_ -match '(?i)^04_导出/cards_diy\.jsonl$' -or $_ -match '(?i)^00_AI速读/cards\.diy(\.text)?\.jsonl$' })
+$personal = @($scanPaths | Where-Object { $_ -match '(?i)^04_导出/cards_diy\.jsonl$' -or $_ -match '(?i)^00_AI速读/cards\.diy(\.text)?\.jsonl$' })
 if ($personal.Count -gt 0) { Fail-Guard ("出现个人 DIY 导出：" + ($personal -join '、')) }
 
 # 3.3 体积闸门：单文件 50 MB（GitHub 硬限 100 MB，超了历史里就永远带着）
 $tooBig = @()
-foreach ($f in $payload) {
+foreach ($f in $scanPaths) {
+    if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { continue }
     $mb = (Get-Item -LiteralPath $f).Length / 1MB
     if ($mb -gt 50) { $tooBig += ("{0} ({1:N1} MB)" -f $f, $mb) }
 }
 if ($tooBig.Count -gt 0) { Fail-Guard ("单文件超过 50 MB：" + ($tooBig -join '、')) }
 
-# 3.4 密钥扫描（已跟踪文件扫 diff 新增行；未跟踪的新文件按扩展名逐个扫内容）
-$secretRe = 'ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-[A-Za-z0-9]{32,}|xox[baprs]-[A-Za-z0-9-]{10,}'
+# 3.4 密钥扫描（未推送提交看新增行；待推送/新文件按扩展名逐个扫全文）
+$secretRe = 'gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_\-]{35}|-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-[A-Za-z0-9]{32,}|xox[baprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}'
 $textExt = @('.md', '.json', '.jsonl', '.py', '.ps1', '.bat', '.cmd', '.js', '.mjs', '.css',
              '.html', '.htm', '.txt', '.yml', '.yaml', '.csv', '.toml', '.ini', '.cfg', '.sql')
-$scanText = (& git diff -U0 -- . | Out-String)
-foreach ($f in $payload) {
+$addedLines = (($pendingDiff -split "`n") | Where-Object { $_.StartsWith('+') -and -not $_.StartsWith('+++') }) -join "`n"
+$scanText = $addedLines
+foreach ($f in $scanPaths) {
+    if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { continue }
     $name = [System.IO.Path]::GetFileName($f)
     $ext = [System.IO.Path]::GetExtension($f).ToLower()
-    if ($textExt -notcontains $ext -and $name -notin @('.gitignore', '.gitattributes')) { continue }
+    $isEnv = ($name -eq '.env' -or $name -like '.env.*')
+    if (-not $isEnv -and $textExt -notcontains $ext -and $name -notin @('.gitignore', '.gitattributes')) { continue }
     if ((Get-Item -LiteralPath $f).Length -gt 8MB) { continue }
     $scanText += "`n" + (Get-Content -LiteralPath $f -Raw -ErrorAction SilentlyContinue)
 }
@@ -158,7 +182,8 @@ Log "闸门全部通过（路径 / 个人数据 / 体积 / 密钥）"
 
 if ($DryRun) {
     Write-Host ""
-    Write-Host "试运行结果：将同步 $($changed.Count) 个路径，其中新增/修改 $($payload.Count) 个" -ForegroundColor Yellow
+    $scope = if ($hasUpstream) { "未推送提交 $ahead 个" } else { "首次推送：全库扫描" }
+    Write-Host "试运行结果：工作区改动 $($changed.Count) 个路径（新增/修改 $($payload.Count)）；$scope" -ForegroundColor Yellow
     $changed | Select-Object -First 30 | ForEach-Object { Write-Host "    $_" }
     if ($changed.Count -gt 30) { Write-Host "    …… 其余 $($changed.Count - 30) 个" }
     Log "试运行结束（未提交、未推送、未改暂存区）"
@@ -181,8 +206,7 @@ if ($stagedCount -gt 0) {
 }
 
 # ---------------------------------------------------------------- 5. 先拉后推
-$upstream = (& git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>$null)
-if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($upstream)) {
+if ($hasUpstream) {
     Log "拉取远程更新（rebase）…"
     $pullOut = (& git pull --rebase --autostash 2>&1 | Out-String)
     if ($LASTEXITCODE -ne 0) {
@@ -197,7 +221,7 @@ if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($upstream)) {
 
 # ---------------------------------------------------------------- 6. 推送
 Write-Host ""
-Write-Host "正在推送…（首次约 220 MB；之后只传改动）" -ForegroundColor Cyan
+Write-Host "正在推送…（首次较慢；之后只传改动）" -ForegroundColor Cyan
 # GitHub 的 443 端口在本机链路上会间歇性被重置，失败就退避重试，别让用户手动点第二次
 $pushOut = ""
 $pushOk = $false

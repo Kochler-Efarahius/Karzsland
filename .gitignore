@@ -33,6 +33,14 @@ __pycache__/
 # 商业字体：本地保留（渲染效果不变），公开仓库用 OFL 替代（NotoSerifSC-Regular.ttf）
 *FangZhengKaiTi*
 
+# ---- 密钥 / 环境文件 ----
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+
 # ---- 同步脚本日志 ----
 07_开发/logs/
 
