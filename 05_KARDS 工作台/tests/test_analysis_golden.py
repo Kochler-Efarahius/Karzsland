@@ -70,6 +70,18 @@ def close(a, b):
     return a == b
 
 
+def close_deep(a, b):
+    """递归数值容差比较（dict/list 结构严格一致，数值走 1e-9 相对容差）。"""
+    if isinstance(a, dict) and isinstance(b, dict):
+        return sorted(a.keys()) == sorted(b.keys()) and all(close_deep(a[kk], b[kk]) for kk in b)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(close_deep(x, y) for x, y in zip(a, b))
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)) \
+            and not isinstance(a, bool) and not isinstance(b, bool):
+        return close(a, b)
+    return a == b
+
+
 class GoldenTest(unittest.TestCase):
     def test_golden_matrix_matches(self):
         golden = json.loads(FIXTURE.read_text(encoding="utf-8"))
@@ -82,16 +94,20 @@ class GoldenTest(unittest.TestCase):
                 for p in ("first", "second"):
                     for key, val in g["kpi"][p].items():
                         self.assertTrue(close(r["kpi"][p].get(key), val), "%s kpi.%s.%s" % (name, p, key))
-                    self.assertEqual(r["series"][p]["S"], g["series"][p]["S"], "%s series.%s.S" % (name, p))
-                    self.assertEqual(r["series"][p]["f"], g["series"][p]["f"], "%s series.%s.f" % (name, p))
-                    self.assertEqual(r["strategies"][p], g["strategies"][p], "%s strategies.%s" % (name, p))
-                    self.assertEqual(r["margins"][p], g["margins"][p], "%s margins.%s" % (name, p))
+                    # T23 阶段二起引擎求和顺序改变（单趟 DP），断言从逐字节放宽为
+                    # 1e-9 相对容差——容差值已随方案报备（docs/04_计划/T23 方案）
+                    self.assertTrue(close_deep(r["series"][p]["S"], g["series"][p]["S"]),
+                                    "%s series.%s.S" % (name, p))
+                    self.assertTrue(close_deep(r["series"][p]["f"], g["series"][p]["f"]),
+                                    "%s series.%s.f" % (name, p))
+                    for blk in ("strategies", "margins"):
+                        self.assertTrue(close_deep(r[blk][p], g[blk][p]), "%s %s" % (name, blk))
                 if "retrieval" in g:
-                    self.assertEqual(r["retrieval"], g["retrieval"], "%s retrieval" % name)
+                    self.assertTrue(close_deep(r["retrieval"], g["retrieval"]), "%s retrieval" % name)
                 if "routes_series" in g:
                     for p in ("first", "second"):
-                        self.assertEqual(r["routes"]["series"][p]["S"], g["routes_series"][p],
-                                         "%s routes.%s" % (name, p))
+                        self.assertTrue(close_deep(r["routes"]["series"][p]["S"], g["routes_series"][p]),
+                                        "%s routes.%s" % (name, p))
 
     def test_more_than_four_kinds_now_supported(self):
         # 旧引擎 n>4 直接拒绝（too_many_targets）；DP 改造后应正常计算

@@ -133,85 +133,111 @@ def _completion_hist(remaining, needs):
     return tuple(f)
 
 
-def completion_given_state(M, Y, H, ys, cs, k, draws, remaining=None, deck_left=None):
-    """给定调度后/检索后手牌 k，再随机抽 draws 张后达标的概率。"""
-    n = len(ys)
-    if deck_left is None:
-        deck_left = M - H
-    if draws < 0:
-        return 0.0
-    if remaining is None:
-        remaining = [ys[i] - k[i] for i in range(n)]
-    deck_left = min(deck_left, sum(remaining) + (M - Y - H + sum(k)))
-    draws = min(draws, deck_left)
-    if draws == 0:
-        return 1.0 if all(k[i] >= cs[i] for i in range(n)) else 0.0
-    denom = C(deck_left, draws)
-    if denom == 0:
-        return 0.0
-    needs = tuple(max(0, cs[i] - k[i]) for i in range(n))
-    rem = tuple(remaining)
-    if any(needs[i] > rem[i] for i in range(n)):
-        return 0.0
-    non_target = deck_left - sum(rem)
-    f = _completion_hist(rem, needs)
-    total = 0.0
-    for s in range(0, min(draws, len(f) - 1) + 1):
-        if f[s]:
-            nt = draws - s
-            if nt <= non_target:
-                total += f[s] * C(non_target, nt)
-    return clamp01(total / denom)
+def _dp_layer(states, y, c_comp, c_sched, H, strategy, maxE):
+    """T23 阶段二：单类转移。
+
+    c_sched = 调度保留规则（l_i = min(r_i, c_sched_i)，仅 new 的饱和维用它）；
+    c_comp  = 完成配额（l+x+e ≥ c_comp 在该类转移处强制）。
+    主口径两者相同；多路线 mask 的调度层是 c_keep、完成层是各 mask 的 cJ。
+    """
+    new_states = {}
+    for (L, X, Sx), edist in states.items():
+        l_top = min(c_sched, y) if strategy == "new" else min(y, H - L)
+        for l in range(0, l_top + 1):
+            nL = L + l
+            if nL > H:
+                continue
+            dd = H - nL          # 该类定型后的重抽总预算（目标+非目标）
+            if dd < X:
+                continue
+            if strategy == "new":
+                if l == c_sched:
+                    extras = [(e2, C(y, c_sched + e2)) for e2 in range(0, y - c_sched + 1)]
+                else:
+                    extras = [(0, C(y, l))]
+            else:
+                extras = [(0, C(y, l))]
+            rem_y = y - l
+            x_top = min(rem_y, dd - X) if strategy != "none" else 0
+            for extra, w0 in extras:
+                nSx = Sx + extra
+                if nL + nSx > H:      # r_u = H−L−Sx ≥ 0
+                    continue
+                w01 = w0
+                for x in range(0, x_top + 1):
+                    nX = X + x
+                    w01x = w01 * C(rem_y, x)
+                    base = (nL, nX, nSx)
+                    tgt = new_states.get(base)
+                    if tgt is None:
+                        tgt = new_states[base] = {}
+                    lim_e = min(rem_y - x, maxE)
+                    for e in range(0, lim_e + 1):
+                        if l + x + e < c_comp:
+                            continue
+                        w = w01x * C(rem_y - x, e)
+                        for e_old, mass in edist.items():
+                            ekey = e_old + e
+                            tgt[ekey] = tgt.get(ekey, 0.0) + w * mass
+    return new_states
 
 
-def probability_table(M, Y, H, ys, cs, A, max_t, draw_of):
-    """K 分布 A 下，返回 t=1..max_t 的达标/确切概率。
+def series_dp(M, Y, ys, cs, H, strategy, draw_of, max_t, cs_sched=None):
+    """T23 阶段二：调度层单趟 DP——一次状态推进同时给出全部回合的 S_t。
 
-    T23 阶段一：每只手只推导一次 rem/needs/非目标数与组合数行，逐 t 复用；
-    逐 t 对每只手的求和顺序与 completion_given_state 完全一致，浮点值不变。
+    把「起手→保留→重抽→回合抽牌」整条链折叠为按种类顺序的状态推进，
+    状态 (L, X, Sx, E)：L=保留目标数，X=重抽目标数，Sx=饱和溢出
+    （仅 new：l_i=c_sched_i 时 r_i−c_sched_i 之和），E=回合阶段抽到的目标数。
+    关键收缩：L+X+Sx ≤ H（起手总共 H 张），故状态数 ~O(H²·maxE) 而非
+    指数级；每类的配额约束 l+x+e ≥ c_comp 在该类自己的转移处强制，无需容斥。
+
+    非目标坐标全部由状态导出（初始 r_u=H−L−Sx、重抽 x_u=H−L−X、回合
+    e_u=E_t−E），三个非目标组合数因子与分母（只依赖 L）在末态一次乘除：
+      S_t = Σ_{L,X,Sx,E} mass(E)·C(M−Y,r_u)·C(M−Y,x_u)·C(M−Y−x_u,E_t−E)
+            / [C(M,H)·C(M−L,H−L)·C(M−H,E_t)]，E_t=min(draw_of(t),deck_left)
+    none 无重抽层（x_u=0、无 C(M−L,·) 分母，回合池只减 r_u）。
+
+    与「逐向量枚举 + 逐 (t,手) 完成度求和」数学恒等（同一组合数账本、同一
+    约束），仅求和顺序不同——等价性由 design/t23-dp-fuzz.py 随机对拍护航。
+    返回 (S, f)，S[max_t] 恒置 1.0（与旧 probability_table 同口径）。
     """
     n = len(ys)
-    prepared = []
-    for k, pk in A.items():
-        deck_left = M - H
-        remaining = [ys[i] - k[i] for i in range(n)]
-        deck_left = min(deck_left, sum(remaining) + (M - Y - H + sum(k)))
-        needs = tuple(max(0, cs[i] - k[i]) for i in range(n))
-        rem = tuple(remaining)
-        impossible = any(needs[i] > rem[i] for i in range(n))
-        non_target = deck_left - sum(rem)
-        zero_case = 1.0 if all(k[i] >= cs[i] for i in range(n)) else 0.0
-        row_top = max(0, min(non_target, deck_left))
-        row = [C(non_target, j) for j in range(row_top + 1)]
-        prepared.append((pk, rem, needs, impossible, non_target, deck_left, zero_case, row))
+    deck_left = M - H
+    if deck_left < 0:
+        deck_left = 0
+    maxE = min(sum(ys), deck_left)
+    c_sched = cs if cs_sched is None else tuple(cs_sched)
+    states = {(0, 0, 0): {0: 1.0}}
+    for i in range(n):
+        states = _dp_layer(states, ys[i], cs[i], c_sched[i], H, strategy, maxE)
+    # ---- 末态读数：全部回合一次产出 ----
     S = [0.0] * (max_t + 1)
     for t in range(1, max_t + 1):
         draws_raw = draw_of(t)
+        if draws_raw < 0:
+            continue
+        Et = min(draws_raw, deck_left)
         total = 0.0
-        for pk, rem, needs, impossible, non_target, deck_left, zero_case, row in prepared:
-            if draws_raw < 0:
-                val = 0.0
-            else:
-                draws = min(draws_raw, deck_left)
-                if draws == 0:
-                    val = zero_case
-                elif impossible:
-                    val = 0.0
-                else:
-                    denom = C(deck_left, draws)
-                    if denom == 0:
-                        val = 0.0
-                    else:
-                        f = _completion_hist(rem, needs)
-                        sub = 0.0
-                        for s in range(0, min(draws, len(f) - 1) + 1):
-                            w = f[s]
-                            if w:
-                                nt = draws - s
-                                if nt <= non_target:
-                                    sub += w * row[nt]
-                        val = clamp01(sub / denom)
-            total += pk * val
+        for (L, X, Sx), edist in states.items():
+            d = H - L
+            r_u = H - L - Sx
+            x_u = 0 if strategy == "none" else d - X
+            if r_u < 0 or x_u < 0:
+                continue
+            # 回合抽牌的非目标池：none 的手牌非目标不再回流（x_u=0，只有 r_u 出库）；
+            # new/old 的 r_u 已随重抽回流牌堆，池里被取走的是 x_u
+            nt_turn = (M - Y - r_u) if strategy == "none" else (M - Y - x_u)
+            norm = C(M, H) * C(M - H, Et)
+            if strategy != "none":
+                norm *= C(M - L, H - L)
+            if norm == 0:
+                continue
+            sub = 0.0
+            for e, mass in edist.items():
+                if e > Et or nt_turn < Et - e:
+                    continue
+                sub += mass * C(M - Y, r_u) * C(M - Y, x_u) * C(nt_turn, Et - e)
+            total += sub / norm
         S[t] = clamp01(total)
     if max_t >= 1:
         S[max_t] = 1.0
@@ -274,11 +300,14 @@ def metrics_from_table(S, f, draw_of, H, ep, k, b, T_c, q, tstar, t1, t2, C_ref=
     }
 
 
-def core_for_hand(M, Y, ys, cs, H, ep, k, b, strategy="new", q=0.9, tstar=4, t1=2, t2=5, C_ref=None):
+def core_for_hand(M, Y, ys, cs, H, ep, k, b, strategy="new", q=0.9, tstar=4, t1=2, t2=5, C_ref=None, need_hands=False):
     if C_ref is None:
         C_ref = sum(cs)
     T_c = max(M - ys[i] + cs[i] for i in range(len(ys))) if ys else M
-    A = mulligan_distribution(M, Y, ys, cs, H, strategy)
+    # T23 阶段二：序列改走调度层单趟 DP（不再逐向量枚举+逐 (t,手) 求和）；
+    # A（调度后手牌逐向量分布）仅在主口径需要（起手分布图表 / 检索层），
+    # 策略对比与边际块 need_hands=False，跳过最贵的枚举层。
+    A = mulligan_distribution(M, Y, ys, cs, H, strategy) if need_hands else None
     if k == 1 and b == 0:
         def draw_of(t):
             return (t - 1) if ep == 0 else t
@@ -288,78 +317,109 @@ def core_for_hand(M, Y, ys, cs, H, ep, k, b, strategy="new", q=0.9, tstar=4, t1=
             return max(0, min(H + b + ep + k * (t - 1) - H, M - H))
         Z_D = max(1, 1 + int(math.ceil((T_c - H - b - ep) / float(k))))
     Z_D = max(Z_D, 1)
-    S, f = probability_table(M, Y, H, ys, cs, A, Z_D, draw_of)
+    S, f = series_dp(M, Y, ys, cs, H, strategy, draw_of, Z_D)
     met = metrics_from_table(S, f, draw_of, H, ep, k, b, T_c, q, tstar, t1, t2, C_ref)
-    met.update({"A": A, "S": S, "f": f, "H": H, "k": k, "b": b, "ep": ep, "Z_D": Z_D})
+    met.update({"S": S, "f": f, "H": H, "k": k, "b": b, "ep": ep, "Z_D": Z_D})
+    if need_hands:
+        met.update({"A": A})
     return met
 
 
 # ---------- 检索 F35 ----------
 
-def _completion_after_retrieval(M, Y, H, ys, cs, k, draws_before, post_draws, j):
-    """精确枚举检索前抽牌；检索成功则 +1 张第 j 种。"""
-    n = len(ys)
-    deck_left = M - H
-    denom = C(deck_left, draws_before)
-    if denom == 0:
-        return 0.0
-    rem = [ys[i] - k[i] for i in range(n)]
-    non_target = deck_left - sum(rem)
-    total = 0.0
-    for x in vectors(rem, draws_before, 0):
-        if sum(x) > draws_before:
-            continue
-        px = comb_product([(rem[i], x[i]) for i in range(n)]) * C(non_target, draws_before - sum(x)) / denom
-        if px <= 0:
-            continue
-        hand = [k[i] + x[i] for i in range(n)]
-        rem_after = [rem[i] - x[i] for i in range(n)]
-        ok = False
-        if rem_after[j] > 0:
-            hand[j] += 1
-            rem_after[j] -= 1
-            deck2 = deck_left - draws_before - 1
-            non2 = deck2 - sum(rem_after)
-        else:
-            deck2 = deck_left - draws_before
-            non2 = non_target - (draws_before - sum(x))
-        need = [max(0, cs[i] - hand[i]) for i in range(n)]
-        if any(need[i] > rem_after[i] for i in range(n)):
-            continue
-        if post_draws <= 0:
-            p2 = 1.0 if all(hand[i] >= cs[i] for i in range(n)) else 0.0
-        else:
-            dd = min(post_draws, deck2)
-            d2 = C(deck2, dd)
-            if d2 == 0:
-                p2 = 0.0
-            else:
-                hist = _completion_hist(tuple(rem_after), tuple(need))
-                s2 = 0.0
-                for s in range(0, min(dd, len(hist) - 1) + 1):
-                    if hist[s] and non2 >= dd - s:
-                        s2 += hist[s] * C(non2, dd - s)
-                p2 = clamp01(s2 / d2)
-        total += px * p2
-    return total
-
-
 def retrieval_series(M, Y, H, ys, cs, A, Z_D, draw_of, ts, j):
+    """T23 阶段二：按手预取基线直方图与检索前枚举。
+
+    检索前抽牌数 draws_before=draw_of(ts) 与回合 t 无关——每手只枚举一次
+    （向量序保持，浮点求和路径不变），跨回合复用；基线直方图同理按手预取。
+    """
     if ts < 1 or j < 0 or j >= len(ys):
         return None
+    n = len(ys)
+    deck_left = M - H
+    d0 = draw_of(ts)
+    d0 = min(max(0, d0), deck_left)
+    prepared = []
+    for k, pk in A.items():
+        rem = tuple(ys[i] - k[i] for i in range(n))
+        needs = tuple(max(0, cs[i] - k[i]) for i in range(n))
+        non_target = deck_left - sum(rem)
+        impossible = any(needs[i] > rem[i] for i in range(n))
+        hist = _completion_hist(rem, needs)
+        zero_case = 1.0 if all(k[i] >= cs[i] for i in range(n)) else 0.0
+        # 检索前枚举（draws_before=d0 固定，跨回合共享）
+        enum = []
+        denom0 = C(deck_left, d0)
+        if denom0:
+            for x in vectors(list(rem), d0, 0):
+                sx = sum(x)
+                if sx > d0:
+                    continue
+                px = comb_product([(rem[i], x[i]) for i in range(n)]) * C(non_target, d0 - sx) / denom0
+                if px <= 0:
+                    continue
+                hand = [k[i] + x[i] for i in range(n)]
+                rem_after = [rem[i] - x[i] for i in range(n)]
+                retrieved = 0
+                if rem_after[j] > 0:
+                    hand[j] += 1
+                    rem_after[j] -= 1
+                    retrieved = 1
+                deck2 = deck_left - d0 - retrieved
+                non2 = deck2 - sum(rem_after)
+                need = tuple(max(0, cs[i] - hand[i]) for i in range(n))
+                if any(need[i] > rem_after[i] for i in range(n)):
+                    continue
+                ok_now = 1.0 if all(hand[i] >= cs[i] for i in range(n)) else 0.0
+                enum.append((px, tuple(rem_after), need, ok_now, deck2, non2))
+        prepared.append((pk, k, needs, impossible, non_target, hist, deck_left, zero_case, enum))
     base_S = [0.0] * (Z_D + 1)
     for t in range(1, Z_D + 1):
+        draws_raw = draw_of(t)
+        if draws_raw < 0:
+            continue
+        draws = min(draws_raw, deck_left)
         S = 0.0
-        for k, pk in A.items():
-            S += pk * completion_given_state(M, Y, H, ys, cs, k, draw_of(t))
+        for pk, k, needs, impossible, non_target, hist, d_left, zero_case, enum in prepared:
+            if draws == 0:
+                val = zero_case
+            elif impossible:
+                val = 0.0
+            else:
+                denom = C(d_left, draws)
+                if denom == 0:
+                    val = 0.0
+                else:
+                    sub = 0.0
+                    for s in range(0, min(draws, len(hist) - 1) + 1):
+                        if hist[s] and non_target >= draws - s:
+                            sub += hist[s] * C(non_target, draws - s)
+                    val = clamp01(sub / denom)
+            S += pk * val
         base_S[t] = clamp01(S)
     out = list(base_S)
     for t in range(ts, Z_D + 1):
-        d0 = draw_of(ts)
         post = max(0, draw_of(t) - d0)
         S = 0.0
-        for k, pk in A.items():
-            S += pk * _completion_after_retrieval(M, Y, H, ys, cs, k, d0, post, j)
+        for pk, k, needs, impossible, non_target, hist, d_left, zero_case, enum in prepared:
+            S_hand = 0.0
+            for px, rem_after, need, ok_now, deck2, non2 in enum:
+                if post <= 0:
+                    p2 = ok_now
+                else:
+                    dd = min(post, deck2)
+                    d2 = C(deck2, dd)
+                    if d2 == 0:
+                        p2 = 0.0
+                    else:
+                        hist2 = _completion_hist(rem_after, need)
+                        s2 = 0.0
+                        for s in range(0, min(dd, len(hist2) - 1) + 1):
+                            if hist2[s] and non2 >= dd - s:
+                                s2 += hist2[s] * C(non2, dd - s)
+                        p2 = clamp01(s2 / d2)
+                S_hand += px * p2
+            S += pk * S_hand
         out[t] = clamp01(S)
     return out
 
@@ -445,7 +505,7 @@ def compute(deck, params):
     # 主计算：先手 + 后手
     both = {}
     for p, H, ep in (("first", x_s, 0), ("second", h_s, 1)):
-        both[p] = core_for_hand(M, Y, ys, cs, H, ep, k, b, strategy, q, tstar, t1, t2, C_ref)
+        both[p] = core_for_hand(M, Y, ys, cs, H, ep, k, b, strategy, q, tstar, t1, t2, C_ref, need_hands=True)
     # 主口径：按所选先后手
     primary = params.get("p") or "first"
     if primary not in ("first", "second"):
@@ -527,7 +587,6 @@ def compute(deck, params):
         c_keep = [max(r[i] for r in routes) for i in range(n)]
         union = {}
         for p, H, ep in (("first", x_s, 0), ("second", h_s, 1)):
-            A = mulligan_distribution(M, Y, ys, c_keep, H, strategy)
             T_c = max(M - ys[i] + c_keep[i] for i in range(n))
             Z_D = max(1, (T_c - H + 1) if ep == 0 else (T_c - H)) if (k == 1 and b == 0) else max(1, 1 + int(math.ceil((T_c - H - b - ep) / float(k))))
             def draw_of(t, H=H, ep=ep):
@@ -537,7 +596,7 @@ def compute(deck, params):
             subs = []
             for mask in range(1, 1 << len(routes)):
                 cJ = [max(routes[i][idx] for i in range(len(routes)) if mask & (1 << i)) for idx in range(n)]
-                S, f = probability_table(M, Y, H, ys, cJ, A, Z_D, draw_of)
+                S, f = series_dp(M, Y, ys, cJ, H, strategy, draw_of, Z_D, cs_sched=c_keep)
                 subs.append((mask, cJ, S))
             S_any = [0.0] * (Z_D + 1)
             for mask, cJ, S in subs:
