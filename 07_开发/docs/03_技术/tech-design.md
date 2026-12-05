@@ -42,13 +42,14 @@
 
 | 文件 | 行数 | 职责 |
 |---|---|---|
-| `server.py` | 908 | 路由表、静态资源、Host/Origin 校验、请求体上限、错误 JSON |
+| `server.py` | 931 | 路由表、静态资源、Host/Origin 校验、请求体上限、错误 JSON |
 | `store.py` | 588 | `user.db` 建库/迁移/事务/每日备份（`SCHEMA_VERSION = 6`：v3 插画缩放 art_scale / v4 版式列＋`diy_templates` 模板预设表 / v5 flash_text 闪卡字色 / v6 art_height 拆列） |
 | `cards.py` | 538 | 官方卡只读查询、筛选/分面、详情、卡图裁切（Pillow） |
 | `decks.py` | 554 | 卡组 CRUD、40 张/同名/盟国校验、代码与文本导入导出、4×10 PNG |
 | `packs.py` | 160 | 卡组库 zip：导出（可选带图）、导入（按代码解析、同名改名、DIY 跳过） |
 | `boards.py` | 284 | 测评白板数据、便签链接、外部图片（sha256 去重） |
-| `analysis.py` | 575 | F1–F36 概率与效率引擎（纯函数）+ 参数保存 |
+| `analysis.py` | 633 | F1–F36 概率与效率引擎（纯函数）+ 参数保存（T23 阶段一：调度/起手 lru 缓存 + 概率表按手预取） |
+| `analysis_pool.py` | 131 | 分析计算常驻子进程（GIL 隔离 + 取消；ANALYSIS_SYNC=1 回退同步） |
 | `diy.py` | 851 | DIY 制卡：16 位发号、CRUD、版式字段、416×585 缩略、zip 导入导出（含查重改号/事务/原因）、版本列表与回滚 |
 | `deck_image.py` | 116 | 4 行 × 10 列卡组图（Pillow） |
 | `maintenance.py` | 207 | 备份列表/创建/恢复、统一回收站、数据信息 |
@@ -60,7 +61,7 @@
 
 - **成功**：直接返回对象，如 `/api/health` → `{"ok":true,"app":{...},"official":{...}}`。
 - **失败**：`{"error":{"code":"...","message":"...","detail":...}}` + 4xx/5xx；`code` 是稳定标识（`server.py:140-145`）。
-- **路由**：静态表 `ROUTES`（32 条）+ `_dispatch` 里的动态前缀（`/api/cards/{id}`、`/api/decks/{id}/...`、`/api/boards/{id}/...`、`/api/analysis/{id}`、`/api/diy/cards/{id}[/versions|/revert]`、`/api/diy/templates/{id}`）。改路由要两处一起改：`server.py` 的 `routes()` 与 `_dispatch`。
+- **路由**：静态表 `ROUTES`（33 条）+ `_dispatch` 里的动态前缀（`/api/cards/{id}`、`/api/decks/{id}/...`、`/api/boards/{id}/...`、`/api/analysis/{id}`、`/api/diy/cards/{id}[/versions|/revert]`、`/api/diy/templates/{id}`；`/api/analysis/compute|cancel` 在静态表，动态分支需排除）。改路由要两处一起改：`server.py` 的 `routes()` 与 `_dispatch`。
 - **二进制响应**：handler 自己写回（如 zip/PNG），返回 `None` 时 `_dispatch` 不再补发 JSON。
 - **安全**：`Host` 必须是 `127.0.0.1`/`localhost`；写请求校验 `Origin`；请求体上限 8MB；静态资源按前缀白名单（`/css /js /vendor /assets /images /thumbs /hq /art /user-images /diy-assets`）并做 `relative_to` 路径穿越拦截。
 - **静态前缀顺序**：`/art/` 单独在 `_dispatch` 里处理（按卡 id 现裁图并缓存），其余走 `_static_root`。
