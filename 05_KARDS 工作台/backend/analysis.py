@@ -360,7 +360,7 @@ def compute(deck, params):
     elif n > 8:
         warnings.append("目标种类较多（%d 种），计算可能明显变慢" % n)
     x_s = _num(params.get("x_s", 4), 4, 1, M)
-    h_s = _num(params.get("h_s", 4), 4, 1, M - 1 if M > 1 else 1)
+    h_s = _num(params.get("h_s", 5), 5, 1, M - 1 if M > 1 else 1)
     k = _num(params.get("k", 1), 1, 1, 10)
     b = _num(params.get("b", 0), 0, 0, 30)
     q = float(params.get("q", 0.9) or 0.9)
