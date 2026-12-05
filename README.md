@@ -1,4 +1,4 @@
-# KARDS 卡牌数据库
+# Karzsland 卡兹大陆——Kards辅助工具
 
 > [!IMPORTANT]
 > **非官方粉丝项目 · 版权声明**
