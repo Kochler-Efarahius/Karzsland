@@ -4,6 +4,7 @@ import { store } from "../store.js";
 import { toast } from "../ui/toast.js";
 import { el } from "../ui/empty.js";
 import { openModal } from "../ui/modal.js";
+import { barChart } from "../charts.js";
 import { NATIONS, nationInfo, nationIcon } from "./decks.js";
 
 const COSTS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15];
@@ -404,6 +405,43 @@ async function openCaps() {
   });
 }
 
+function costCurveData() {
+  const bins = [0, 0, 0, 0, 0, 0, 0, 0]; // 0..6 费各一桶，7 费及以上并入最后一桶
+  const kinds = { unit: 0, order: 0, counter: 0 };
+  for (const [id, count] of Object.entries(state.counts)) {
+    const card = cardById(id);
+    if (!card || count <= 0) continue;
+    const cost = Math.max(0, Number(card.cost) || 0);
+    bins[Math.min(cost, 7)] += count;
+    const type = String(card.type || "");
+    if (type.indexOf("单位") >= 0) kinds.unit += count;
+    else if (type === "指令") kinds.order += count;
+    else if (type === "反制") kinds.counter += count;
+  }
+  return { bins, kinds };
+}
+
+function openCostCurve() {
+  if (!state.deck) return;
+  const { bins, kinds } = costCurveData();
+  const body = el("div", "curve-body");
+  body.appendChild(el("div", "curve-title", state.deck.name));
+  const chartBox = el("div", "curve-chart");
+  const peak = Math.max(1, ...bins);
+  chartBox.innerHTML = barChart({
+    items: bins.map((value, i) => ({ label: i === 7 ? "7+" : String(i), value, color: "var(--accent)" })),
+    yMax: Math.max(4, Math.ceil(peak / 2) * 2),
+    width: 520, height: 240, xLabel: "费用"
+  });
+  body.appendChild(chartBox);
+  body.appendChild(el("div", "curve-stats",
+    "单位牌 " + kinds.unit + " · 指令牌 " + kinds.order + " · 反制牌 " + kinds.counter));
+  openModal({
+    title: "费用曲线", body, className: "curve-modal",
+    footer: [{ label: "关闭", onClick: (close) => close() }]
+  });
+}
+
 export default async function render({ view, params }) {
   view.innerHTML = "";
   page = el("section", "editor-page");
@@ -433,12 +471,15 @@ export default async function render({ view, params }) {
     <aside class="editor-overview" id="overview">
       <div class="ov-head">
         <span>卡牌大览 <b id="ovCount">0</b> 张</span>
-        <select class="textinput ov-sort" id="ovSort">
-          <option value="cost">费用升序</option>
-          <option value="cost-desc">费用降序</option>
-          <option value="type">类型</option>
-          <option value="rarity">稀有度</option>
-        </select>
+        <div class="ov-head-actions">
+          <button class="btn ov-curve" id="btnCostCurve" type="button" title="费用曲线">▦ 费用曲线</button>
+          <select class="textinput ov-sort" id="ovSort">
+            <option value="cost">费用升序</option>
+            <option value="cost-desc">费用降序</option>
+            <option value="type">类型</option>
+            <option value="rarity">稀有度</option>
+          </select>
+        </div>
       </div>
       <div class="ov-list" id="ovList"></div>
       <div class="ov-bottom">
@@ -500,6 +541,7 @@ export default async function render({ view, params }) {
   refs.name.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.target.blur(); } });
   refs.search.addEventListener("input", () => { state.filters.q = refs.search.value.trim(); renderCandidates(); });
   refs.ovSort.addEventListener("change", () => { state.sort = refs.ovSort.value; renderOverview(); });
+  page.querySelector("#btnCostCurve").addEventListener("click", openCostCurve);
   refs.undo.addEventListener("click", undo);
   refs.redo.addEventListener("click", redo);
   refs.inverseBtn.addEventListener("click", () => {

@@ -678,7 +678,7 @@ function renderShell() {
     '<aside class="diy-left">',
       '<div class="diy-panel-head"><div><span class="diy-eyebrow">制卡器</span><h2>DIY 编辑器</h2><p>1000×1404 · 原版素材</p></div></div>',
       '<div class="diy-modes" id="diyModes">' + modeButtons() + "</div>",
-      '<button class="btn" id="diyNew" type="button" style="width:112px!important;min-width:112px;max-width:112px;height:28px;padding:0 14px;margin:8px 14px 0;font-size:10px;display:inline-flex;align-items:center;justify-content:center">＋ 新卡</button>',
+      '<button class="btn" id="diyNew" type="button" style="height:30px;padding:0 14px;font-size:11px">＋ 新卡</button>',
       '<div class="diy-left-scroll" id="diyLeft">',
         '<div id="diyCardForm">',
           group("1", "类型", '<div class="diy-seg" id="diyCommonType"><button type="button" data-template="unit">单位</button><button type="button" data-template="order">指令</button></div>' +

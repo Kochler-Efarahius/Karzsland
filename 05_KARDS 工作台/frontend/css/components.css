@@ -27,7 +27,7 @@
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap;
 }
 .btn:hover{ border-color: var(--ink-2); }
-.btn.primary{ background: var(--role-dark); border-color: var(--role-dark); color: var(--role-light); }
+.btn.primary{ background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .btn.gold{ background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-ink); }
 .btn:disabled{ opacity: .45; cursor: not-allowed; }
 

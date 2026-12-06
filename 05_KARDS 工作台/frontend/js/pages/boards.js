@@ -163,6 +163,20 @@ function setTool(tool) {
     }
     c.renderAll();
   }
+  applyToolInteractivity();
+}
+
+// 非「选择」工具下禁止 Fabric 内置的点击拖拽对象：否则用文字/直线/图形等
+// 工具点画布时会把压在指针下的卡图/便签一起拖走。链接工具仍需便签可点。
+function applyToolInteractivity(target) {
+  const c = state.canvas;
+  const list = target ? [target] : c.getObjects();
+  for (const obj of list) {
+    if (state.tool === "select") { obj.set({ selectable: true, evented: true }); continue; }
+    if (state.tool === "link") { obj.set({ selectable: false, evented: obj.kind === "note" }); continue; }
+    const keep = state.tool === "text" && obj.kind === "text" && obj === c.getActiveObject();
+    obj.set({ selectable: keep, evented: keep });
+  }
 }
 
 function pointer(e) { return state.canvas.getPointer(e.e); }
@@ -377,6 +391,9 @@ async function importFiles(files) {
 
 function openNoteModal() {
   let color = NOTE_COLORS[1];
+  let frameColor = DRAW_COLORS.some((d) => d.value === state.drawColor)
+    ? state.drawColor
+    : DRAW_COLORS[DRAW_COLORS.length - 1].value;
   const body = document.createElement("div");
   body.className = "note-modal";
   body.innerHTML =
@@ -385,10 +402,11 @@ function openNoteModal() {
       "<div class=\"note-row\"><label>宽度 <input class=\"textinput\" id=\"noteW\" type=\"number\" value=\"240\" min=\"120\" max=\"600\"></label>" +
       "<label>高度 <input class=\"textinput\" id=\"noteH\" type=\"number\" value=\"160\" min=\"90\" max=\"500\"></label></div>" +
       "<div class=\"note-label\">内衬颜色（字体与内衬保持不变）</div><div class=\"note-colors\"></div>" +
-      "<div class=\"note-frame-hint\">框体颜色：<span class=\"note-frame-dot\" style=\"background:" + state.drawColor + "\"></span> 当前着色</div>" +
+      "<div class=\"note-label\">框体颜色（与「着色」同 11 色，默认当前着色）</div><div class=\"note-colors note-frame-colors\"></div>" +
     "</div>" +
     "<div class=\"note-preview-wrap\"><div class=\"note-label\">预览</div><div class=\"note-preview\"><div class=\"note-preview-text\"></div></div><div class=\"note-preview-note tiny\">预览同添加便签页面连在一起，右侧显示便签文字与框体颜色。</div></div>";
   const colors = body.querySelector(".note-colors");
+  const frameColors = body.querySelector(".note-frame-colors");
   const preview = body.querySelector(".note-preview");
   const previewText = body.querySelector(".note-preview-text");
   const textInput = body.querySelector(".note-text");
@@ -396,7 +414,7 @@ function openNoteModal() {
   const heightInput = body.querySelector("#noteH");
   const updatePreview = () => {
     preview.style.background = color;
-    preview.style.borderColor = state.drawColor;
+    preview.style.borderColor = frameColor;
     previewText.textContent = textInput.value.trim() || "便签";
     preview.style.width = Math.min(300, Math.max(150, Number(widthInput.value) || 240)) + "px";
     preview.style.height = Math.min(220, Math.max(110, Number(heightInput.value) || 160)) + "px";
@@ -410,6 +428,20 @@ function openNoteModal() {
       updatePreview();
     });
     colors.appendChild(b);
+  }
+  for (const item of DRAW_COLORS) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "note-color" + (item.value === frameColor ? " on" : "");
+    b.style.background = item.value;
+    b.title = item.name;
+    b.dataset.color = item.value;
+    b.addEventListener("click", () => {
+      frameColor = item.value;
+      for (const x of frameColors.querySelectorAll(".note-color")) x.classList.toggle("on", x === b);
+      updatePreview();
+    });
+    frameColors.appendChild(b);
   }
   textInput.addEventListener("input", updatePreview);
   widthInput.addEventListener("input", updatePreview);
@@ -428,7 +460,7 @@ function openNoteModal() {
         const offsetX = (idx % 3) * 250;
         const offsetY = Math.floor(idx / 3) * 190;
         state.suppress = true;
-        addNote({ content: text, color: color, width: w, height: h, left: c.x - w / 2 + offsetX, top: c.y - h / 2 + offsetY, frameColor: state.drawColor });
+        addNote({ content: text, color: color, width: w, height: h, left: c.x - w / 2 + offsetX, top: c.y - h / 2 + offsetY, frameColor: frameColor });
         state.suppress = false;
         markDirty(); recordHistory();
         close();
@@ -524,8 +556,11 @@ async function renameBoard(target) {
 
 async function deleteBoard() {
   if (!state.board) return;
-  const ok = await confirmDialog({ title: "删除白板", message: "确定删除「" + state.board.title + "」？", okText: "删除", danger: true });
-  if (!ok) return;
+  const needConfirm = (store.get("settings") || {}).confirmDeleteBoard !== false;
+  if (needConfirm) {
+    const ok = await confirmDialog({ title: "删除白板", message: "确定删除「" + state.board.title + "」？", okText: "删除", danger: true });
+    if (!ok) return;
+  }
   try {
     await api("/api/boards/" + encodeURIComponent(state.boardId), { method: "DELETE" });
     state.dirty = false;
@@ -560,7 +595,20 @@ async function refreshTabs() {
     tab.appendChild(name);
     const close = document.createElement("span"); close.className = "board-tab-close"; close.textContent = "×";
     close.title = "删除白板";
-    close.addEventListener("click", async (ev) => { ev.stopPropagation(); if (b.id === state.boardId) { await deleteBoard(); } else { const ok = await confirmDialog({ title: "删除白板", message: "确定删除「" + b.title + "」？", okText: "删除", danger: true }); if (ok) { await api("/api/boards/" + encodeURIComponent(b.id), { method: "DELETE" }); await refreshTabs(); if (b.id === state.boardId) await selectBoard(state.boards[0] && state.boards[0].id); } } });
+    close.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      if (b.id === state.boardId) { await deleteBoard(); return; }
+      const needConfirm = (store.get("settings") || {}).confirmDeleteBoard !== false;
+      if (needConfirm) {
+        const ok = await confirmDialog({ title: "删除白板", message: "确定删除「" + b.title + "」？", okText: "删除", danger: true });
+        if (!ok) return;
+      }
+      try {
+        await api("/api/boards/" + encodeURIComponent(b.id), { method: "DELETE" });
+        await refreshTabs();
+        if (b.id === state.boardId) await selectBoard(state.boards[0] && state.boards[0].id);
+      } catch (err) { toast("删除失败：" + err.message, "bad"); }
+    });
     tab.appendChild(close);
     tab.addEventListener("click", () => { if (b.id !== state.boardId) selectBoard(b.id); });
     tab.addEventListener("dblclick", () => renameBoard(b));
@@ -644,7 +692,7 @@ function alignSelection(mode) {
 
 function bindCanvas() {
   const c = state.canvas;
-  c.on("object:added", (e) => { if (!state.suppress && !e.target.temp) { markDirty(); recordHistory(); } updateStatus(); });
+  c.on("object:added", (e) => { applyToolInteractivity(e.target); if (!state.suppress && !e.target.temp) { markDirty(); recordHistory(); } updateStatus(); });
   c.on("object:removed", () => { if (!state.suppress) { markDirty(); recordHistory(); updateLinks(); pruneLinks(); } updateStatus(); });
   c.on("object:modified", () => { if (!state.suppress) { markDirty(); recordHistory(); updateLinks(); } });
   c.on("object:moving", (e) => { if (e.target.kind === "note") updateLinks(); });
@@ -684,12 +732,13 @@ function bindCanvas() {
 }
 
 function createText(p) {
+  setTool("select");
   const text = new window.fabric.Textbox("双击编辑文字", {
     left: p.x, top: p.y, width: 240, fontSize: 18, fill: "#1B1D19",
     fontFamily: "Microsoft YaHei, sans-serif", splitByGrapheme: true, kind: "text",
   });
   state.canvas.add(text); state.canvas.setActiveObject(text); text.enterEditing();
-  markDirty(); recordHistory(); setTool("select");
+  markDirty(); recordHistory();
 }
 
 function hexToRgba(hex, alpha) {
@@ -747,6 +796,8 @@ function setDrawColor(color) {
     } else if (obj.kind === "line" || obj.kind === "shape") {
       obj.set({ stroke: color, fill: obj.kind === "shape" ? hexToRgba(color, 0.15) : obj.fill });
     } else if (obj.kind === "draw") {
+      obj.set({ stroke: color });
+    } else if (obj.kind === "card" || obj.kind === "image") {
       obj.set({ stroke: color });
     }
   }
@@ -809,7 +860,7 @@ function renderShell() {
     "<div class=\"board-main\">",
       "<aside class=\"board-tools\">",
         "<div class=\"tool-group undo-group\"><button class=\"tool-btn\" id=\"undoBtn\" type=\"button\">↶ 撤销</button><button class=\"tool-btn\" id=\"redoBtn\" type=\"button\">↷ 前进</button></div>",
-        "<div class=\"color-section\"><button class=\"tool-btn color-toggle\" id=\"colorToggle\" type=\"button\">着色 <span class=\"color-current\" id=\"colorSwatch\"></span></button><div class=\"color-panel\" id=\"colorPanel\" hidden></div></div>",
+        "<div class=\"color-section\"><button class=\"tool-btn color-toggle\" id=\"colorToggle\" type=\"button\" aria-expanded=\"false\" aria-controls=\"colorPanel\">着色 <span class=\"color-current\" id=\"colorSwatch\"></span></button><div class=\"color-panel\" id=\"colorPanel\" hidden></div></div>",
         "<div class=\"tool-group\"><button class=\"tool-btn\" data-tool=\"select\" type=\"button\">选择</button><button class=\"tool-btn\" data-tool=\"card\" type=\"button\">导入卡牌</button><button class=\"tool-btn\" data-tool=\"image\" type=\"button\">导入图片</button><button class=\"tool-btn\" data-tool=\"delete\" type=\"button\">删除选中</button></div>",
         "<div class=\"tool-group\"><button class=\"tool-btn\" data-tool=\"text\" type=\"button\">文字</button><button class=\"tool-btn\" data-tool=\"brush\" type=\"button\">画笔</button><button class=\"tool-btn\" data-tool=\"eraser\" type=\"button\">橡皮擦</button><button class=\"tool-btn\" data-tool=\"line\" type=\"button\">直线</button><button class=\"tool-btn\" data-tool=\"shape\" type=\"button\">基本图形</button><button class=\"tool-btn\" data-tool=\"link\" type=\"button\">链接</button></div>",
         "<div class=\"eraser-panel\" id=\"eraserPanel\" hidden>橡皮擦半径 <input id=\"eraserRadius\" type=\"range\" min=\"5\" max=\"80\" value=\"20\"><span id=\"eraserRadiusVal\">20</span>px</div>",
@@ -913,7 +964,11 @@ export default async function render({ view }) {
       els.colorPanel.appendChild(sw);
     }
     els.colorPanel.addEventListener("click", (ev) => ev.stopPropagation());
-    els.colorToggle.addEventListener("click", () => { els.colorPanel.hidden = !els.colorPanel.hidden; });
+    els.colorToggle.addEventListener("click", () => {
+      const panel = els.colorPanel;
+      panel.hidden = !panel.hidden;
+      els.colorToggle.setAttribute("aria-expanded", panel.hidden ? "false" : "true");
+    });
   }
   // 基本图形种类
   if (els.shapePanel) {

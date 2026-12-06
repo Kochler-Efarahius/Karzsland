@@ -92,7 +92,7 @@ export function barChart(opts) {
   const height = opts.height || 190;
   const pad = { l: 38, r: 12, t: 16, b: 36 };
   const items = opts.items || [];
-  const max = niceMax(items.map((i) => i.value), 1);
+  const max = opts.yMax != null ? Number(opts.yMax) : niceMax(items.map((i) => i.value), 1);
   const iw = width - pad.l - pad.r;
   const ih = height - pad.t - pad.b;
   const bw = items.length ? Math.min(46, (iw / items.length) * 0.62) : 20;

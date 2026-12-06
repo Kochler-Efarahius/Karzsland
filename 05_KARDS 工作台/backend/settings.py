@@ -12,6 +12,7 @@ DEFAULTS = {
     "quickbarHidden": False,
     "topbarStats": ["cards", "diy"],
     "confirmDeleteDeck": True,
+    "confirmDeleteBoard": True,
     "exportDefault": "code",
     "diyMainCap": 28,
     "diyAllyCap": 12,
@@ -35,7 +36,7 @@ def _in_01(v):
 def _validate_one(key, value):
     if key == "theme":
         return isinstance(value, str) and value in THEMES
-    if key in ("topbarCollapsed", "quickbarHidden", "confirmDeleteDeck", "diyAllyGoldAllowed"):
+    if key in ("topbarCollapsed", "quickbarHidden", "confirmDeleteDeck", "confirmDeleteBoard", "diyAllyGoldAllowed"):
         return _is_bool(value)
     if key == "quickbarWidth":
         return isinstance(value, numbers.Integral) and not isinstance(value, bool) and 160 <= int(value) <= 280

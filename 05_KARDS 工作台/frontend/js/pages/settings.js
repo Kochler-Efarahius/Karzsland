@@ -14,7 +14,7 @@ const STAT_DEFS = [
 ];
 const DEFAULT_SETTINGS = {
   theme: "warm", topbarCollapsed: false, quickbarWidth: 196, quickbarHidden: false,
-  topbarStats: ["cards", "diy"], confirmDeleteDeck: true, exportDefault: "code",
+  topbarStats: ["cards", "diy"], confirmDeleteDeck: true, confirmDeleteBoard: true, exportDefault: "code",
   diyMainCap: 28, diyAllyCap: 12, diyAllyGoldAllowed: false
 };
 
@@ -80,6 +80,7 @@ function renderMain() {
   if (refs.hidden) refs.hidden.checked = !!state.settings.quickbarHidden;
   if (refs.collapsed) refs.collapsed.checked = !!state.settings.topbarCollapsed;
   if (refs.confirm) refs.confirm.checked = state.settings.confirmDeleteDeck !== false;
+  if (refs.confirmBoard) refs.confirmBoard.checked = state.settings.confirmDeleteBoard !== false;
   if (refs.export) refs.export.value = state.settings.exportDefault || "code";
   if (refs.mainCap) refs.mainCap.value = state.settings.diyMainCap;
   if (refs.allyCap) refs.allyCap.value = state.settings.diyAllyCap;
@@ -212,6 +213,7 @@ function bind() {
   refs.hidden.addEventListener("change", () => savePatch({ quickbarHidden: refs.hidden.checked }));
   refs.collapsed.addEventListener("change", () => savePatch({ topbarCollapsed: refs.collapsed.checked }));
   refs.confirm.addEventListener("change", () => savePatch({ confirmDeleteDeck: refs.confirm.checked }));
+  refs.confirmBoard.addEventListener("change", () => savePatch({ confirmDeleteBoard: refs.confirmBoard.checked }));
   refs.export.addEventListener("change", () => savePatch({ exportDefault: refs.export.value }));
   refs.mainCap.addEventListener("change", () => savePatch({ diyMainCap: Math.max(0, Math.min(40, Number(refs.mainCap.value) || 0)) }));
   refs.allyCap.addEventListener("change", () => savePatch({ diyAllyCap: Math.max(0, Math.min(40, Number(refs.allyCap.value) || 0)) }));
@@ -227,7 +229,7 @@ function renderShell() {
     '<div class="settings-grid">',
       '<section class="set-card set-theme-card"><div class="set-card-head"><h2>主题</h2><span class="tiny">12 套主题 · 即时切换</span></div><div class="set-themes" id="setThemes"></div><div class="set-current">当前主题：<b id="setThemeName">暖白墨金</b></div></section>',
       '<section class="set-card"><div class="set-card-head"><h2>顶栏与快捷栏</h2><span class="tiny">界面布局</span></div><div class="set-stat-grid" id="setStats"></div><label class="set-field">快捷栏宽度 <span id="setWidthVal">196px</span><input type="range" id="setWidth" min="160" max="280" step="1"></label><label class="set-check"><input type="checkbox" id="setHidden"> 隐藏快捷栏</label><label class="set-check"><input type="checkbox" id="setCollapsed"> 顶栏默认收起</label></section>',
-      '<section class="set-card"><div class="set-card-head"><h2>导出与删除</h2><span class="tiny">默认行为</span></div><label class="set-field">卡组导出默认<select id="setExport"><option value="code">仅代码</option><option value="image">仅图片</option><option value="both">代码 + 图片</option></select></label><label class="set-check"><input type="checkbox" id="setConfirm"> 删除卡组前二次确认</label></section>',
+      '<section class="set-card"><div class="set-card-head"><h2>导出与删除</h2><span class="tiny">默认行为</span></div><label class="set-field">卡组导出默认<select id="setExport"><option value="code">仅代码</option><option value="image">仅图片</option><option value="both">代码 + 图片</option></select></label><label class="set-check"><input type="checkbox" id="setConfirm"> 删除卡组前二次确认</label><label class="set-check"><input type="checkbox" id="setConfirmBoard"> 删除白板前二次确认</label></section>',
       '<section class="set-card"><div class="set-card-head"><h2>DIY 上限</h2><span class="tiny">新建 DIY 卡组默认</span></div><div class="set-grid2"><label class="set-field">主国上限<input type="number" id="setMainCap" min="0" max="40"></label><label class="set-field">盟国上限<input type="number" id="setAllyCap" min="0" max="40"></label></div><label class="set-check"><input type="checkbox" id="setAllyGold"> 盟国允许金卡</label></section>',
       '<section class="set-card set-data-card"><div class="set-card-head"><h2>数据与备份</h2><span class="tiny">本地 user.db</span></div><div class="set-info" id="setInfo"></div><div class="set-actions"><button class="btn primary" id="setBackup" type="button">立即备份</button><button class="btn" id="setTrash" type="button">打开回收站</button></div><div class="set-backups" id="setBackups"></div></section>',
       '<section class="set-card set-doc-card"><div class="set-card-head"><h2>数据分析说明</h2><span class="tiny">口径与公式来源 · 配合分析页「怎么调参数」使用</span></div><div class="set-doc">' +
@@ -255,7 +257,7 @@ export default async function render({ view }) {
     themes: shell.querySelector("#setThemes"), stats: shell.querySelector("#setStats"),
     width: shell.querySelector("#setWidth"), widthVal: shell.querySelector("#setWidthVal"),
     hidden: shell.querySelector("#setHidden"), collapsed: shell.querySelector("#setCollapsed"),
-    confirm: shell.querySelector("#setConfirm"), export: shell.querySelector("#setExport"),
+    confirm: shell.querySelector("#setConfirm"), confirmBoard: shell.querySelector("#setConfirmBoard"), export: shell.querySelector("#setExport"),
     mainCap: shell.querySelector("#setMainCap"), allyCap: shell.querySelector("#setAllyCap"), allyGold: shell.querySelector("#setAllyGold"),
     themeName: shell.querySelector("#setThemeName"), status: shell.querySelector("#setStatus"),
     info: shell.querySelector("#setInfo"), backups: shell.querySelector("#setBackups"),

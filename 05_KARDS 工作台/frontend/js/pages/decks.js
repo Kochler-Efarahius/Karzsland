@@ -198,7 +198,7 @@ function renderDecks() {
   refs.grid.appendChild(newTile());
   if (state.view === "list") {
     const head = el("div", "deck-row deck-row-head");
-    head.innerHTML = "<span>#</span><span>主国</span><span>盟国</span><span>名称</span><span>卡数</span><span></span>";
+    head.innerHTML = '<span>#</span><span>主国</span><span class="cell-ally">盟国</span><span>名称</span><span class="cell-count">卡数</span><span class="cell-flags"></span>';
     refs.list.appendChild(head);
   }
   const items = state.items;
@@ -228,7 +228,7 @@ function renderDecks() {
       mi.src = nationIcon(deck.mainNation, "k"); mi.alt = "";
       main.appendChild(mi); main.appendChild(el("span", "", deck.mainName || ""));
       row.appendChild(main);
-      const ally = el("span", "cell-nation");
+      const ally = el("span", "cell-nation cell-ally");
       if (deck.allyNation) {
         const ai = document.createElement("img");
         ai.src = nationIcon(deck.allyNation, "k"); ai.alt = "";
@@ -436,7 +436,7 @@ function renderDataButtons() {
   ];
   refs.dataPanel.innerHTML = "";
   const head = el("div", "dp-head");
-  const back = el("button", "linkbtn", "← 返回筛选");
+  const back = el("button", "btn", "← 返回筛选");
   back.type = "button";
   back.addEventListener("click", () => { state.selected = null; renderAll(); });
   head.appendChild(back);
@@ -462,7 +462,7 @@ export default async function render({ view }) {
   page = el("section", "decks-page");
   page.innerHTML = `
     <aside class="filter-panel deck-filter" id="deckFilter">
-      <div class="fp-head"><span class="fp-title">卡组库</span><button class="linkbtn" id="deckInverse" type="button" aria-pressed="false">反选</button></div>
+      <div class="fp-head"><span class="fp-title">卡组库</span><div class="fp-filter-actions"><button class="linkbtn" id="deckInverse" type="button" aria-pressed="false">反选</button><button class="linkbtn" id="deckReset" type="button">重置</button></div></div>
       <div class="fp-body" id="deckFilterPanel">
         <div class="fp-section"><div class="fp-label">模式与呈现</div><div class="seg" id="deckModeSeg"></div><div class="seg" id="deckViewSeg"></div></div>
         <div class="fp-section">
@@ -476,9 +476,9 @@ export default async function render({ view }) {
         </div>
         <div class="fp-section">
           <div class="fp-filter-head"><span class="fp-label">卡池</span><span class="tiny">按卡组内卡牌</span></div>
-          <div class="fp-chips" id="deckPools">
-            <button class="chip" type="button" data-pool="活跃">现役</button>
-            <button class="chip" type="button" data-pool="预备">预备</button>
+          <div class="seg" id="deckPools">
+            <button class="segbtn" type="button" data-pool="活跃">现役</button>
+            <button class="segbtn" type="button" data-pool="预备">预备</button>
           </div>
         </div>
         <div class="fp-section">
@@ -517,6 +517,7 @@ export default async function render({ view }) {
     highlightBtn: page.querySelector("#deckHighlight"),
     trashBtn: page.querySelector("#deckTrash"),
     inverseBtn: page.querySelector("#deckInverse"),
+    resetBtn: page.querySelector("#deckReset"),
     poolBox: page.querySelector("#deckPools"),
     dataTitle: null,
     dataMeta: null,
@@ -583,6 +584,16 @@ export default async function render({ view }) {
   });
   refs.inverseBtn.addEventListener("click", () => {
     state.inverse = !state.inverse;
+    renderChrome();
+    load();
+  });
+  refs.resetBtn.addEventListener("click", () => {
+    state.main = null;
+    state.ally = null;
+    state.pool = null;
+    state.inverse = false;
+    state.highlighted = false;
+    state.selected = null;
     renderChrome();
     load();
   });

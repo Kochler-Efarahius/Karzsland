@@ -21,6 +21,7 @@
   --bad: #A33B33;
   --role-light: #F7F5EF;
   --role-dark: #1E211C;
+  --on-accent: #1B1D19;
   --bg-blur: rgba(244,241,234,.62);
 }
 [data-theme="ink"]{
@@ -43,6 +44,7 @@
   --bad: #C46A60;
   --role-light: #E9E5D6;
   --role-dark: #0C0E0A;
+  --on-accent: #1B1D19;
   --bg-blur: rgba(18,20,15,.62);
 }
 [data-theme="sand"]{
@@ -65,6 +67,7 @@
   --bad: #9C4338;
   --role-light: #FAF5EA;
   --role-dark: #221E16;
+  --on-accent: #FAF8F2;
   --bg-blur: rgba(245,239,227,.62);
 }
 [data-theme="navy"]{
@@ -87,6 +90,7 @@
   --bad: #C46A60;
   --role-light: #EAE1D7;
   --role-dark: #06080C;
+  --on-accent: #1B1D19;
   --bg-blur: rgba(12,17,32,.62);
 }
 [data-theme="teal"]{
@@ -109,6 +113,7 @@
   --bad: #C46A60;
   --role-light: #EAE5D7;
   --role-dark: #060C0C;
+  --on-accent: #1B1D19;
   --bg-blur: rgba(12,32,31,.62);
 }
 [data-theme="clay"]{
@@ -131,6 +136,7 @@
   --bad: #C46A60;
   --role-light: #EAD8D7;
   --role-dark: #0C0806;
+  --on-accent: #1B1D19;
   --bg-blur: rgba(32,18,12,.62);
 }
 [data-theme="charcoal"]{
@@ -153,6 +159,7 @@
   --bad: #C46A60;
   --role-light: #D7EAE8;
   --role-dark: #090909;
+  --on-accent: #1B1D19;
   --bg-blur: rgba(12,11,11,.62);
 }
 [data-theme="violet"]{
@@ -175,6 +182,7 @@
   --bad: #C46A60;
   --role-light: #EAE5D7;
   --role-dark: #0C0806;
+  --on-accent: #1B1D19;
   --bg-blur: rgba(32,18,12,.62);
 }
 [data-theme="retro"]{
@@ -197,6 +205,7 @@
   --bad: #C46A60;
   --role-light: #D7EAE8;
   --role-dark: #0C0806;
+  --on-accent: #1B1D19;
   --bg-blur: rgba(32,18,12,.62);
 }
 [data-theme="iron"]{
@@ -219,6 +228,7 @@
   --bad: #C46A60;
   --role-light: #EAD8D7;
   --role-dark: #090909;
+  --on-accent: #1B1D19;
   --bg-blur: rgba(12,11,11,.62);
 }
 [data-theme="oxblood"]{
@@ -241,6 +251,7 @@
   --bad: #C46A60;
   --role-light: #D7EAE9;
   --role-dark: #0C0607;
+  --on-accent: #1B1D19;
   --bg-blur: rgba(32,12,16,.62);
 }
 [data-theme="champagne"]{
@@ -263,6 +274,7 @@
   --bad: #A33B33;
   --role-light: #FBD26A;
   --role-dark: #0A2233;
+  --on-accent: #FAF8F2;
   --bg-blur: rgba(247,240,222,.62);
 }
 

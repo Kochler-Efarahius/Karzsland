@@ -29,6 +29,12 @@ def contrast(a, b):
     hi, lo = max(la, lb), min(la, lb)
     return (hi + 0.05) / (lo + 0.05)
 
+ON_ACCENT_DARK, ON_ACCENT_LIGHT = "#1B1D19", "#FAF8F2"
+
+def on_accent(accent):
+    """强调色底上可读的文字色：按对比度选深字或浅字。"""
+    return ON_ACCENT_DARK if contrast(ON_ACCENT_DARK, accent) >= contrast(ON_ACCENT_LIGHT, accent) else ON_ACCENT_LIGHT
+
 DARK_OK, DARK_WARN, DARK_BAD = "#6FAE7E", "#D2A64A", "#C46A60"
 LIGHT_OK, LIGHT_WARN, LIGHT_BAD = "#3E7D4E", "#B0761F", "#A33B33"
 
@@ -63,6 +69,7 @@ def dark_theme(tid, name, base, accent):
             "accent-line": accent_line, "accent-ink": accent_ink,
             "ok": DARK_OK, "warn": DARK_WARN, "bad": DARK_BAD,
             "role-light": role_light, "role-dark": role_dark,
+            "on-accent": on_accent(accent_visible),
             "bg-blur": "rgba(%d,%d,%d,.62)" % tuple(int(bg[i:i+2], 16) for i in (1, 3, 5)),
         },
     }
@@ -76,6 +83,7 @@ def light_champagne():
         "accent": accent, "accent-soft": "#E7EFF3", "accent-line": "#B9CBD5", "accent-ink": "#0A3A57",
         "ok": LIGHT_OK, "warn": LIGHT_WARN, "bad": LIGHT_BAD,
         "role-light": "#FBD26A", "role-dark": "#0A2233",
+        "on-accent": on_accent(accent),
         "bg-blur": "rgba(247,240,222,.62)",
     }
     return {"id": "champagne", "name": "香槟金 + 深海蓝", "mode": "light", "base": base, "accent": accent, "tokens": tokens}
@@ -88,7 +96,9 @@ KEEP = {
         "line": "#C9C5B8", "line-soft": "#E4E0D4",
         "accent": "#A8813A", "accent-soft": "#F1E7D0", "accent-line": "#DDC9A0", "accent-ink": "#6B4E1A",
         "ok": "#3E7D4E", "warn": "#B0761F", "bad": "#A33B33",
-        "role-light": "#F7F5EF", "role-dark": "#1E211C", "bg-blur": "rgba(244,241,234,.62)",
+        "role-light": "#F7F5EF", "role-dark": "#1E211C",
+        "on-accent": on_accent("#A8813A"),
+        "bg-blur": "rgba(244,241,234,.62)",
     }),
     "ink": ("墨黑鎏金", "dark", {
         "bg": "#12140F", "surface": "#1A1C16", "surface-2": "#171913",
@@ -96,7 +106,9 @@ KEEP = {
         "line": "#3B3F35", "line-soft": "#2A2D25",
         "accent": "#C9A24D", "accent-soft": "#2B2517", "accent-line": "#4A3F22", "accent-ink": "#E4C77B",
         "ok": "#6FAE7E", "warn": "#D2A64A", "bad": "#C46A60",
-        "role-light": "#E9E5D6", "role-dark": "#0C0E0A", "bg-blur": "rgba(18,20,15,.62)",
+        "role-light": "#E9E5D6", "role-dark": "#0C0E0A",
+        "on-accent": on_accent("#C9A24D"),
+        "bg-blur": "rgba(18,20,15,.62)",
     }),
     "sand": ("沙金棕", "light", {
         "bg": "#F5EFE3", "surface": "#FFFDF7", "surface-2": "#FBF6EC",
@@ -104,7 +116,9 @@ KEEP = {
         "line": "#D3C9B6", "line-soft": "#E9E1D1",
         "accent": "#8C6B34", "accent-soft": "#F0E4CB", "accent-line": "#DCC9A3", "accent-ink": "#5C4519",
         "ok": "#4B7C55", "warn": "#A97A24", "bad": "#9C4338",
-        "role-light": "#FAF5EA", "role-dark": "#221E16", "bg-blur": "rgba(245,239,227,.62)",
+        "role-light": "#FAF5EA", "role-dark": "#221E16",
+        "on-accent": on_accent("#8C6B34"),
+        "bg-blur": "rgba(245,239,227,.62)",
     }),
 }
 
@@ -160,7 +174,7 @@ for t in themes:
 io.open(JS, "w", encoding="utf-8").write("// themes.js —— 主题清单（与 css/themes.css 对应，由 design/gen-themes.py 生成）\nexport const THEME_LIST = [\n%s\n];\n" % ",\n".join(js_items))
 
 # 对比度自检
-print("%-10s %-22s %6s %6s %6s %6s" % ("id", "name", "ink/bg", "muted/bg", "accInk/soft", "acc/surf"))
+print("%-10s %-22s %6s %6s %6s %6s %6s" % ("id", "name", "ink/bg", "muted/bg", "accInk/soft", "acc/surf", "onAcc/acc"))
 bad = 0
 for t in themes:
     tk = t["tokens"]
@@ -168,10 +182,12 @@ for t in themes:
     c2 = contrast(tk["muted"], tk["bg"])
     c3 = contrast(tk["accent-ink"], tk["accent-soft"])
     c4 = contrast(tk["accent"], tk["surface"])
+    c5 = contrast(tk["on-accent"], tk["accent"])
     flag = ""
     if c1 < 7: flag += " ink!"
     if c2 < 3.2: flag += " muted!"
     if c3 < 4.5: flag += " accInk!"
-    print("%-10s %-22s %6.2f %6.2f %6.2f %6.2f%s" % (t["id"], t["name"], c1, c2, c3, c4, flag))
+    if c5 < 4.5: flag += " onAcc!"
+    print("%-10s %-22s %6.2f %6.2f %6.2f %6.2f %6.2f%s" % (t["id"], t["name"], c1, c2, c3, c4, c5, flag))
     if flag: bad += 1
 print("themes:", len(themes), "flagged:", bad, "css:", os.path.getsize(CSS), "js:", os.path.getsize(JS))
