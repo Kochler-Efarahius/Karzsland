@@ -606,7 +606,6 @@ async function refreshTabs() {
       try {
         await api("/api/boards/" + encodeURIComponent(b.id), { method: "DELETE" });
         await refreshTabs();
-        if (b.id === state.boardId) await selectBoard(state.boards[0] && state.boards[0].id);
       } catch (err) { toast("删除失败：" + err.message, "bad"); }
     });
     tab.appendChild(close);

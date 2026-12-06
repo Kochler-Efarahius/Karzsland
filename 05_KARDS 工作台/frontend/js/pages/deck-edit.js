@@ -411,8 +411,8 @@ function costCurveData() {
   for (const [id, count] of Object.entries(state.counts)) {
     const card = cardById(id);
     if (!card || count <= 0) continue;
-    const cost = Math.max(0, Number(card.cost) || 0);
-    bins[Math.min(cost, 7)] += count;
+    const cost = Math.min(7, Math.max(0, Math.round(Number(card.cost) || 0)));
+    bins[cost] += count;
     const type = String(card.type || "");
     if (type.indexOf("单位") >= 0) kinds.unit += count;
     else if (type === "指令") kinds.order += count;
