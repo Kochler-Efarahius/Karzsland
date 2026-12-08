@@ -8,14 +8,30 @@
 
 > 依据 11-04 纪律：先把架构、数据关系、关键约定**定死**，再写代码。每个判断标了依据；纯经验判断标「经验判断」。
 
+## 0. 质量目标（需求方 2026-12-09 拍板，决策 #25）
+
+> **尽可能使最终成品体积小、运行快、方便改和易维护。** 每个技术决策都要过这一关；
+> 新增依赖 / 资源 / 目录时先对照本表自查。
+
+| 维度 | 目标口径 | 已落实的机制 |
+|---|---|---|
+| 体积小 | 安装包 = 单 exe + data/ 资产，无运行时依赖 | 字体子集 2–4MB/字重（#18）；release `lto=thin + codegen-units=1 + strip=true`；缩略图按需生成不入库；纹理 LRU 上限 30–50MB；运行时零第三方大件 |
+| 运行快 | 双击到首页 <0.5s；常驻内存 <100MB；筛选/搜索即时响应 | egui 原生窗口（无 WebView）；官方数据全内存 + 预建索引；immediate mode 只画可见项；HTTP 默认关（无监听开销） |
+| 方便改 | 加功能 = 单点改动 + 配方可循 | 架构手册任务配方（§4）；style.rs 设计 tokens 唯一落点；单一 serde 模型防字段漂移；crate 单向依赖 |
+| 易维护 | 新会话 <200 行进入状态；行为回归有 golden 兜底 | 文档体系（AGENTS ≤60 行 + current-state + plan/进度）；已知坑登记；决策必须带放弃方案；workspace 级 clippy |
+
+**红线**：为体积/速度牺牲可读性、或为功能引入大依赖（如嵌入式数据库、图像全家桶），必须先过需求方。
+
+## 1. 架构与数据流
+
 ## 1. 架构与数据流
 
 ```mermaid
 flowchart LR
   subgraph 只读数据["data/ 只读（git 入库）"]
-    jsonl["official/cards.jsonl（1745 卡）"]
-    imgs["images/（125MB 卡图）"]
-    hqs["official/hqs.json（15 总部）"]
+    jsonl["官方导出_official/cards.jsonl（1745 卡）"]
+    imgs["卡牌图片_images/（125MB 卡图）"]
+    hqs["官方导出_official/hqs.json（15 总部）"]
   end
   subgraph 用户数据["data/user/（不入库）"]
     db[("user.db (SQLite)")]
@@ -156,4 +172,4 @@ flowchart LR
 | 文本卡表 | `Major power: / Ally: / HQ: / 国家分段 / Nx (xK) 卡名` | 同上实样 |
 | 卡组规则 | 40 = 39 主卡 + 可选 HQ；同名铁4铜3银2金1；盟国 ≤12 且无金卡；衍生物不可构筑 | `deck-rules.json`（已核实） |
 | 卡牌 ID | = 卡图文件名（去扩展名），永不改名 | 旧库铁律 |
-| 卡组规则数据 | `00_AI速读/deck-rules.json` 全量迁入 data/ai-index | schema 已核 |
+| 卡组规则数据 | `00_AI速读/deck-rules.json` 全量迁入 data/AI索引_ai-index | schema 已核 |

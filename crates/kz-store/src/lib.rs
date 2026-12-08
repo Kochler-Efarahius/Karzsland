@@ -1,10 +1,9 @@
 //! kz-store · 存储层（占位）
 //!
-//! 规划内容：
-//! - 官方库只读：`data/official/kards.sqlite`（表 cards / card_keywords / card_relations / metadata，
-//!   注意表名是 card_relations 不是 relations）
-//! - 用户库可写：`data/user/user.db`，SCHEMA_VERSION 6 同构新建
-//!   （settings / decks / deck_cards / boards / board_links / board_assets / analysis_states /
-//!    diy_cards / diy_codes / diy_versions / diy_templates / diy_nations / diy_keywords /
-//!    diy_packs / trash / schema_migrations；删除为软删，回收站统一在 trash 表）
-//! - 每日自动备份（保留 7 份）+ 手动备份（另 7 份）+ 恢复前安全副本
+//! 规划内容（v3 重设计，不复刻旧版 16 表）：
+//! - 官方数据加载：`data/官方导出_official/cards.jsonl` 内存载入 + 索引（决策 #7，不依赖 SQLite 查官方库；
+//!   同目录 kards.sqlite 仅存档备查，表名 card_relations 不是 relations）
+//! - 用户库可写：`data/user/user.db`（SQLite，从零三表：meta / settings / decks，
+//!   卡组内容 cards_json 整存整取，决策 #19；SCHEMA_VERSION 从 1 起 + 顺序迁移函数）
+//! - 数据安全基线（决策 #22）：启动滚动安全副本 ×3（data/user/backups/）+ WAL/事务 +
+//!   打开失败自动从副本恢复 + 删除留痕

@@ -27,7 +27,7 @@ KARDS 卡牌的本地全中文工作台与数据库：卡牌检索、卡组构�
 | `crates/kz-media/` | 缩略图 LRU 纹理管线 |
 | `crates/kz-api/` | 可选 HTTP 适配器（`/api/v1` + OpenAPI，**默认不启动**） |
 | `crates/kz-app/` | egui GUI（bin: `karzsland`；默认模式 / `serve` 无头模式） |
-| `crates/kz-ffi/` + `clients/` | 移动端预留（UniFFI 桥 + Android/iOS 壳占位） |
+| `crates/kz-ffi/` + `客户端_clients/` | 移动端预留（UniFFI 桥 + 安卓/苹果壳占位） |
 | `data/` | 官方只读数据（来源映射见 [data/README.md](data/README.md)） |
 | `docs/` | 文档体系（入口 [docs/current-state.md](docs/current-state.md)） |
 

@@ -1,7 +1,7 @@
 //! kz-ffi · 移动端桥接层（预留占位）
 //!
 //! 未来职责：用 UniFFI 生成 Kotlin / Swift 绑定，把 kz-core / kz-store 的能力
-//! 暴露给 Android（`clients/android`）与 iOS（`clients/ios`）原生壳工程。
+//! 暴露给 Android（`客户端_clients/安卓_android`）与 iOS（`客户端_clients/苹果_ios`）原生壳工程。
 //!
 //! 平台编译目标（移动端开工时再安装，现在不装）：
 //! - Android：`aarch64-linux-android` 等 + cargo-ndk

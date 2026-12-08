@@ -51,8 +51,8 @@
 - 验收动作：对照设计契约四关键词（黑白灰/直角/无阴影/下划线输入）截图自查
 
 ### T08 · 字体子集脚本 + 子集生成
-- 目标：scripts/subset-fonts.py（pyftsubset，按 data/official/cards.jsonl 字符集 + ASCII + 常用标点）生成 assets/fonts/ 子集
-- 涉及：`scripts/`、`assets/fonts/`
+- 目标：脚本_scripts/subset-fonts.py（pyftsubset，按 data/官方导出_official/cards.jsonl 字符集 + ASCII + 常用标点）生成 assets/fonts/ 子集
+- 涉及：`脚本_scripts/`、`assets/fonts/`
 - 依赖：T04（数据已就位即可跑）
 - 完成标志：子集 ≤4MB/字重；加载子集后界面无豆腐块（含全部卡名渲染抽查）
 

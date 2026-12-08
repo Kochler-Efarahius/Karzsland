@@ -4,14 +4,16 @@
 官方出新卡/平衡调整时，在旧库（`D:\桌面\卡兹陆\卡牌数据库`）跑 Python 流水线更新，
 再按文末「更新流程」同步过来。
 
+> 目录命名：`data/` 根为程序消费路径（保持英文），子目录按「中文名_英文名」双语命名（决策 #26）。
+
 ## 来源映射（2026-12-09 迁移自旧库，已校验）
 
 | 子目录 | 来源 | 内容 | 校验数 |
 |---|---|---|---|
-| `official/` | 旧库 `04_导出/` | cards.jsonl、cards.csv、relations.jsonl、kards.sqlite（存档备查）、metadata.json | jsonl 1745 行 / relations 403 行 |
-| `images/` | 旧库 `02_卡牌图片库/` | 官方卡图 416×585（**文件名即稳定 ID，不可改名**）、HQ 图、国家/版本图标 | 1762 张 |
-| `cards-md/` | 旧库 `01_卡牌数据库/` | 卡牌 md（frontmatter 结构化源，Obsidian 兼容）+ 索引 + 关系索引 | 1829 个 md |
-| `ai-index/` | 旧库 `00_AI速读/` | AI 轻量索引（cards.index / cards.text / relations / schema / counts / deck-rules / hqs 等） | — |
+| `官方导出_official/` | 旧库 `04_导出/` | cards.jsonl、cards.csv、relations.jsonl、kards.sqlite（存档备查）、metadata.json | jsonl 1745 行 / relations 403 行 |
+| `卡牌图片_images/` | 旧库 `02_卡牌图片库/` | 官方卡图 416×585（**文件名即稳定 ID，不可改名**）、HQ 图、国家/版本图标 | 1762 张 |
+| `卡牌数据库_cards-md/` | 旧库 `01_卡牌数据库/` | 卡牌 md（frontmatter 结构化源，Obsidian 兼容）+ 索引 + 关系索引 | 1829 个 md |
+| `AI索引_ai-index/` | 旧库 `00_AI速读/` | AI 轻量索引（cards.index / cards.text / relations / schema / counts / deck-rules / hqs 等） | — |
 
 ## 迁移时排除的（个人数据 / 旧库会话入口，不进本仓）
 
@@ -22,6 +24,6 @@
 ## 更新流程（官方出新卡时）
 
 1. 旧库跑流水线（parse→ingest→…→export）
-2. 拷贝更新物：`official/` 五个文件、对应新增卡图到 `images/`、更新 `cards-md/` 与 `ai-index/`
+2. 拷贝更新物：`官方导出_official/` 五个文件、对应新增卡图到 `卡牌图片_images/`、更新 `卡牌数据库_cards-md/` 与 `AI索引_ai-index/`
 3. **重跑字体子集脚本**（新卡可能带来新字符，见 docs/03-技术/技术设计 §4 字体项）
 4. 重启程序生效；跑 `cargo nextest run` 确认基线断言（1745 等计数按新基线更新）

@@ -11,12 +11,12 @@
 /data/logs/
 /data/runtime.json
 
-# ---- 移动端构建产物（clients/ 为预留占位，开工后生效）----
-clients/android/build/
-clients/android/.gradle/
-clients/android/local.properties
-clients/ios/DerivedData/
-clients/ios/Pods/
+# ---- 移动端构建产物（客户端_clients/ 为预留占位，开工后生效）----
+客户端_clients/安卓_android/build/
+客户端_clients/安卓_android/.gradle/
+客户端_clients/安卓_android/local.properties
+客户端_clients/苹果_ios/DerivedData/
+客户端_clients/苹果_ios/Pods/
 
 # ---- 打包产物（S5 阶段使用）----
 /dist/
@@ -31,6 +31,7 @@ clients/ios/Pods/
 
 # ---- 本机工具状态（不入库）----
 /.zcode/
+/Karzsland/
 
 # ---- 系统垃圾 ----
 .DS_Store
