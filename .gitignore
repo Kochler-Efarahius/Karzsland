@@ -40,3 +40,7 @@ Thumbs.db
 desktop.ini
 *.tmp
 *.log
+
+# ---- 本机 Obsidian 库与代码索引缓存（不入库）----
+/.obsidian/
+/.codegraph/
