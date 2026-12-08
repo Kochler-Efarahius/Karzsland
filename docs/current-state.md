@@ -11,7 +11,8 @@
 
 ## 关键数字与事实
 
-- 数据：1745 卡 / 403 关系 / 可构筑 1656 / 15 HQ / 1762 图（`data/` 只读，来源与排除清单见 data/README.md）
+- 数据：1745 卡 / 403 关系 / 可构筑 1656 / 1762 图（`data/` 纯官方只读；来源与排除清单见 data/README.md）
+- 规则修正（决策 #30）：卡组 39 主卡 + 总部占位 1（无总部功能）；盟国必选且 ≠ 主国
 - 代码：6 个 crate 全部是桩（kz-core / kz-store / kz-media / kz-api / kz-app / kz-ffi），`cargo check` 绿，`cargo run -p kz-app` 可运行打印版本
 - git：main 分支，首次提交 = 本次「框架落地」（此前无提交）
 - 工具链：rustc 1.100.1 msvc、clippy/rustfmt/rust-analyzer、bacon、cargo-nextest 全就绪

@@ -94,7 +94,11 @@ serve/GUI 开关同开时共享 `Arc<RwLock<Store>>`；API 写入后通过 `egui
 | fromRelations / toRelations | Vec<(id, type)> | 衍生物/老兵/衍生 关系（403 条） |
 | imageRel | String | 卡图相对路径（kz-media 用） |
 
-**HQ**：code（如 `HQ-DE-DANZIG`）/ nation / name / en / defense / is_default / image。15 条，来自 hqs.json；**HQ 不进 `%%` 码**，HQ 图目前官方仍是占位（image_status=placeholder，照常显示）。
+**HQ（v1 收窄为占位符，决策 #30）**：不做总部功能——无选择界面、无 HQ 接口、无 15 HQ 数据管理。v1 仅保留「国家 → 默认总部名」占位映射（取 hqs.json 的 is_default 条目），用于卡组占位显示与文本卡表导出的 HQ 行。DIY 总部编辑属 v2，保留可用。
+
+### 2.4 外部数据源演进（官方 API 预留）
+
+kz-store 定义 `trait OfficialSource`：v1 唯一实现 `LocalFiles`（读 data/）。若 1939 Games 未来开放官方 API：**新增一个实现 `OfficialApi` + `karzsland sync` 子命令**即可接入——Card serde 模型与来源无关，核心/UI 零改动。约束不变：同步是**显式用户动作**（非运行时后台联网），图片源另行对接下载。社区已有 kardsplayer GraphQL 先例（旧库 T35/T37 实证），流程可直接复用。
 
 **加载索引**（启动构建，O(n) 一次）：`HashMap<id, idx>`、按国家/费用/稀有度/系列的预排序列表、`HashMap<importCode, id>`（2 字符码 → 卡，编码解码共用）。
 
@@ -149,11 +153,14 @@ serve/GUI 开关同开时共享 `Arc<RwLock<Store>>`；API 写入后通过 `egui
 | 卡组码编解码 | kz-core 自研 + golden 测试 | 找现成库（KARDS 私有格式，无现成品）；外部契约样例「宇 宙 苏」锁往返 |
 | 移动端 FFI | uniffi（v2 启用） | 手写 unsafe extern（rust-skills unsafe 纪律成本高，uniffi 生成绑定免手写） |
 
-## 5. 关键取舍与三大返工风险
+## 5. 关键取舍与三大返工风险（加固版，2026-12-09）
 
-1. **数据契约三处漂移**（jsonl 字段 ↔ 内存模型 ↔ API/UI 字段名）——旧版「字段名靠人肉对齐」的翻车点。防线：全链路同一份 serde 模型 + insta 快照测试 + 基线断言（1745/403/1656），任何字段改动先动模型再动消费端。
-2. **YSL 设计语言在 egui 的还原偏差**——设计 tokens 若 S4 才发现问题，返工是全站级的。防线：S3 垂直切片第一个做的页面就是卡牌网格（把颜色/间距/字号/置灰态全部做成集中式 style 模块），需求方看过实机再铺开。
-3. **平台无关纪律泄漏**——kz-core 一旦顺手用了 Windows 路径拼接/系统时间，移动端就要返工。防线：§3 约定 + FFI 只经 uniffi 不手写 unsafe；S5 后 CI 增加 android target 的 `cargo check`。
+1. **数据契约三处漂移**（jsonl 字段 ↔ 内存模型 ↔ API/UI 字段名）——旧版「字段名靠人肉对齐」的翻车点。
+   防线四层：①全链路同一份 serde 模型；②insta 快照测试；③基线断言（1745/403/1656）进 CI；④**OpenAPI schema 直接从同一模型派生**（utoipa 复用 serde 类型）——契约页与代码同源，改字段必然露馅。字段变更走 agent-guide 配方固定顺序（模型→快照→契约页→data/README）。
+2. **YSL 设计语言在 egui 的还原偏差**——设计 tokens 若 S4 才发现问题，返工是全站级的。
+   防线三层：①S3 第一个 spike 就是卡牌网格页（tokens 全部集中 style.rs 常量），需求方看过实机再铺开；②每页验收截图对照四关键词入 `07-验收/`；③启用 eframe `__screenshot` 特性做**像素级回归**（S4 起），样式改动可视化对比，不靠肉眼。
+3. **平台无关纪律泄漏**——kz-core 一旦顺手用了 Windows 路径拼接/系统时间，移动端就要返工。
+   防线三层：①core/store/media 禁平台 API（路径/时钟/随机注入）；②FFI 只经 uniffi 不手写 unsafe；③**CI 与本地都跑 `cargo check --target aarch64-linux-android`**（仅 core/store/media 三 crate；check 不需要 NDK，本机 target 已装）——泄漏当天就红，不用等移动端开工。
 
 （附）卡组规则细节（HQ 不占位不进码 / 盟国无金卡 / 衍生码不占 39）全部用 golden 测试锁死，不靠人记。
 
@@ -180,6 +187,6 @@ serve/GUI 开关同开时共享 `Arc<RwLock<Store>>`；API 写入后通过 `egui
 |---|---|---|
 | `%%` 代码 | `%%主国盟国\|1张区;2张区;3张区;4张区`；国码 1–9,a（德英日苏美法意波芬澳新）；HQ 不写入；2 字符卡码 | 实样「宇 宙 苏」：`%%45\|7Z8C…;bPiTj1of;g8ggmI;` |
 | 文本卡表 | `Major power: / Ally: / HQ: / 国家分段 / Nx (xK) 卡名` | 同上实样 |
-| 卡组规则 | 40 = 39 主卡 + 可选 HQ；同名铁4铜3银2金1；盟国 ≤12 且无金卡；衍生物不可构筑 | `deck-rules.json`（已核实） |
+| 卡组规则 | **39 主卡 + 总部占位 1（固定主国默认总部，不进码，无总部功能）**；**盟国必选且 ≠ 主国**；同名铁4铜3银2金1；盟国 ≤12 且无金卡；衍生物不可构筑 | 需求方 2026-12-09 修正（决策 #30）；旧 `deck-rules.json` 的「hq 可选」作废（json 留档） |
 | 卡牌 ID | = 卡图文件名（去扩展名），永不改名 | 旧库铁律 |
 | 卡组规则数据 | `00_AI速读/deck-rules.json` 全量迁入 data/AI索引_ai-index | schema 已核 |

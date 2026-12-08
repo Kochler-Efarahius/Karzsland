@@ -31,7 +31,7 @@
 ## 未开始（按「最快验证主流程」排序）
 
 ### T05 · kz-core 数据加载 + 基线测试（S3 第一步）
-- 目标：Card/HQ/关系 serde 模型 + jsonl 内存加载 + 索引；基线断言 1745/403/1656
+- 目标：Card/关系 serde 模型 + 国家→默认总部名占位映射（决策 #30，无 HQ 实体）+ jsonl 内存加载（from_reader）+ 索引；基线断言 1745/403/1656
 - 涉及：`crates/kz-core/src/`（model/loader/index）、`crates/kz-core/tests/`
 - 依赖：T04
 - 完成标志：`cargo nextest run` 全绿，含基线断言与 cards.jsonl 抽样卡字段快照
@@ -57,7 +57,7 @@
 - 完成标志：子集 ≤4MB/字重；加载子集后界面无豆腐块（含全部卡名渲染抽查）
 
 ### T09 · 卡组存储 + 规则引擎 + golden（S4 起点）
-- 目标：user.db 三表 + 迁移机制 + 卡组规则（40/同名/盟国）+ `%%` 与文本卡表编解码
+- 目标：用户库三表 + 迁移机制 + 卡组规则（39 主卡/盟国必选非主国/同名/盟国≤12 无金卡/总部占位）+ `%%` 与文本卡表编解码
 - 涉及：`crates/kz-store/src/`、`crates/kz-core/src/`（rules/deckcode）、golden 测试
 - 依赖：T05
 - 完成标志：golden 往返测试过「宇 宙 苏」实样；规则矩阵（含违规置灰判定）全绿
