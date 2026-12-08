@@ -37,3 +37,6 @@
 | 24 | 2026-12-09 | GitHub 推送目标 = https://github.com/Kochler-Efarahius/Karzsland（需求方在 AGENTS.md 指定，链接名「科赫勒-埃法拉希乌斯/卡兹斯兰」） | 需求方已明确写入 AGENTS.md；该仓库实为空仓，直推无覆盖风险 | 另建新仓库（决策 #11 的备选，作废）——取代 #11 的「待定」状态 |
 | 25 | 2026-12-09 | **质量目标立档**：尽可能使最终成品体积小、运行快、方便改和易维护——作为所有技术决策的准绳，机制表见 tech-design §0 | 需求方拍板 | —— |
 | 26 | 2026-12-09 | 目录命名分层：程序/工具链消费的目录保持英文约定（crates/、data/ 根、.github/）；人类浏览层用「中文名_英文名」（data 四个子目录、客户端_clients/{安卓_android,苹果_ios}、脚本_scripts）；docs/ 内层沿用「数字_中文」 | 延伸决策 #16 到目录；兼顾用户双语命名偏好与工具链约定 | 全目录双语化（破坏 cargo/CI 约定）/ 全目录英文 |
+| 27 | 2026-12-09 | **官方数据读取归属**：模型与解析在 kz-core（`load_official_from_reader(impl Read)` 纯函数，零 std::fs），kz-store 只负责打开文件/数据库句柄并交给 core + user.db + 副本 | rust-skills api-sans-io 规则；golden 测试用 Cursor 无需造文件；平台无关彻底成立 | 解析放 store（IO 与解析耦合，测试要造文件） |
+| 28 | 2026-12-09 | **serve 永远无窗**；设置页接口开关**保留**（默认关），语义收窄为「GUI 模式附带监听」。三态：默认 GUI 零监听 / GUI+开关=附带监听(KARZS_PORT) / serve=纯无头 | 需求方确认；开关是「界面开着让 agent 接」的唯一通道，成本一个布尔位 | serve 带窗（无头语义消失）、删开关（并存场景消失） |
+| 29 | 2026-12-09 | **用户数据移出 data/**：新建平级 `用户数据_user/`（user.db + backups/ + cache/ + logs/ 全归它，新增 KARZS_USER_DIR）；data/ 成为纯官方只读，铁律无例外 | 消除「data/ 只读但 user.db 在里面」的语义矛盾；官方数据可整体替换，用户数据防误删；便携性保留 | 留在 data/user/（铁律带例外）、进 %APPDATA%（放弃便携） |

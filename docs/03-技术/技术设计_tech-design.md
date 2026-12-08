@@ -61,7 +61,15 @@ flowchart LR
 2. **拖卡进卡组**：拖拽事件 → `kz-core` 跑合规规则（40 张/同名/盟国）→ 通过则 `kz-store` 写 user.db（事务）→ UI 刷新；违规卡早在渲染期就置灰，拖拽根本不会发生。
 3. **导出导入码**：`kz-core` 按 `%%` 格式编码（主国盟国码 | 1张区;2张区;3张区;4张区）→ 剪贴板。导入反向：解析 → 逐卡校验 → 入库。
 
-**双模式**（决策 #21：**HTTP 不是骨架**）：`karzsland` 默认模式 = 纯 GUI，**不监听任何端口**，进程内直调 core/store；`karzsland serve` 显式无头模式才起 axum（端口 KARZS_PORT）。仅在 serve 启用时 GUI 与 API 共享 `Arc<RwLock<Store>>`；API 写入后通过 `egui::Context::request_repaint()`（线程安全句柄）通知 GUI 刷新。agent 接入首选进程内库调用（见 `架构手册_agent-guide.md` §3）。
+**运行三态**（决策 #21/#28：**HTTP 不是骨架**）：
+
+| 状态 | 窗口 | 网络 |
+|---|---|---|
+| `karzsland`（默认） | ✅ GUI，进程内直调 core/store | ❌ 零监听 |
+| `karzsland` + 设置开关开 | ✅ | ✅ 附带监听（KARZS_PORT）——「边用界面边让 agent 接」的唯一通道 |
+| `karzsland serve` | ❌ 永不弹窗 | ✅ 纯无头（KARZS_PORT） |
+
+serve/GUI 开关同开时共享 `Arc<RwLock<Store>>`；API 写入后通过 `egui::Context::request_repaint()`（线程安全句柄）通知 GUI 刷新。agent 接入首选进程内库调用（见 `架构手册_agent-guide.md` §3）。
 
 ## 2. 数据模型
 
@@ -69,7 +77,7 @@ flowchart LR
 
 > 依据：`04_导出/cards.jsonl` 实测 2.2MB / 1745 行；全量驻留内存约 10–15MB，检索零 IO。**数据放本地不放远端**——产品需求即「运行时零外网、单机工具」。
 
-**Card**（serde 模型贯穿 jsonl → 内存 → API 输出，杜绝字段名三处漂移）：
+**Card**（serde 模型贯穿 jsonl → 内存 → API 输出，杜绝字段名三处漂移）。**读取归属（决策 #27）**：模型与解析函数（`load_official_from_reader(impl Read)`）在 kz-core——纯函数零 std::fs；kz-store 只打开文件句柄交给 core，并负责 user.db 与安全副本。golden 测试用 `Cursor` 内联数据，不需要真实文件：
 
 | 字段 | 类型 | 约束/用途 |
 |---|---|---|
@@ -90,7 +98,9 @@ flowchart LR
 
 **加载索引**（启动构建，O(n) 一次）：`HashMap<id, idx>`、按国家/费用/稀有度/系列的预排序列表、`HashMap<importCode, id>`（2 字符码 → 卡，编码解码共用）。
 
-### 2.2 用户库（SQLite，data/user/user.db）
+### 2.2 用户库（SQLite，`用户数据_user/user.db`）
+
+> 决策 #29：用户数据**不在 data/ 内**——`data/` 是纯官方只读（铁律无例外）；程序唯一可写区为平级 `用户数据_user/`（user.db + backups/ + cache/ + logs/），环境变量 `KARZS_USER_DIR` 可改根。
 
 | 表 | 字段 | 说明 |
 |---|---|---|
@@ -104,7 +114,7 @@ flowchart LR
 
 | 措施 | 内容 |
 |---|---|
-| 滚动安全副本 | 每次启动静默复制 `user.db → data/user/backups/safe-N.db`，保留最近 3 份，无 UI 无打扰 |
+| 滚动安全副本 | 每次启动静默复制 `user.db → 用户数据_user/backups/safe-N.db`，保留最近 3 份，无 UI 无打扰 |
 | 原子写 | 全部写库走事务（WAL + busy_timeout）；单写者（GUI 主线程 / serve 线程互斥） |
 | 损坏自愈 | 启动打开库失败 → 自动换用最近一份安全副本并弹窗告知 |
 | 删除留痕 | 永久删除操作写 tracing 日志（卡组 id/名称/时间），可追溯 |
@@ -118,7 +128,7 @@ flowchart LR
 | 命名 | 代码遵循 rust-skills 规则（类型 CamelCase、函数 snake_case、禁 Service/Manager 空词）；**卡牌 id 保持数据原样（snake_case，外部契约不改编）**；文档名 = 中文名_英文名（决策 #16） |
 | 错误处理 | 库 crate（core/store/media）用 thiserror 定义 KzError 系；应用/接口层用 anyhow + context；API 错误体统一 `{"error":{"code","message"}}`，code 为稳定标识；生产路径禁 unwrap（expect 仅限注释过的不变量） |
 | 状态管理 | egui App 单一结构持有全部状态，**禁全局 static**（api-avoid-statics）；共享 Store 用 `Arc<RwLock<>>`，锁内不做 IO/长计算 |
-| 环境变量 | `KARZS_DATA_DIR`（默认 exe 旁 `data/`）、`KARZS_PORT`（默认 8787）、`KARZS_FONT_DIR`（默认字体库路径）、`RUST_LOG`（默认 info）。CLI 参数 > 环境变量 > 默认值 |
+| 环境变量 | `KARZS_DATA_DIR`（默认 exe 旁 `data/`，纯官方只读）、`KARZS_USER_DIR`（默认 exe 旁 `用户数据_user/`，程序唯一可写区）、`KARZS_PORT`（默认 8787，仅显式监听时用）、`KARZS_FONT_DIR`（默认字体库路径）、`RUST_LOG`（默认 info）。CLI 参数 > 环境变量 > 默认值 |
 | 日志 | tracing + tracing-subscriber → `data/logs/karzsland.log`（5MB 轮转留 1 份）+ stderr；API 每请求一行结构化字段（路径/耗时/状态码），不记敏感数据 |
 | 平台无关 | kz-core/kz-store/kz-media 禁止调用平台 API；路径/时钟/随机数全部注入——移动端复用的前提（决策 #8） |
 | MSRV | rust-version = "1.100"（本机与 CI 同版本，单机项目不追向下兼容） |

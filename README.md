@@ -23,12 +23,13 @@ KARDS 卡牌的本地全中文工作台与数据库：卡牌检索、卡组构�
 | 位置 | 用途 |
 |---|---|
 | `crates/kz-core/` | 领域层：卡牌模型、卡组规则、`%%` 代码编解码（纯函数零 IO） |
-| `crates/kz-store/` | 官方数据内存加载 + 用户库 SQLite + 迁移 + 安全副本 |
+| `crates/kz-store/` | 打开官方数据源交给 core 解析 + 用户库 SQLite + 迁移 + 安全副本 |
 | `crates/kz-media/` | 缩略图 LRU 纹理管线 |
 | `crates/kz-api/` | 可选 HTTP 适配器（`/api/v1` + OpenAPI，**默认不启动**） |
 | `crates/kz-app/` | egui GUI（bin: `karzsland`；默认模式 / `serve` 无头模式） |
 | `crates/kz-ffi/` + `客户端_clients/` | 移动端预留（UniFFI 桥 + 安卓/苹果壳占位） |
-| `data/` | 官方只读数据（来源映射见 [data/README.md](data/README.md)） |
+| `data/` | 纯官方只读数据（来源映射见 [data/README.md](data/README.md)） |
+| `用户数据_user/` | 程序唯一可写区：用户库/备份/缓存/日志（运行时生成，不入库） |
 | `docs/` | 文档体系（入口 [docs/current-state.md](docs/current-state.md)） |
 
 ## 运行

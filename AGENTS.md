@@ -17,12 +17,12 @@ KARDS 卡牌的本地全中文工作台：卡牌检索 + 卡组构筑（v1）；
 | 产物清理 | `cargo clean`（D 盘 <30G 必清） |
 
 ## 目录地图
-- `crates/kz-core` 领域规则/编解码（纯函数零 IO）｜`kz-store` 官方加载+user.db+迁移｜`kz-media` 缩略图纹理
+- `crates/kz-core` 领域规则/编解码（纯函数零 IO）｜`kz-store` 打开数据源+user.db+迁移｜`kz-media` 缩略图纹理
 - `crates/kz-api` 可选 HTTP 适配器（默认不启动）｜`kz-app` egui GUI（bin: karzsland）｜`kz-ffi` 移动桥（占位）
-- `data/` 官方只读数据｜`docs/` 文档体系｜`客户端_clients/` 移动壳占位｜`脚本_scripts/` 工具脚本
+- `data/` 纯官方只读｜`用户数据_user/` 程序唯一可写区｜`docs/` 文档体系｜`客户端_clients/` 移动壳｜`脚本_scripts/` 工具脚本
 
 ## 硬性约定
-- `data/` 只读；卡图文件名=卡 ID 禁改名；user.db 结构变更必须走迁移
+- `data/` 整目录只读无例外；可写区仅 `用户数据_user/`（决策 #29）；卡图文件名=卡 ID 禁改名；user.db 结构变更必须走迁移
 - 设计语言 = YSL 黑白灰（唯一落点 kz-app/src/style.rs）；违规卡=置灰禁用（非弹窗）
 - 错误处理：库 thiserror / 应用 anyhow；生产路径禁 unwrap；crate 依赖方向见架构手册 §2
 - HTTP 不是骨架：默认不监听任何端口（决策 #21）；新增依赖先说明理由

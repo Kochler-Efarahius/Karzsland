@@ -20,12 +20,13 @@
 ## 2. 架构一页
 
 ```
-karzsland.exe（单进程，双模式）
-│  默认：egui GUI，进程内直调核心层，【不监听任何端口】
-│  karzsland serve：显式无头模式，才起 HTTP（端口 KARZS_PORT）
+karzsland.exe（单进程，三态，决策 #21/#28）
+│  默认：egui GUI，进程内直调核心层，【零监听】
+│  GUI + 设置开关开：附带监听（KARZS_PORT）——边用界面边让 agent 接的唯一通道
+│  karzsland serve：显式无头模式，【永不弹窗】，纯 HTTP（端口 KARZS_PORT）
 │
-├─ kz-core    领域层（纯函数零 IO）：卡牌模型、卡组规则、%%代码编解码、检索
-├─ kz-store   存储层：官方 jsonl 内存加载 + user.db(SQLite) + 迁移 + 安全副本
+├─ kz-core    领域层（纯函数零 IO）：模型/规则/%%编解码 + load_official_from_reader（决策 #27）
+├─ kz-store   存储层：打开数据源交给 core 解析 + 用户库(用户数据_user/user.db) + 迁移 + 副本
 ├─ kz-media   图像层：缩略图 LRU 纹理管线（依赖方向：被 app/api 调用）
 ├─ kz-api     可选 HTTP 适配器（axum /api/v1 + utoipa）——默认不启动
 ├─ kz-app     egui GUI（bin: karzsland）
@@ -58,9 +59,8 @@ karzsland.exe（单进程，双模式）
 
 ## 5. 硬性禁区
 
-- `data/` 官方数据**只读**（改数据走旧库流水线 + 拷贝，见 data/README）
-- `data/卡牌图片_images/` 文件名 = 卡牌 ID，**永不改名**
-- `data/user/` 是用户库：结构变更必须走 store 迁移机制；测试用临时目录，不许碰真实 user.db
+- `data/` 官方数据**只读**（改数据走旧库流水线 + 拷贝，见 data/README）；`data/卡牌图片_images/` 文件名 = 卡牌 ID，**永不改名**
+- `data/` 整个目录**只读无例外**（纯官方数据，决策 #29）；程序唯一可写区是平级 `用户数据_user/`（user.db/备份/缓存/日志）——user.db 结构变更必须走 store 迁移机制，测试用临时目录，不许碰真实库
 - 旧库 `D:\桌面\卡兹陆\卡牌数据库` 是只读参照，不许改动
 - `AGENTS.md` 保持 ≤60 行（知识进 docs/，不往里堆）
 - crate 依赖方向见 §2，禁止反向依赖与 crate 间横向依赖（core/store/media 互不依赖）
