@@ -3,7 +3,8 @@
 **/*.rs.bk
 
 # ---- 运行时用户数据与生成缓存（程序写入，不入库）----
-# data/official、data/images、data/cards-md、data/ai-index 为官方只读数据，入库；
+# data/ 下四个双语子目录（官方导出_official / 卡牌图片_images / 卡牌数据库_cards-md / AI索引_ai-index）
+# 为官方只读数据，入库；
 # 用户库、裁切缓存、缩略图、运行时状态不入库（沿用旧库口径）
 /data/user/
 /data/cache/
