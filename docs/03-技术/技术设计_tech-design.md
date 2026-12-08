@@ -33,7 +33,7 @@ flowchart LR
     imgs["卡牌图片_images/（125MB 卡图）"]
     hqs["官方导出_official/hqs.json（15 总部）"]
   end
-  subgraph 用户数据["data/user/（不入库）"]
+  subgraph 用户数据["用户数据_user/（不入库，决策 #29）"]
     db[("user.db (SQLite)")]
   end
   subgraph 进程["karzsland.exe 单进程双模式"]
@@ -129,7 +129,7 @@ serve/GUI 开关同开时共享 `Arc<RwLock<Store>>`；API 写入后通过 `egui
 | 错误处理 | 库 crate（core/store/media）用 thiserror 定义 KzError 系；应用/接口层用 anyhow + context；API 错误体统一 `{"error":{"code","message"}}`，code 为稳定标识；生产路径禁 unwrap（expect 仅限注释过的不变量） |
 | 状态管理 | egui App 单一结构持有全部状态，**禁全局 static**（api-avoid-statics）；共享 Store 用 `Arc<RwLock<>>`，锁内不做 IO/长计算 |
 | 环境变量 | `KARZS_DATA_DIR`（默认 exe 旁 `data/`，纯官方只读）、`KARZS_USER_DIR`（默认 exe 旁 `用户数据_user/`，程序唯一可写区）、`KARZS_PORT`（默认 8787，仅显式监听时用）、`KARZS_FONT_DIR`（默认字体库路径）、`RUST_LOG`（默认 info）。CLI 参数 > 环境变量 > 默认值 |
-| 日志 | tracing + tracing-subscriber → `data/logs/karzsland.log`（5MB 轮转留 1 份）+ stderr；API 每请求一行结构化字段（路径/耗时/状态码），不记敏感数据 |
+| 日志 | tracing + tracing-subscriber → `用户数据_user/logs/karzsland.log`（5MB 轮转留 1 份）+ stderr；API 每请求一行结构化字段（路径/耗时/状态码），不记敏感数据 |
 | 平台无关 | kz-core/kz-store/kz-media 禁止调用平台 API；路径/时钟/随机数全部注入——移动端复用的前提（决策 #8） |
 | MSRV | rust-version = "1.100"（本机与 CI 同版本，单机项目不追向下兼容） |
 | 测试 | kz-core 规则/编解码用 golden 测试锁死（样例「宇 宙 苏」往返 + 规则矩阵）；store 用临时目录集成测试；API 用 axum 测试客户端契约测试；数据基线断言 1745/403/可构筑 1656 |
