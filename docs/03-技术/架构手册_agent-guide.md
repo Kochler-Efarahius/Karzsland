@@ -1,0 +1,87 @@
+---
+状态：✅（agent 常驻手册，架构变更时同步）
+最后更新：2026-12-09
+上游来源：技术设计_tech-design.md + 决策 #21/#23
+---
+
+# 架构手册 · agent-guide
+
+> 给 agent 的实操手册：怎么开工、东西在哪、接入方式、常见任务怎么做、哪里不能碰。
+> 架构细节以本手册 + `技术设计_tech-design.md` 为准；行为规格以 `01-需求/产品文档_product-spec.md` 为准。
+
+## 1. 开工流程（每个新会话）
+
+1. 读 `AGENTS.md`（根目录，≤60 行）
+2. 读 `docs/current-state.md`（现状一页）
+3. 读 `docs/04-计划/plan.md` 的「进行中」区领任务 → 做完更新 plan + 写 `05-进度/` + 同步 current-state
+
+读取预算：三文件合计 < 200 行，不要全库通读。
+
+## 2. 架构一页
+
+```
+karzsland.exe（单进程，双模式）
+│  默认：egui GUI，进程内直调核心层，【不监听任何端口】
+│  karzsland serve：显式无头模式，才起 HTTP（端口 KARZS_PORT）
+│
+├─ kz-core    领域层（纯函数零 IO）：卡牌模型、卡组规则、%%代码编解码、检索
+├─ kz-store   存储层：官方 jsonl 内存加载 + user.db(SQLite) + 迁移 + 安全副本
+├─ kz-media   图像层：缩略图 LRU 纹理管线（依赖方向：被 app/api 调用）
+├─ kz-api     可选 HTTP 适配器（axum /api/v1 + utoipa）——默认不启动
+├─ kz-app     egui GUI（bin: karzsland）
+└─ kz-ffi     移动端 UniFFI 桥（占位，v2）
+```
+
+**依赖方向（单向，不许反向）**：`kz-app → {kz-core, kz-store, kz-media}`；`kz-api → {kz-core, kz-store}`；kz-core/kz-store/kz-media 之间零互相依赖（core 依赖谁都不依赖）；`kz-ffi → {kz-core, kz-store}`（v2）。
+
+**平台无关纪律**（移动端复用的前提）：core/store/media 不碰平台 API；路径/时钟/随机数注入；文件系统走 store 的 trait。
+
+## 3. agent 接入方式（决策 #21——尽可能不依赖 127.0.0.1:8787）
+
+| 优先级 | 方式 | 说明 |
+|---|---|---|
+| 首选 | **进程内库调用** | 写测试 / 小工具直接 `use kz_core::…`——领域层是纯函数，不需要起任何服务 |
+| 次选 | `karzsland serve` 显式无头模式 | 需要跨进程（脚本/外部工具）时才起 HTTP；端口 `KARZS_PORT`；契约见 `接口契约_api-contract.md` |
+| 未来 | FFI（kz-ffi/uniffi） | 移动端壳用，v2 启用 |
+
+**8787 是旧库遗留**：新项目默认不监听任何端口；GUI 模式永远无网络。任何新代码不得引入「启动即监听」的行为。
+
+## 4. 常见任务配方
+
+| 任务 | 步骤 |
+|---|---|
+| 加一个 API 路由 | kz-api routes 加 handler（utoipa 宏注解）→ 更新 `接口契约_api-contract.md` → 加契约测试 → `cargo nextest run` |
+| 加一个 UI 页面 | kz-app/pages 新页面 → 样式只进 `style.rs`（设计 tokens 唯一落点）→ 对照设计契约 Do/Don't 自查 → 产品文档验收标准补对应条目 |
+| 加一个数据字段 | **只改 kz-core 的 Card serde 模型**（单点）→ 快照测试更新 → data/README 记字段来源 → 不许在 API/UI 层各自造字段名 |
+| 改卡组规则 | kz-core rules → golden 测试同步 → **decisions.md 记一条**（带放弃方案）→ 产品文档验收对应条目改 |
+| 加筛选/排序 | 内存索引在 kz-core loader 建；UI 状态在 kz-app 页面内；不进 store |
+
+## 5. 硬性禁区
+
+- `data/` 官方数据**只读**（改数据走旧库流水线 + 拷贝，见 data/README）
+- `data/images/` 文件名 = 卡牌 ID，**永不改名**
+- `data/user/` 是用户库：结构变更必须走 store 迁移机制；测试用临时目录，不许碰真实 user.db
+- 旧库 `D:\桌面\卡兹陆\卡牌数据库` 是只读参照，不许改动
+- `AGENTS.md` 保持 ≤60 行（知识进 docs/，不往里堆）
+- crate 依赖方向见 §2，禁止反向依赖与 crate 间横向依赖（core/store/media 互不依赖）
+
+## 6. 常用命令
+
+| 目的 | 命令 |
+|---|---|
+| 编译检查 | `cargo check` |
+| 全部测试 | `cargo nextest run` |
+| 单测观察 | `bacon nextest`（保存即跑） |
+| lint | `cargo clippy --workspace`（CI 按 warning 处理） |
+| 格式 | `cargo fmt` |
+| 跑界面 | `cargo run -p kz-app` |
+| 无头接口 | `cargo run -p kz-app -- serve`（或 `karzsland serve`；默认关，端口 KARZS_PORT） |
+| 编译产物清理 | `cargo clean`（全清）；轻清删 `target/debug/incremental`；D 盘 <30G 必清 |
+| 数据更新 | 见 `data/README.md`（旧库流水线 → 拷贝 → 重跑字体子集 → 重启） |
+
+## 7. 文档维护责任
+
+- 每轮收尾：plan.md 状态 + `05-进度/YYYY-MM-DD.md` + `current-state.md` 三处同步
+- 架构级决策（不可逆/影响多处）：追加 `01-需求/决策记录_decisions.md`，**必须带放弃的方案**
+- 碰到新坑：追加 `90-参考/已知坑_known-pitfalls.md`
+- API 字段变动：先改 `接口契约_api-contract.md` 再动代码

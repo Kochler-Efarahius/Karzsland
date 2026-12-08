@@ -1,0 +1,240 @@
+{
+  "main": {
+    "id": "3b087598395fd787",
+    "type": "split",
+    "children": [
+      {
+        "id": "701d5e94856a0029",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "3216780588dbf6f5",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {
+                "file": "docs/03-技术/技术设计_tech-design.md",
+                "mode": "source",
+                "source": false
+              },
+              "icon": "lucide-file",
+              "title": "技术设计_tech-design"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "vertical"
+  },
+  "left": {
+    "id": "5aea227aaee173be",
+    "type": "split",
+    "children": [
+      {
+        "id": "c66d87f3008e50d7",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "98d1fb7abf188d4a",
+            "type": "leaf",
+            "state": {
+              "type": "file-explorer",
+              "state": {
+                "sortOrder": "alphabetical",
+                "autoReveal": false,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-folder-closed",
+              "title": "文件列表"
+            }
+          },
+          {
+            "id": "1b93b47b96fcd050",
+            "type": "leaf",
+            "state": {
+              "type": "search",
+              "state": {
+                "query": "",
+                "matchingCase": false,
+                "explainSearch": false,
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical"
+              },
+              "icon": "lucide-search",
+              "title": "搜索"
+            }
+          },
+          {
+            "id": "8529b775688ba25b",
+            "type": "leaf",
+            "state": {
+              "type": "bookmarks",
+              "state": {
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-bookmark",
+              "title": "书签"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 300
+  },
+  "right": {
+    "id": "0a15734524990aab",
+    "type": "split",
+    "children": [
+      {
+        "id": "a647615e7abce277",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "0c3316829e8ddae7",
+            "type": "leaf",
+            "state": {
+              "type": "backlink",
+              "state": {
+                "file": "docs/01-需求/decisions.md",
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical",
+                "showSearch": false,
+                "searchQuery": "",
+                "backlinkCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-coming-in",
+              "title": "反向链接"
+            }
+          },
+          {
+            "id": "2832b57cf92d4710",
+            "type": "leaf",
+            "state": {
+              "type": "outgoing-link",
+              "state": {
+                "file": "docs/01-需求/decisions.md",
+                "linksCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-going-out",
+              "title": "出链"
+            }
+          },
+          {
+            "id": "159e435c5ef1b2a9",
+            "type": "leaf",
+            "state": {
+              "type": "tag",
+              "state": {
+                "sortOrder": "frequency",
+                "useHierarchy": true,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-tags",
+              "title": "标签"
+            }
+          },
+          {
+            "id": "10e6dce92b2ad850",
+            "type": "leaf",
+            "state": {
+              "type": "all-properties",
+              "state": {
+                "sortOrder": "frequency",
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-archive",
+              "title": "添加笔记属性"
+            }
+          },
+          {
+            "id": "1f5aa1317186fb56",
+            "type": "leaf",
+            "state": {
+              "type": "outline",
+              "state": {
+                "file": "docs/01-需求/decisions.md",
+                "followCursor": false,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-list",
+              "title": "大纲"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 300,
+    "collapsed": true
+  },
+  "left-ribbon": {
+    "hiddenItems": {
+      "switcher:打开快速切换": false,
+      "graph:查看关系图谱": false,
+      "canvas:新建白板": false,
+      "daily-notes:打开/创建今天的日记": false,
+      "templates:插入模板": false,
+      "command-palette:打开命令面板": false,
+      "bases:新建数据库": false
+    }
+  },
+  "active": "3216780588dbf6f5",
+  "lastOpenFiles": [
+    "AGENTS.md.tmp.5180.ef20d385eb7e",
+    "README.md.tmp.5180.dbd64cc2bdad",
+    "docs/03-技术/架构手册_agent-guide.md",
+    "docs/99-归档/_INDEX.md",
+    "docs/99-归档",
+    "docs/07-验收/_INDEX.md",
+    "docs/07-验收",
+    "docs/90-参考/旧版对照_legacy-map.md",
+    "docs/90-参考/已知坑_known-pitfalls.md",
+    "docs/90-参考/设计语言_design-language.md",
+    "docs/90-参考/_INDEX.md",
+    "docs/90-参考",
+    "docs/05-进度/2026-12-09.md",
+    "docs/05-进度/_INDEX.md",
+    "docs/05-进度",
+    "docs/04-计划/_INDEX.md",
+    "docs/04-计划/plan.md",
+    "docs/04-计划",
+    "docs/current-state.md",
+    "docs/_INDEX.md",
+    "data/ai-index/cards.index.jsonl",
+    "data/ai-index/cards.text.jsonl",
+    "data/ai-index/schema.json",
+    "data/ai-index/diy_hqs.json",
+    "data/cards-md/旧图删除记录.md",
+    "data/cards-md/语言修订记录.md",
+    "data/cards-md/官方对账.md",
+    "data/cards-md/标签/高频复核.md",
+    "data/cards-md/标签/触发.md",
+    "data/cards-md/标签/标签索引.md",
+    "data/cards-md/标签/目标.md",
+    "data/cards-md/标签/效果.md",
+    "data/cards-md/链接报告.md",
+    "data/cards-md/转录报告.md",
+    "data/cards-md/标签报告.md",
+    "data/cards-md/总索引.md",
+    "data/images/11中立/4费/骤雨（衍生物）/4k_中立_中立_铁卡_指令_骤雨（衍生物）.jpg",
+    "data/images/11中立/6费/旋风（衍生物）/6k_中立_中立_铁卡_指令_旋风（衍生物）.jpg",
+    "data/images/11中立/4费/热带风暴（衍生物）/4k_中立_中立_铁卡_指令_热带风暴（衍生物）.jpg",
+    "data/images/11中立/1费/溃军（衍生物）/1k_中立_中立_铁卡_步兵_单位_溃军（衍生物）_无_1111.jpg",
+    "data/images/11中立/6费/季风雨（衍生物）/6k_中立_中立_铁卡_指令_季风雨（衍生物）.jpg",
+    "data/images/11中立/6费/骄阳（衍生物）/6k_中立_中立_铁卡_指令_骄阳（衍生物）.jpg",
+    "data/images/11中立/4费/丛林热（衍生物）/4k_中立_中立_铁卡_指令_丛林热（衍生物）.jpg",
+    "data/images/11中立/2费/中立营（衍生物）/2k_衍生物_中立_铁卡_步兵_单位_中立营（衍生物）_无_2344.jpg",
+    "data/images/11中立/2费/暴雨（衍生物）/2k_中立_中立_铁卡_指令_暴雨（衍生物）.jpg",
+    "data/images/11中立/2费/计划（衍生物）/2k_中立_中立_铁卡_指令_计划（衍生物）.jpg"
+  ]
+}

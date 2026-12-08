@@ -1,0 +1,403 @@
+{"source": "102_grenadier", "target": "102_grenadier_vet", "type": "老兵", "sourceName": "第 102 掷弹兵团", "targetName": "第 102 掷弹兵团（老兵）"}
+{"source": "102nd_rifles", "target": "102nd_rifles_vet", "type": "老兵", "sourceName": "步兵第 102 团", "targetName": "步兵第 102 团（老兵）"}
+{"source": "102nd_rifles", "target": "the_hammer", "type": "衍生", "sourceName": "步兵第 102 团", "targetName": "铁锤"}
+{"source": "1081st_smolensk", "target": "blast", "type": "衍生物", "sourceName": "斯摩棱斯克第 1081 团", "targetName": "爆破（衍生物）"}
+{"source": "108_panzergrenadier", "target": "routed_troops", "type": "衍生物", "sourceName": "第 108 装甲掷弹兵团", "targetName": "溃军（衍生物）"}
+{"source": "115_panzergrenadier", "target": "panzer", "type": "衍生物", "sourceName": "第 115 装甲掷弹兵团", "targetName": "坦克（衍生物）"}
+{"source": "119_grenadier", "target": "119_grenadier_vet", "type": "老兵", "sourceName": "第 119 掷弹兵团", "targetName": "第 119 掷弹兵团（老兵）"}
+{"source": "121st_infantry_regiment", "target": "outrage", "type": "衍生物", "sourceName": "第 121 步兵团", "targetName": "激怒（衍生物）"}
+{"source": "1271st_rifles", "target": "reserves", "type": "衍生", "sourceName": "步兵第 1271 团", "targetName": "预备役"}
+{"source": "12th_guards_mechanised", "target": "12th_guards_mechanised_vet", "type": "老兵", "sourceName": "近卫机械化第 12 旅", "targetName": "近卫机械化第 12 旅（老兵）"}
+{"source": "14_panzergrenadier", "target": "14_panzergrenadier_vet", "type": "老兵", "sourceName": "第 14 装甲掷弹兵团", "targetName": "第 14 装甲掷弹兵团（老兵）"}
+{"source": "14th_guard_rifles", "target": "14th_guard_rifles_vet", "type": "老兵", "sourceName": "近卫步兵第 14 团", "targetName": "近卫步兵第 14 团（老兵）"}
+{"source": "151st_infantry_regiment", "target": "amphibious_assault", "type": "衍生", "sourceName": "步兵第百五十一联队", "targetName": "两栖进攻"}
+{"source": "151st_infantry_regiment", "target": "expansion", "type": "衍生", "sourceName": "步兵第百五十一联队", "targetName": "扩张"}
+{"source": "151st_infantry_regiment", "target": "for_prosperity", "type": "衍生", "sourceName": "步兵第百五十一联队", "targetName": "为了繁荣"}
+{"source": "15th_wolves_regiment", "target": "routed_troops", "type": "衍生物", "sourceName": "第 15 狼步兵团", "targetName": "溃军（衍生物）"}
+{"source": "16th_infantry_brigade", "target": "16th_infantry_brigade_vet", "type": "老兵", "sourceName": "第 16 步兵旅", "targetName": "第 16 步兵旅（老兵）"}
+{"source": "16th_tarnow_regiment", "target": "legions", "type": "衍生物", "sourceName": "塔尔努夫第 16 步兵团", "targetName": "军团（衍生物）"}
+{"source": "178th_guard_rifles", "target": "89th_infantry_regiment", "type": "衍生", "sourceName": "近卫步兵第 178 团", "targetName": "步兵第 89 团"}
+{"source": "179th_tomahawks", "target": "179th_tomahawks_vet", "type": "老兵", "sourceName": "第 179 战斧步兵团", "targetName": "第 179 战斧步兵团（老兵）"}
+{"source": "182_landwehr", "target": "182_landwehr_vet", "type": "老兵", "sourceName": "第 182 国土防卫团", "targetName": "第 182 国土防卫团（老兵）"}
+{"source": "18th_bersaglieri", "target": "9th_bersaglieri", "type": "衍生", "sourceName": "第 18 神射手团（衍生物）", "targetName": "第 9 神射手团"}
+{"source": "190th_guard_rifles", "target": "190th_guard_rifles_vet", "type": "老兵", "sourceName": "近卫步兵第 190 团", "targetName": "近卫步兵第 190 团（老兵）"}
+{"source": "1er_bcp", "target": "resistance_b", "type": "衍生物", "sourceName": "第 1 猎兵营", "targetName": "抵抗（衍生物）"}
+{"source": "1st_rifles", "target": "2nd_rifles", "type": "衍生", "sourceName": "近卫步兵第 1 团", "targetName": "摩托化步兵第 2 师"}
+{"source": "20_panzergrenadier", "target": "combined_arms", "type": "衍生", "sourceName": "第 20 装甲掷弹兵团", "targetName": "协同作战"}
+{"source": "20_panzergrenadier", "target": "panzer_35t", "type": "衍生", "sourceName": "第 20 装甲掷弹兵团", "targetName": "35(t) 坦克"}
+{"source": "216th_guards", "target": "216th_guards_vet", "type": "老兵", "sourceName": "近卫步兵第 216 团", "targetName": "近卫步兵第 216 团（老兵）"}
+{"source": "22nd_guards_brigade", "target": "22nd_guards_brigade_vet", "type": "老兵", "sourceName": "第 22 卫队旅", "targetName": "第 22 卫队旅（老兵）"}
+{"source": "22nd_marines", "target": "22nd_marines_vet", "type": "老兵", "sourceName": "第 22 陆战团", "targetName": "第 22 陆战团（老兵）"}
+{"source": "252nd_rifles", "target": "252nd_rifles_vet", "type": "老兵", "sourceName": "步兵第 252 团", "targetName": "步兵第 252 团（老兵）"}
+{"source": "252nd_rifles_vet", "target": "252nd_rifles_vet", "type": "衍生", "sourceName": "步兵第 252 团（老兵）", "targetName": "步兵第 252 团（老兵）"}
+{"source": "25th_infantry_regiment", "target": "light_infantry", "type": "衍生物", "sourceName": "步兵第 25 团", "targetName": "轻步兵（衍生物）"}
+{"source": "266th_guard_rifles", "target": "266th_guard_rifles_vet", "type": "老兵", "sourceName": "近卫步兵第 266 团", "targetName": "近卫步兵第 266 团（老兵）"}
+{"source": "269th_rifles", "target": "269th_rifles_vet", "type": "老兵", "sourceName": "步兵第 269 团", "targetName": "步兵第 269 团（老兵）"}
+{"source": "269th_rifles_vet", "target": "269th_rifles_vet", "type": "衍生", "sourceName": "步兵第 269 团（老兵）", "targetName": "步兵第 269 团（老兵）"}
+{"source": "272nd_guards", "target": "iosef_stalin_ii", "type": "衍生", "sourceName": "近卫步兵第 272 团", "targetName": "IS-2"}
+{"source": "27e_dia", "target": "resistance_b", "type": "衍生物", "sourceName": "阿尔卑斯第 27 师", "targetName": "抵抗（衍生物）"}
+{"source": "312th_novgorod", "target": "6th_motor_rifles", "type": "衍生", "sourceName": "诺夫哥罗德第 312 团", "targetName": "摩托化步兵第 6 团"}
+{"source": "321st_rifle_regiment", "target": "light_infantry", "type": "衍生物", "sourceName": "步兵第 321 团", "targetName": "轻步兵（衍生物）"}
+{"source": "327th_pathfinders", "target": "327th_pathfinders_vet", "type": "老兵", "sourceName": "第 327 探路者步兵团", "targetName": "第 327 探路者步兵团（老兵）"}
+{"source": "35_grenadier", "target": "35_grenadier_vet", "type": "老兵", "sourceName": "第 35 掷弹兵团", "targetName": "第 35 掷弹兵团（老兵）"}
+{"source": "38th_guard_rifles", "target": "t34_1942", "type": "衍生", "sourceName": "近卫步兵第 38 团", "targetName": "T-34 1942"}
+{"source": "38th_guard_rifles", "target": "t34_1942_b", "type": "衍生物", "sourceName": "近卫步兵第 38 团", "targetName": "T-34 1942（衍生物）"}
+{"source": "392nd_rifles", "target": "392nd_rifles_vet", "type": "老兵", "sourceName": "步兵第 392 团", "targetName": "步兵第 392 团（老兵）"}
+{"source": "3rd_carpathian", "target": "24th_uan", "type": "衍生", "sourceName": "喀尔巴阡第 3 步兵营", "targetName": "第 24 乌兰骑兵团"}
+{"source": "3rd_morskoi_pekhoty", "target": "blast", "type": "衍生物", "sourceName": "海军步兵第 3 旅", "targetName": "爆破（衍生物）"}
+{"source": "3rd_morskoi_pekhoty", "target": "light_infantry", "type": "衍生物", "sourceName": "海军步兵第 3 旅", "targetName": "轻步兵（衍生物）"}
+{"source": "414th_rifles", "target": "97th_rifles", "type": "衍生", "sourceName": "步兵第 414 团（衍生物）", "targetName": "步兵第 97 团"}
+{"source": "41st_infantry_regiment", "target": "death_from_above", "type": "衍生", "sourceName": "第 41 步兵团", "targetName": "死神降临"}
+{"source": "41st_infantry_regiment", "target": "unity_is_strength", "type": "衍生", "sourceName": "第 41 步兵团", "targetName": "团结就是力量"}
+{"source": "41st_infantry_regiment", "target": "we_can_do_it", "type": "衍生", "sourceName": "第 41 步兵团", "targetName": "我们能做到！"}
+{"source": "47th_infantry_regiment", "target": "47th_infantry_regiment_vet", "type": "老兵", "sourceName": "第 47 步兵团", "targetName": "第 47 步兵团（老兵）"}
+{"source": "503rd_motors", "target": "light_infantry", "type": "衍生物", "sourceName": "摩托化步兵第 503 团", "targetName": "轻步兵（衍生物）"}
+{"source": "50_infantry_regiment", "target": "50_infantry_regiment_vet", "type": "老兵", "sourceName": "第 50 步兵团", "targetName": "第 50 步兵团（老兵）"}
+{"source": "511th_regiment", "target": "511th_regiment_vet", "type": "老兵", "sourceName": "步兵第 511 团", "targetName": "步兵第 511 团（老兵）"}
+{"source": "573rd_rifles", "target": "16th_rifles", "type": "衍生", "sourceName": "步兵第 573 团", "targetName": "步兵第 16 团"}
+{"source": "5e_cuirassiers", "target": "18e_rgiment", "type": "衍生", "sourceName": "第 5 胸甲骑兵团", "targetName": "第 18 团"}
+{"source": "5th_bersaglieri", "target": "18th_bersaglieri", "type": "衍生物", "sourceName": "第 5 神射手团", "targetName": "第 18 神射手团（衍生物）"}
+{"source": "62nd_armored_infantry", "target": "m4_sherman", "type": "衍生", "sourceName": "第 62 装甲步兵团", "targetName": "M4 谢尔曼"}
+{"source": "641st_rifles", "target": "641st_rifles_vet", "type": "老兵", "sourceName": "步兵第 641 团", "targetName": "步兵第 641 团（老兵）"}
+{"source": "64_panzergrenadier", "target": "64_panzergrenadier_vet", "type": "老兵", "sourceName": "第 64 装甲掷弹兵团", "targetName": "第 64 装甲掷弹兵团（老兵）"}
+{"source": "64_panzergrenadier_vet", "target": "64_panzergrenadier_vet", "type": "衍生", "sourceName": "第 64 装甲掷弹兵团（老兵）", "targetName": "第 64 装甲掷弹兵团（老兵）"}
+{"source": "654th_rifles", "target": "t70", "type": "衍生", "sourceName": "步兵第 654 团", "targetName": "T-70"}
+{"source": "654th_rifles", "target": "t70_b", "type": "衍生物", "sourceName": "步兵第 654 团", "targetName": "T-70（衍生物）"}
+{"source": "6th_airborne", "target": "t34_1942_b", "type": "衍生物", "sourceName": "近卫空降第 6 团", "targetName": "T-34 1942（衍生物）"}
+{"source": "6th_brigade_nz", "target": "6th_brigade_nz_vet", "type": "老兵", "sourceName": "新西兰第 6 旅", "targetName": "新西兰第 6 旅（老兵）"}
+{"source": "7075_aluminium", "target": "a6m2_zero", "type": "衍生", "sourceName": "7075 铝（衍生物）", "targetName": "A6M2 零战"}
+{"source": "740th_rifle_regiment", "target": "arctic_convoy", "type": "衍生", "sourceName": "步兵第 740 团", "targetName": "北极护航队"}
+{"source": "740th_rifle_regiment", "target": "burning_sky", "type": "衍生", "sourceName": "步兵第 740 团", "targetName": "燃烧的天空"}
+{"source": "740th_rifle_regiment", "target": "the_hammer", "type": "衍生", "sourceName": "步兵第 740 团", "targetName": "铁锤"}
+{"source": "77th_regiment", "target": "20th_infantry_regiment", "type": "衍生", "sourceName": "步兵第七十七联队", "targetName": "塞班混成守备队"}
+{"source": "7_schtzen", "target": "7_schtzen_vet", "type": "老兵", "sourceName": "第 7 步枪兵团", "targetName": "第 7 步枪兵团（老兵）"}
+{"source": "7th_brigade", "target": "7th_brigade_vet", "type": "老兵", "sourceName": "第 7 旅", "targetName": "第 7 旅（老兵）"}
+{"source": "866th_rifles", "target": "blast", "type": "衍生物", "sourceName": "步兵第 866 团", "targetName": "爆破（衍生物）"}
+{"source": "92_infantry_regiment", "target": "blitzkrieg", "type": "衍生", "sourceName": "第 92 步兵团", "targetName": "闪电战"}
+{"source": "92_infantry_regiment", "target": "sky_barons", "type": "衍生", "sourceName": "第 92 步兵团", "targetName": "空中男爵"}
+{"source": "92_infantry_regiment", "target": "tactical_strike", "type": "衍生", "sourceName": "第 92 步兵团", "targetName": "战术打击"}
+{"source": "957_volksgrenadier", "target": "production", "type": "衍生物", "sourceName": "第 957 国民掷弹兵团", "targetName": "生产（衍生物）"}
+{"source": "97th_rifles", "target": "414th_rifles", "type": "衍生物", "sourceName": "步兵第 97 团", "targetName": "步兵第 414 团（衍生物）"}
+{"source": "9th_bersaglieri", "target": "18th_bersaglieri", "type": "衍生物", "sourceName": "第 9 神射手团", "targetName": "第 18 神射手团（衍生物）"}
+{"source": "a_bridge_too_far", "target": "panzer_iiij", "type": "衍生", "sourceName": "遥远的桥", "targetName": "三号坦克 J 型"}
+{"source": "ace_of_spades", "target": "ace_of_spades_vet", "type": "老兵", "sourceName": "黑桃 A 师", "targetName": "黑桃 A 师（老兵）"}
+{"source": "advanced_imperial_rd", "target": "7075_aluminium", "type": "衍生物", "sourceName": "高级帝国研发（衍生物）", "targetName": "7075 铝（衍生物）"}
+{"source": "advanced_imperial_rd", "target": "imperial_weapon_no_2", "type": "衍生物", "sourceName": "高级帝国研发（衍生物）", "targetName": "皇国二号兵器（衍生物）"}
+{"source": "advanced_reich_rd", "target": "type_xxi_uboat", "type": "衍生物", "sourceName": "高级德意志帝国研发（衍生物）", "targetName": "XXI 级 U 型潜艇（衍生物）"}
+{"source": "advanced_reich_rd", "target": "uranprojekt", "type": "衍生物", "sourceName": "高级德意志帝国研发（衍生物）", "targetName": "铀工程（衍生物）"}
+{"source": "advanced_royal_research", "target": "active_sonar", "type": "衍生物", "sourceName": "高级皇家研发（衍生物）", "targetName": "主动声呐（衍生物）"}
+{"source": "advanced_royal_research", "target": "bletchley_park", "type": "衍生物", "sourceName": "高级皇家研发（衍生物）", "targetName": "布莱切利庄园（衍生物）"}
+{"source": "advanced_soviet_research", "target": "sloped_armor", "type": "衍生物", "sourceName": "高级苏联研发（衍生物）", "targetName": "倾斜装甲（衍生物）"}
+{"source": "advanced_soviet_research", "target": "stalins_organ", "type": "衍生物", "sourceName": "高级苏联研发（衍生物）", "targetName": "斯大林管风琴（衍生物）"}
+{"source": "advanced_us_research", "target": "manhattan_project", "type": "衍生物", "sourceName": "高级美国研发（衍生物）", "targetName": "曼哈顿计划（衍生物）"}
+{"source": "advanced_us_research", "target": "penicillin", "type": "衍生物", "sourceName": "高级美国研发（衍生物）", "targetName": "青霉素（衍生物）"}
+{"source": "aichi_d3a1", "target": "aichi_d3a2", "type": "衍生", "sourceName": "D3A1 九九舰爆", "targetName": "D3A2 九九舰爆"}
+{"source": "air_cover", "target": "brewster_f2a", "type": "衍生物", "sourceName": "空中掩护", "targetName": "F2A 水牛（衍生物）"}
+{"source": "air_strips", "target": "breda_ba_65", "type": "衍生", "sourceName": "跑道", "targetName": "布雷达 Ba.65"}
+{"source": "air_strips", "target": "rm_roma", "type": "衍生", "sourceName": "跑道", "targetName": "RM 罗马号"}
+{"source": "airdrop", "target": "2nd_parachute", "type": "衍生物", "sourceName": "空降", "targetName": "第 2 伞兵旅（衍生物）"}
+{"source": "area_bombardment", "target": "lancaster_mk_i", "type": "衍生", "sourceName": "区域轰炸", "targetName": "兰开斯特 Mk I"}
+{"source": "arming_the_resistance", "target": "resistance_b", "type": "衍生物", "sourceName": "武装抵抗", "targetName": "抵抗（衍生物）"}
+{"source": "aunt_frieda", "target": "air_support", "type": "衍生物", "sourceName": "弗里达阿姨手册", "targetName": "空中支援（衍生物）"}
+{"source": "aunt_frieda", "target": "tank_maneuver", "type": "衍生物", "sourceName": "弗里达阿姨手册", "targetName": "坦克机动（衍生物）"}
+{"source": "b25_h", "target": "gunship_mission", "type": "衍生", "sourceName": "B-25 H", "targetName": "炮艇任务"}
+{"source": "blitz_doctrine", "target": "contest_doctrine", "type": "衍生物", "sourceName": "闪击战法", "targetName": "竞争战法（衍生物）"}
+{"source": "blue_and_gray", "target": "outrage", "type": "衍生物", "sourceName": "蓝灰师", "targetName": "激怒（衍生物）"}
+{"source": "bp43_armored_train", "target": "light_infantry", "type": "衍生物", "sourceName": "BP-43 装甲列车", "targetName": "轻步兵（衍生物）"}
+{"source": "bpf", "target": "blast", "type": "衍生物", "sourceName": "英国太平洋舰队", "targetName": "爆破（衍生物）"}
+{"source": "bpf", "target": "plan", "type": "衍生物", "sourceName": "英国太平洋舰队", "targetName": "计划（衍生物）"}
+{"source": "bpf", "target": "production", "type": "衍生物", "sourceName": "英国太平洋舰队", "targetName": "生产（衍生物）"}
+{"source": "bt7_1937", "target": "bt7_1937_vet", "type": "老兵", "sourceName": "BT-7 1937", "targetName": "BT-7 1937（老兵）"}
+{"source": "capitulation", "target": "routed_troops", "type": "衍生物", "sourceName": "一触即溃", "targetName": "溃军（衍生物）"}
+{"source": "cedar_division", "target": "cedar_division_vet", "type": "老兵", "sourceName": "杉兵团", "targetName": "杉兵团（老兵）"}
+{"source": "coastwatchers", "target": "blue_sky", "type": "衍生物", "sourceName": "海岸观察员", "targetName": "蓝天（衍生物）"}
+{"source": "coastwatchers", "target": "gale", "type": "衍生物", "sourceName": "海岸观察员", "targetName": "狂风（衍生物）"}
+{"source": "coastwatchers", "target": "mist", "type": "衍生物", "sourceName": "海岸观察员", "targetName": "薄雾（衍生物）"}
+{"source": "cold_trap", "target": "sissi", "type": "衍生物", "sourceName": "极寒陷阱", "targetName": "游击队员（衍生物）"}
+{"source": "coldstream_guards", "target": "naval_support", "type": "衍生", "sourceName": "冷溪卫队", "targetName": "海军支援"}
+{"source": "commando_raid", "target": "no_10_commando", "type": "衍生", "sourceName": "突击队突击", "targetName": "第 10 突击队"}
+{"source": "conscripts", "target": "reserves", "type": "衍生", "sourceName": "征召兵", "targetName": "预备役"}
+{"source": "cruiser_scouts", "target": "blue_sky", "type": "衍生物", "sourceName": "巡洋舰侦察机", "targetName": "蓝天（衍生物）"}
+{"source": "cruiser_scouts", "target": "gale", "type": "衍生物", "sourceName": "巡洋舰侦察机", "targetName": "狂风（衍生物）"}
+{"source": "cruiser_scouts", "target": "mist", "type": "衍生物", "sourceName": "巡洋舰侦察机", "targetName": "薄雾（衍生物）"}
+{"source": "cyclone_division", "target": "cyclone_division_vet", "type": "老兵", "sourceName": "龙卷师", "targetName": "龙卷师（老兵）"}
+{"source": "danuta", "target": "4tp", "type": "衍生", "sourceName": "达努塔装甲列车", "targetName": "4TP"}
+{"source": "dark_deeds", "target": "sissi", "type": "衍生物", "sourceName": "阴谋", "targetName": "游击队员（衍生物）"}
+{"source": "decisive_defense", "target": "6th_alpini_regiment", "type": "衍生", "sourceName": "关键防御", "targetName": "第 6 山地团"}
+{"source": "deep_operation", "target": "light_infantry", "type": "衍生物", "sourceName": "大纵深作战", "targetName": "轻步兵（衍生物）"}
+{"source": "defend_the_pass", "target": "neutral_guard", "type": "衍生物", "sourceName": "守卫隘口", "targetName": "中立卫兵（衍生物）"}
+{"source": "depths_of_winter", "target": "light_infantry", "type": "衍生物", "sourceName": "严冬", "targetName": "轻步兵（衍生物）"}
+{"source": "desert_dust", "target": "garrison", "type": "衍生物", "sourceName": "沙尘满目", "targetName": "卫戍（衍生物）"}
+{"source": "disastrous_victory", "target": "neutral_guard", "type": "衍生物", "sourceName": "苦胜", "targetName": "中立卫兵（衍生物）"}
+{"source": "do_or_die", "target": "blast", "type": "衍生物", "sourceName": "拼死一搏", "targetName": "爆破（衍生物）"}
+{"source": "do_or_die", "target": "production", "type": "衍生物", "sourceName": "拼死一搏", "targetName": "生产（衍生物）"}
+{"source": "duck", "target": "blue_sky", "type": "衍生物", "sourceName": "J2F 鸭式", "targetName": "蓝天（衍生物）"}
+{"source": "duck", "target": "gale", "type": "衍生物", "sourceName": "J2F 鸭式", "targetName": "狂风（衍生物）"}
+{"source": "duck", "target": "mist", "type": "衍生物", "sourceName": "J2F 鸭式", "targetName": "薄雾（衍生物）"}
+{"source": "dug_in", "target": "shifting_doctrine", "type": "衍生", "sourceName": "深挖", "targetName": "转变战法"}
+{"source": "empire_defense_council", "target": "neutral_force", "type": "衍生物", "sourceName": "帝国国防委员会", "targetName": "中立部队（衍生物）"}
+{"source": "engage_at_range", "target": "engage_up_close", "type": "衍生物", "sourceName": "远距离交战", "targetName": "近距离交战（衍生物）"}
+{"source": "entanglement", "target": "garrison", "type": "衍生物", "sourceName": "障碍", "targetName": "卫戍（衍生物）"}
+{"source": "escort_group", "target": "armaments", "type": "衍生物", "sourceName": "护航船队", "targetName": "军备（衍生物）"}
+{"source": "escort_group", "target": "materials", "type": "衍生物", "sourceName": "护航船队", "targetName": "原料（衍生物）"}
+{"source": "expanded_imperial_rd", "target": "7075_aluminium", "type": "衍生物", "sourceName": "扩展帝国研发（衍生物）", "targetName": "7075 铝（衍生物）"}
+{"source": "expanded_imperial_rd", "target": "advanced_imperial_rd", "type": "衍生物", "sourceName": "扩展帝国研发（衍生物）", "targetName": "高级帝国研发（衍生物）"}
+{"source": "expanded_imperial_rd", "target": "imperial_weapon_no_2", "type": "衍生物", "sourceName": "扩展帝国研发（衍生物）", "targetName": "皇国二号兵器（衍生物）"}
+{"source": "expanded_imperial_rd", "target": "long_lance", "type": "衍生物", "sourceName": "扩展帝国研发（衍生物）", "targetName": "氧气鱼雷（衍生物）"}
+{"source": "expanded_reich_rd", "target": "advanced_reich_rd", "type": "衍生物", "sourceName": "扩展德意志帝国研发（衍生物）", "targetName": "高级德意志帝国研发（衍生物）"}
+{"source": "expanded_reich_rd", "target": "synthetic_oil", "type": "衍生物", "sourceName": "扩展德意志帝国研发（衍生物）", "targetName": "合成机油（衍生物）"}
+{"source": "expanded_reich_rd", "target": "type_xxi_uboat", "type": "衍生物", "sourceName": "扩展德意志帝国研发（衍生物）", "targetName": "XXI 级 U 型潜艇（衍生物）"}
+{"source": "expanded_reich_rd", "target": "uranprojekt", "type": "衍生物", "sourceName": "扩展德意志帝国研发（衍生物）", "targetName": "铀工程（衍生物）"}
+{"source": "expanded_royal_research", "target": "active_sonar", "type": "衍生物", "sourceName": "扩展皇家研发（衍生物）", "targetName": "主动声呐（衍生物）"}
+{"source": "expanded_royal_research", "target": "advanced_royal_research", "type": "衍生物", "sourceName": "扩展皇家研发（衍生物）", "targetName": "高级皇家研发（衍生物）"}
+{"source": "expanded_royal_research", "target": "bletchley_park", "type": "衍生物", "sourceName": "扩展皇家研发（衍生物）", "targetName": "布莱切利庄园（衍生物）"}
+{"source": "expanded_royal_research", "target": "synthetic_rubber", "type": "衍生物", "sourceName": "扩展皇家研发（衍生物）", "targetName": "合成橡胶（衍生物）"}
+{"source": "expanded_soviet_research", "target": "advanced_soviet_research", "type": "衍生物", "sourceName": "扩展苏联研发（衍生物）", "targetName": "高级苏联研发（衍生物）"}
+{"source": "expanded_soviet_research", "target": "sloped_armor", "type": "衍生物", "sourceName": "扩展苏联研发（衍生物）", "targetName": "倾斜装甲（衍生物）"}
+{"source": "expanded_soviet_research", "target": "stalins_organ", "type": "衍生物", "sourceName": "扩展苏联研发（衍生物）", "targetName": "斯大林管风琴（衍生物）"}
+{"source": "expanded_soviet_research", "target": "standard_ammo", "type": "衍生物", "sourceName": "扩展苏联研发（衍生物）", "targetName": "标准弹药（衍生物）"}
+{"source": "expanded_us_research", "target": "advanced_us_research", "type": "衍生物", "sourceName": "扩展美国研发（衍生物）", "targetName": "高级美国研发（衍生物）"}
+{"source": "expanded_us_research", "target": "manhattan_project", "type": "衍生物", "sourceName": "扩展美国研发（衍生物）", "targetName": "曼哈顿计划（衍生物）"}
+{"source": "expanded_us_research", "target": "penicillin", "type": "衍生物", "sourceName": "扩展美国研发（衍生物）", "targetName": "青霉素（衍生物）"}
+{"source": "expanded_us_research", "target": "pressurized_cabin", "type": "衍生物", "sourceName": "扩展美国研发（衍生物）", "targetName": "加压舱（衍生物）"}
+{"source": "expeditionary_corps", "target": "resistance_b", "type": "衍生物", "sourceName": "远征军", "targetName": "抵抗（衍生物）"}
+{"source": "f4f4_wildcat", "target": "brewster_f2a", "type": "衍生物", "sourceName": "F4F-4 野猫", "targetName": "F2A 水牛（衍生物）"}
+{"source": "fiat_br_20", "target": "3rd_alpini_regiment", "type": "衍生", "sourceName": "菲亚特 BR.20", "targetName": "第 3 山地团"}
+{"source": "first_responders", "target": "5th_brigade", "type": "衍生", "sourceName": "第一响应", "targetName": "第 5 步兵旅"}
+{"source": "first_to_fight", "target": "legions", "type": "衍生物", "sourceName": "冲锋在前", "targetName": "军团（衍生物）"}
+{"source": "form_battle_line", "target": "light_infantry", "type": "衍生物", "sourceName": "形成战线", "targetName": "轻步兵（衍生物）"}
+{"source": "front_formation", "target": "t34_1942_b", "type": "衍生物", "sourceName": "方面军", "targetName": "T-34 1942（衍生物）"}
+{"source": "frontal_assault", "target": "light_infantry", "type": "衍生物", "sourceName": "正面突击", "targetName": "轻步兵（衍生物）"}
+{"source": "frontier_force", "target": "garrison", "type": "衍生物", "sourceName": "边防团", "targetName": "卫戍（衍生物）"}
+{"source": "frozen_assets", "target": "sissi", "type": "衍生物", "sourceName": "强制冻结", "targetName": "游击队员（衍生物）"}
+{"source": "furor", "target": "outrage", "type": "衍生物", "sourceName": "狂怒", "targetName": "激怒（衍生物）"}
+{"source": "fw_189", "target": "production", "type": "衍生物", "sourceName": "Fw 189 鸮鹰", "targetName": "生产（衍生物）"}
+{"source": "fw_ta_152", "target": "fw_ta_152_vet", "type": "老兵", "sourceName": "Ta 152", "targetName": "Ta 152（老兵）"}
+{"source": "gunboat_hit", "target": "gunboat_run", "type": "衍生物", "sourceName": "炮艇命中（衍生物）", "targetName": "炮艇出击（衍生物）"}
+{"source": "gunboat_raid", "target": "gunboat_hit", "type": "衍生物", "sourceName": "炮艇突袭", "targetName": "炮艇命中（衍生物）"}
+{"source": "gunboat_raid", "target": "gunboat_run", "type": "衍生物", "sourceName": "炮艇突袭", "targetName": "炮艇出击（衍生物）"}
+{"source": "hampshire_regiment", "target": "convoy_hx_175", "type": "衍生", "sourceName": "汉普郡团", "targetName": "HX 175 护航队"}
+{"source": "hampshire_regiment", "target": "fortification", "type": "衍生", "sourceName": "汉普郡团", "targetName": "防御工事"}
+{"source": "hampshire_regiment", "target": "the_desert_rats", "type": "衍生", "sourceName": "汉普郡团", "targetName": "沙漠之鼠"}
+{"source": "happy_time", "target": "plan", "type": "衍生物", "sourceName": "美好时光", "targetName": "计划（衍生物）"}
+{"source": "heartland_defense", "target": "sissi", "type": "衍生物", "sourceName": "腹地防御", "targetName": "游击队员（衍生物）"}
+{"source": "heinkel_he_115", "target": "spoils_of_war", "type": "衍生", "sourceName": "He 115", "targetName": "战利品"}
+{"source": "hms_hermes", "target": "swordfish_mk_i", "type": "衍生", "sourceName": "HMS 竞技神号", "targetName": "剑鱼 Mk I"}
+{"source": "hms_illustrious", "target": "swordfish_mk_i", "type": "衍生", "sourceName": "HMS 光辉号", "targetName": "剑鱼 Mk I"}
+{"source": "hms_sceptre", "target": "plan", "type": "衍生物", "sourceName": "HMS 权杖号", "targetName": "计划（衍生物）"}
+{"source": "home_defense", "target": "aichi_d3a2", "type": "衍生", "sourceName": "本土决战", "targetName": "D3A2 九九舰爆"}
+{"source": "home_defense", "target": "type_3_chinu", "type": "衍生", "sourceName": "本土决战", "targetName": "三式中战车"}
+{"source": "home_guard", "target": "garrison", "type": "衍生物", "sourceName": "国土警卫队", "targetName": "卫戍（衍生物）"}
+{"source": "hurricane_mk_iic_trop", "target": "hurricane_mk_iic_trop_vet", "type": "老兵", "sourceName": "飓风 Mk IIc 热带型", "targetName": "飓风 Mk IIc 热带型（老兵）"}
+{"source": "hurricane_mk_iic_trop_vet", "target": "hurricane_mk_iic_trop_vet", "type": "衍生", "sourceName": "飓风 Mk IIc 热带型（老兵）", "targetName": "飓风 Mk IIc 热带型（老兵）"}
+{"source": "i15_chaika", "target": "i16_ishak", "type": "衍生", "sourceName": "伊-15 海鸥", "targetName": "伊-16 毛驴"}
+{"source": "imperial_research", "target": "7075_aluminium", "type": "衍生物", "sourceName": "帝国研发", "targetName": "7075 铝（衍生物）"}
+{"source": "imperial_research", "target": "advanced_imperial_rd", "type": "衍生物", "sourceName": "帝国研发", "targetName": "高级帝国研发（衍生物）"}
+{"source": "imperial_research", "target": "balloon_bombs", "type": "衍生物", "sourceName": "帝国研发", "targetName": "气球炸弹（衍生物）"}
+{"source": "imperial_research", "target": "expanded_imperial_rd", "type": "衍生物", "sourceName": "帝国研发", "targetName": "扩展帝国研发（衍生物）"}
+{"source": "imperial_research", "target": "imperial_weapon_no_2", "type": "衍生物", "sourceName": "帝国研发", "targetName": "皇国二号兵器（衍生物）"}
+{"source": "imperial_research", "target": "long_lance", "type": "衍生物", "sourceName": "帝国研发", "targetName": "氧气鱼雷（衍生物）"}
+{"source": "imperial_weapon_no_2", "target": "kikka", "type": "衍生", "sourceName": "皇国二号兵器（衍生物）", "targetName": "试制橘花"}
+{"source": "infantry_regiment_56", "target": "sissi", "type": "衍生物", "sourceName": "第 56 步兵团", "targetName": "游击队员（衍生物）"}
+{"source": "intervention", "target": "neutral_guard", "type": "衍生物", "sourceName": "干预", "targetName": "中立卫兵（衍生物）"}
+{"source": "invasion", "target": "panzer", "type": "衍生物", "sourceName": "侵入", "targetName": "坦克（衍生物）"}
+{"source": "iron_victory", "target": "t34_1942", "type": "衍生", "sourceName": "百炼成钢", "targetName": "T-34 1942"}
+{"source": "irregular_recruits", "target": "blast", "type": "衍生物", "sourceName": "非常规兵员", "targetName": "爆破（衍生物）"}
+{"source": "irregular_recruits", "target": "light_infantry", "type": "衍生物", "sourceName": "非常规兵员", "targetName": "轻步兵（衍生物）"}
+{"source": "is_ii_1944_early", "target": "42nd_rifles", "type": "衍生", "sourceName": "IS-2 1944 早期型", "targetName": "步兵第 42 团"}
+{"source": "jagdpanzer_iv", "target": "production", "type": "衍生物", "sourceName": "四号坦克歼击车", "targetName": "生产（衍生物）"}
+{"source": "jger_battalion_2", "target": "sissi", "type": "衍生物", "sourceName": "第 2 猎兵营", "targetName": "游击队员（衍生物）"}
+{"source": "ju_87_b2", "target": "dive_bombing", "type": "衍生", "sourceName": "Ju 87 B-2 斯图卡", "targetName": "俯冲轰炸"}
+{"source": "ki45_dragon_slayer", "target": "ki45_dragon_slayer_vet", "type": "老兵", "sourceName": "Ki-45 二式复战 屠龙", "targetName": "Ki-45 二式复战 屠龙（老兵）"}
+{"source": "kikka", "target": "kamikaze", "type": "衍生物", "sourceName": "试制橘花", "targetName": "神风特攻队（衍生物）"}
+{"source": "kingfisher", "target": "blue_sky", "type": "衍生物", "sourceName": "OS2U 翠鸟", "targetName": "蓝天（衍生物）"}
+{"source": "kingfisher", "target": "gale", "type": "衍生物", "sourceName": "OS2U 翠鸟", "targetName": "狂风（衍生物）"}
+{"source": "kingfisher", "target": "mist", "type": "衍生物", "sourceName": "OS2U 翠鸟", "targetName": "薄雾（衍生物）"}
+{"source": "km_prinz_eugen", "target": "production", "type": "衍生物", "sourceName": "KM 欧根亲王号", "targetName": "生产（衍生物）"}
+{"source": "last_rites", "target": "kamikaze", "type": "衍生物", "sourceName": "最后的仪式", "targetName": "神风特攻队（衍生物）"}
+{"source": "liberation", "target": "resistance_b", "type": "衍生物", "sourceName": "解放", "targetName": "抵抗（衍生物）"}
+{"source": "line_of_engagement", "target": "light_infantry", "type": "衍生物", "sourceName": "交战线", "targetName": "轻步兵（衍生物）"}
+{"source": "line_of_fire", "target": "su76m", "type": "衍生", "sourceName": "射界", "targetName": "SU-76M"}
+{"source": "m4a2", "target": "m4a2", "type": "衍生", "sourceName": "M4A2", "targetName": "M4A2"}
+{"source": "manchester_ia", "target": "precision_bombing", "type": "衍生", "sourceName": "曼彻斯特 Mk Ia", "targetName": "精准轰炸"}
+{"source": "matilda_mk_iv", "target": "matilda_mk_iv_vet", "type": "老兵", "sourceName": "玛蒂尔达 Mk IV", "targetName": "玛蒂尔达 Mk IV（老兵）"}
+{"source": "men_of_steel", "target": "the_hammer", "type": "衍生", "sourceName": "钢铁之躯", "targetName": "铁锤"}
+{"source": "middlesex_regiment", "target": "garrison", "type": "衍生物", "sourceName": "米德尔塞克斯团", "targetName": "卫戍（衍生物）"}
+{"source": "mobile_defense", "target": "t70_b", "type": "衍生物", "sourceName": "机动防御", "targetName": "T-70（衍生物）"}
+{"source": "momentum", "target": "panzer_ib", "type": "衍生", "sourceName": "破竹之势", "targetName": "一号坦克 B 型"}
+{"source": "mosquito_b_mk_iv", "target": "mosquito_f_mk_ii", "type": "衍生物", "sourceName": "蚊式 B Mk IV", "targetName": "蚊式 F Mk II（衍生物）"}
+{"source": "mosquito_f_mk_ii", "target": "mosquito_b_mk_iv", "type": "衍生", "sourceName": "蚊式 F Mk II（衍生物）", "targetName": "蚊式 B Mk IV"}
+{"source": "n1k1_kyofu", "target": "ijn_mikura", "type": "衍生", "sourceName": "N1K1 强风一一型", "targetName": "IJN 御藏号"}
+{"source": "naval_task_force", "target": "naval_bombardment", "type": "衍生", "sourceName": "海军特遣队", "targetName": "海军轰炸"}
+{"source": "naval_task_force", "target": "supply_shipment", "type": "衍生", "sourceName": "海军特遣队", "targetName": "运输补给"}
+{"source": "night_raid", "target": "no_10_commando", "type": "衍生", "sourceName": "夜袭", "targetName": "第 10 突击队"}
+{"source": "night_witches", "target": "from_the_people", "type": "衍生", "sourceName": "黑夜女巫", "targetName": "来自人民"}
+{"source": "night_witches", "target": "polikarpov_po2ii", "type": "衍生物", "sourceName": "黑夜女巫", "targetName": "波-2-II（衍生物）"}
+{"source": "no_46_commando", "target": "blast", "type": "衍生物", "sourceName": "第 46 突击队", "targetName": "爆破（衍生物）"}
+{"source": "no_46_commando", "target": "plan", "type": "衍生物", "sourceName": "第 46 突击队", "targetName": "计划（衍生物）"}
+{"source": "no_surrender", "target": "light_infantry", "type": "衍生物", "sourceName": "决不投降", "targetName": "轻步兵（衍生物）"}
+{"source": "oldenburg_regiment", "target": "neutral_guard", "type": "衍生物", "sourceName": "奥尔登堡团", "targetName": "中立卫兵（衍生物）"}
+{"source": "order_of_the_day", "target": "sissi", "type": "衍生物", "sourceName": "动员令", "targetName": "游击队员（衍生物）"}
+{"source": "orp_general_haller", "target": "routed_troops", "type": "衍生物", "sourceName": "ORP 哈勒将军号", "targetName": "溃军（衍生物）"}
+{"source": "out_with_the_old", "target": "yak_9", "type": "衍生", "sourceName": "推陈出新", "targetName": "雅克-9"}
+{"source": "outrage", "target": "retribution", "type": "衍生物", "sourceName": "激怒（衍生物）", "targetName": "惩戒（衍生物）"}
+{"source": "outrage", "target": "retribution_b", "type": "衍生物", "sourceName": "激怒（衍生物）", "targetName": "惩戒（衍生物）"}
+{"source": "outrage", "target": "retribution_c", "type": "衍生物", "sourceName": "激怒（衍生物）", "targetName": "惩戒（衍生物）"}
+{"source": "outrage", "target": "retribution_d", "type": "衍生物", "sourceName": "激怒（衍生物）", "targetName": "惩戒（衍生物-zU）"}
+{"source": "outrage", "target": "retribution_e", "type": "衍生物", "sourceName": "激怒（衍生物）", "targetName": "惩戒（衍生物-zV）"}
+{"source": "outrage", "target": "retribution_f", "type": "衍生物", "sourceName": "激怒（衍生物）", "targetName": "惩戒（衍生物-zW）"}
+{"source": "outrage", "target": "retribution_g", "type": "衍生物", "sourceName": "激怒（衍生物）", "targetName": "惩戒（衍生物）"}
+{"source": "outrage", "target": "retribution_h", "type": "衍生物", "sourceName": "激怒（衍生物）", "targetName": "惩戒（衍生物）"}
+{"source": "outrage", "target": "retribution_i", "type": "衍生物", "sourceName": "激怒（衍生物）", "targetName": "惩戒（衍生物）"}
+{"source": "outrage", "target": "retribution_j", "type": "衍生物", "sourceName": "激怒（衍生物）", "targetName": "惩戒（衍生物-z）"}
+{"source": "outrage", "target": "retribution_k", "type": "衍生物", "sourceName": "激怒（衍生物）", "targetName": "惩戒（衍生物）"}
+{"source": "outrage", "target": "retribution_l", "type": "衍生物", "sourceName": "激怒（衍生物）", "targetName": "惩戒（衍生物-A1）"}
+{"source": "overcast", "target": "blue_sky", "type": "衍生物", "sourceName": "阴云密布", "targetName": "蓝天（衍生物）"}
+{"source": "overcast", "target": "gale", "type": "衍生物", "sourceName": "阴云密布", "targetName": "狂风（衍生物）"}
+{"source": "overcast", "target": "mist", "type": "衍生物", "sourceName": "阴云密布", "targetName": "薄雾（衍生物）"}
+{"source": "panzer_ib", "target": "panzer_ib_vet", "type": "老兵", "sourceName": "一号坦克 B 型", "targetName": "一号坦克 B 型（老兵）"}
+{"source": "panzer_iiij_late", "target": "panzer_iiij_late_vet", "type": "老兵", "sourceName": "三号坦克 J 型 晚期型", "targetName": "三号坦克 J 型 晚期型（老兵）"}
+{"source": "panzer_ivh", "target": "panzer_ivh_vet", "type": "老兵", "sourceName": "四号坦克 H 型", "targetName": "四号坦克 H 型（老兵）"}
+{"source": "panzerzug_61_bp42", "target": "59_panzergrenadier", "type": "衍生", "sourceName": "BP-42 装甲列车", "targetName": "第 59 装甲掷弹兵团"}
+{"source": "parachute_assault", "target": "506th_airborne", "type": "衍生", "sourceName": "伞降突袭", "targetName": "第 506 空降步兵团"}
+{"source": "pb2y_coronado", "target": "brewster_f2a", "type": "衍生物", "sourceName": "PB2Y 科罗纳多", "targetName": "F2A 水牛（衍生物）"}
+{"source": "plan_west", "target": "legions", "type": "衍生物", "sourceName": "西线计划", "targetName": "军团（衍生物）"}
+{"source": "planned_attack", "target": "blast", "type": "衍生物", "sourceName": "预定攻势", "targetName": "爆破（衍生物）"}
+{"source": "planned_attack", "target": "plan", "type": "衍生物", "sourceName": "预定攻势", "targetName": "计划（衍生物）"}
+{"source": "polikarpov_po2ii", "target": "from_the_people", "type": "衍生", "sourceName": "波-2-II（衍生物）", "targetName": "来自人民"}
+{"source": "pressurized_cabin", "target": "b29_superfortress", "type": "衍生", "sourceName": "加压舱（衍生物）", "targetName": "B-29 超级堡垒"}
+{"source": "production_order", "target": "b24d", "type": "衍生物", "sourceName": "生产令", "targetName": "B-24D"}
+{"source": "production_order", "target": "b24j", "type": "衍生物", "sourceName": "生产令", "targetName": "B-24J（衍生物）"}
+{"source": "protected_convoy", "target": "plan", "type": "衍生物", "sourceName": "护送航运", "targetName": "计划（衍生物）"}
+{"source": "protected_convoy", "target": "production", "type": "衍生物", "sourceName": "护送航运", "targetName": "生产（衍生物）"}
+{"source": "pzl_23_karas", "target": "section_ii", "type": "衍生", "sourceName": "PZL.23 卡拉斯", "targetName": "总参二局"}
+{"source": "raaf_walrus", "target": "blue_sky", "type": "衍生物", "sourceName": "RAAF 海象", "targetName": "蓝天（衍生物）"}
+{"source": "raaf_walrus", "target": "gale", "type": "衍生物", "sourceName": "RAAF 海象", "targetName": "狂风（衍生物）"}
+{"source": "raaf_walrus", "target": "mist", "type": "衍生物", "sourceName": "RAAF 海象", "targetName": "薄雾（衍生物）"}
+{"source": "raaf_walrus", "target": "raaf_walrus_vet", "type": "老兵", "sourceName": "RAAF 海象", "targetName": "RAAF 海象（老兵）"}
+{"source": "raaf_walrus_vet", "target": "blue_sky", "type": "衍生物", "sourceName": "RAAF 海象（老兵）", "targetName": "蓝天（衍生物）"}
+{"source": "raaf_walrus_vet", "target": "cyclone", "type": "衍生物", "sourceName": "RAAF 海象（老兵）", "targetName": "旋风（衍生物）"}
+{"source": "raaf_walrus_vet", "target": "deluge", "type": "衍生物", "sourceName": "RAAF 海象（老兵）", "targetName": "暴雨（衍生物）"}
+{"source": "raaf_walrus_vet", "target": "gale", "type": "衍生物", "sourceName": "RAAF 海象（老兵）", "targetName": "狂风（衍生物）"}
+{"source": "raaf_walrus_vet", "target": "heatwave", "type": "衍生物", "sourceName": "RAAF 海象（老兵）", "targetName": "热浪（衍生物）"}
+{"source": "raaf_walrus_vet", "target": "jungle_fever", "type": "衍生物", "sourceName": "RAAF 海象（老兵）", "targetName": "丛林热（衍生物）"}
+{"source": "raaf_walrus_vet", "target": "mist", "type": "衍生物", "sourceName": "RAAF 海象（老兵）", "targetName": "薄雾（衍生物）"}
+{"source": "raaf_walrus_vet", "target": "monsoon_rain", "type": "衍生物", "sourceName": "RAAF 海象（老兵）", "targetName": "季风雨（衍生物）"}
+{"source": "raaf_walrus_vet", "target": "scorching_sun", "type": "衍生物", "sourceName": "RAAF 海象（老兵）", "targetName": "骄阳（衍生物）"}
+{"source": "raaf_walrus_vet", "target": "thunderstorm", "type": "衍生物", "sourceName": "RAAF 海象（老兵）", "targetName": "雷暴（衍生物）"}
+{"source": "raaf_walrus_vet", "target": "torrential_rain", "type": "衍生物", "sourceName": "RAAF 海象（老兵）", "targetName": "骤雨（衍生物）"}
+{"source": "raaf_walrus_vet", "target": "tropical_storm", "type": "衍生物", "sourceName": "RAAF 海象（老兵）", "targetName": "热带风暴（衍生物）"}
+{"source": "rally_caledonia", "target": "routed_troops", "type": "衍生物", "sourceName": "喀里多尼亚归附", "targetName": "溃军（衍生物）"}
+{"source": "rapid_response", "target": "legions", "type": "衍生物", "sourceName": "迅速响应", "targetName": "军团（衍生物）"}
+{"source": "red_dawn", "target": "from_the_people", "type": "衍生", "sourceName": "赤色黎明", "targetName": "来自人民"}
+{"source": "reich_research", "target": "advanced_reich_rd", "type": "衍生物", "sourceName": "德意志帝国研发", "targetName": "高级德意志帝国研发（衍生物）"}
+{"source": "reich_research", "target": "expanded_reich_rd", "type": "衍生物", "sourceName": "德意志帝国研发", "targetName": "扩展德意志帝国研发（衍生物）"}
+{"source": "reich_research", "target": "synthetic_oil", "type": "衍生物", "sourceName": "德意志帝国研发", "targetName": "合成机油（衍生物）"}
+{"source": "reich_research", "target": "type_xxi_uboat", "type": "衍生物", "sourceName": "德意志帝国研发", "targetName": "XXI 级 U 型潜艇（衍生物）"}
+{"source": "reich_research", "target": "uranprojekt", "type": "衍生物", "sourceName": "德意志帝国研发", "targetName": "铀工程（衍生物）"}
+{"source": "reich_research", "target": "v1_flying_bomb", "type": "衍生物", "sourceName": "德意志帝国研发", "targetName": "V-1 飞行炸弹（衍生物）"}
+{"source": "reserves", "target": "light_infantry", "type": "衍生物", "sourceName": "预备役", "targetName": "轻步兵（衍生物）"}
+{"source": "resistance_council", "target": "resistance_b", "type": "衍生物", "sourceName": "全国抵抗委员会", "targetName": "抵抗（衍生物）"}
+{"source": "retribution_g", "target": "retribution", "type": "衍生物", "sourceName": "惩戒（衍生物）", "targetName": "惩戒（衍生物）"}
+{"source": "retribution_g", "target": "retribution_b", "type": "衍生物", "sourceName": "惩戒（衍生物）", "targetName": "惩戒（衍生物）"}
+{"source": "retribution_g", "target": "retribution_c", "type": "衍生物", "sourceName": "惩戒（衍生物）", "targetName": "惩戒（衍生物）"}
+{"source": "retribution_g", "target": "retribution_d", "type": "衍生物", "sourceName": "惩戒（衍生物）", "targetName": "惩戒（衍生物-zU）"}
+{"source": "retribution_g", "target": "retribution_e", "type": "衍生物", "sourceName": "惩戒（衍生物）", "targetName": "惩戒（衍生物-zV）"}
+{"source": "retribution_g", "target": "retribution_f", "type": "衍生物", "sourceName": "惩戒（衍生物）", "targetName": "惩戒（衍生物-zW）"}
+{"source": "retribution_g", "target": "retribution_h", "type": "衍生物", "sourceName": "惩戒（衍生物）", "targetName": "惩戒（衍生物）"}
+{"source": "retribution_g", "target": "retribution_i", "type": "衍生物", "sourceName": "惩戒（衍生物）", "targetName": "惩戒（衍生物）"}
+{"source": "retribution_g", "target": "retribution_j", "type": "衍生物", "sourceName": "惩戒（衍生物）", "targetName": "惩戒（衍生物-z）"}
+{"source": "retribution_g", "target": "retribution_k", "type": "衍生物", "sourceName": "惩戒（衍生物）", "targetName": "惩戒（衍生物）"}
+{"source": "retribution_g", "target": "retribution_l", "type": "衍生物", "sourceName": "惩戒（衍生物）", "targetName": "惩戒（衍生物-A1）"}
+{"source": "rout", "target": "routed_troops", "type": "衍生物", "sourceName": "溃敌", "targetName": "溃军（衍生物）"}
+{"source": "royal_research", "target": "active_sonar", "type": "衍生物", "sourceName": "皇家研发", "targetName": "主动声呐（衍生物）"}
+{"source": "royal_research", "target": "advanced_royal_research", "type": "衍生物", "sourceName": "皇家研发", "targetName": "高级皇家研发（衍生物）"}
+{"source": "royal_research", "target": "bletchley_park", "type": "衍生物", "sourceName": "皇家研发", "targetName": "布莱切利庄园（衍生物）"}
+{"source": "royal_research", "target": "expanded_royal_research", "type": "衍生物", "sourceName": "皇家研发", "targetName": "扩展皇家研发（衍生物）"}
+{"source": "royal_research", "target": "radar", "type": "衍生物", "sourceName": "皇家研发", "targetName": "雷达（衍生物）"}
+{"source": "royal_research", "target": "synthetic_rubber", "type": "衍生物", "sourceName": "皇家研发", "targetName": "合成橡胶（衍生物）"}
+{"source": "royal_sussex_regiment", "target": "blast", "type": "衍生物", "sourceName": "皇家萨塞克斯团", "targetName": "爆破（衍生物）"}
+{"source": "royal_sussex_regiment", "target": "plan", "type": "衍生物", "sourceName": "皇家萨塞克斯团", "targetName": "计划（衍生物）"}
+{"source": "royal_sussex_regiment", "target": "production", "type": "衍生物", "sourceName": "皇家萨塞克斯团", "targetName": "生产（衍生物）"}
+{"source": "saar_offensive", "target": "cross_of_lorraine", "type": "衍生", "sourceName": "萨尔攻势", "targetName": "洛林十字"}
+{"source": "salpa_line", "target": "sissi", "type": "衍生物", "sourceName": "萨尔帕防线", "targetName": "游击队员（衍生物）"}
+{"source": "scouting_party", "target": "33rd_recon", "type": "衍生", "sourceName": "侦察队", "targetName": "搜索第三十三联队"}
+{"source": "screening_force", "target": "brewster_f2a", "type": "衍生物", "sourceName": "掩护部队", "targetName": "F2A 水牛（衍生物）"}
+{"source": "screening_force", "target": "sbd_3_dauntless", "type": "衍生", "sourceName": "掩护部队", "targetName": "SBD 3 无畏"}
+{"source": "semper_fi", "target": "22nd_marines", "type": "衍生", "sourceName": "永远忠诚", "targetName": "第 22 陆战团"}
+{"source": "set_up_to_fall", "target": "neutral_guard", "type": "衍生物", "sourceName": "诱敌深入", "targetName": "中立卫兵（衍生物）"}
+{"source": "shadow_scheme", "target": "gladiator_mk_i", "type": "衍生", "sourceName": "影子计划", "targetName": "角斗士 Mk I"}
+{"source": "siberian_transfer", "target": "t34_1942_b", "type": "衍生物", "sourceName": "西伯利亚转移", "targetName": "T-34 1942（衍生物）"}
+{"source": "ski_troops", "target": "sissi", "type": "衍生物", "sourceName": "滑雪部队", "targetName": "游击队员（衍生物）"}
+{"source": "slashers", "target": "garrison", "type": "衍生物", "sourceName": "砍杀者团", "targetName": "卫戍（衍生物）"}
+{"source": "sloped_armor", "target": "iosef_stalin_ii", "type": "衍生", "sourceName": "倾斜装甲（衍生物）", "targetName": "IS-2"}
+{"source": "sortie", "target": "frappe", "type": "衍生物", "sourceName": "出击", "targetName": "攻击（衍生物）"}
+{"source": "soviet_military_research", "target": "advanced_soviet_research", "type": "衍生物", "sourceName": "苏联军事研发", "targetName": "高级苏联研发（衍生物）"}
+{"source": "soviet_military_research", "target": "aerosani", "type": "衍生物", "sourceName": "苏联军事研发", "targetName": "气动雪橇（衍生物）"}
+{"source": "soviet_military_research", "target": "expanded_soviet_research", "type": "衍生物", "sourceName": "苏联军事研发", "targetName": "扩展苏联研发（衍生物）"}
+{"source": "soviet_military_research", "target": "sloped_armor", "type": "衍生物", "sourceName": "苏联军事研发", "targetName": "倾斜装甲（衍生物）"}
+{"source": "soviet_military_research", "target": "stalins_organ", "type": "衍生物", "sourceName": "苏联军事研发", "targetName": "斯大林管风琴（衍生物）"}
+{"source": "soviet_military_research", "target": "standard_ammo", "type": "衍生物", "sourceName": "苏联军事研发", "targetName": "标准弹药（衍生物）"}
+{"source": "spy_ring", "target": "imperial_research", "type": "衍生", "sourceName": "间谍组织", "targetName": "帝国研发"}
+{"source": "spy_ring", "target": "reich_research", "type": "衍生", "sourceName": "间谍组织", "targetName": "德意志帝国研发"}
+{"source": "spy_ring", "target": "royal_research", "type": "衍生", "sourceName": "间谍组织", "targetName": "皇家研发"}
+{"source": "spy_ring", "target": "soviet_military_research", "type": "衍生", "sourceName": "间谍组织", "targetName": "苏联军事研发"}
+{"source": "spy_ring", "target": "us_military_research", "type": "衍生", "sourceName": "间谍组织", "targetName": "美国军事研发"}
+{"source": "stirling_mk_i_s3", "target": "gladiator_escort", "type": "衍生物", "sourceName": "斯特林 Mk I S3", "targetName": "角斗士护航机（衍生物）"}
+{"source": "stirling_mk_iii", "target": "carpet_bombing", "type": "衍生", "sourceName": "斯特林 Mk III", "targetName": "地毯式轰炸"}
+{"source": "stretch_the_line", "target": "legions", "type": "衍生物", "sourceName": "延长战线", "targetName": "军团（衍生物）"}
+{"source": "strike_from_the_woods", "target": "sissi", "type": "衍生物", "sourceName": "林间袭击", "targetName": "游击队员（衍生物）"}
+{"source": "stuka_87g", "target": "stuka_87g_vet", "type": "老兵", "sourceName": "Ju 87 G 斯图卡", "targetName": "Ju 87 G 斯图卡（老兵）"}
+{"source": "stz5_katyusha", "target": "blast", "type": "衍生物", "sourceName": "STZ-5 喀秋莎", "targetName": "爆破（衍生物）"}
+{"source": "t60", "target": "t34_1942", "type": "衍生", "sourceName": "T-60", "targetName": "T-34 1942"}
+{"source": "tank_maneuver", "target": "air_support", "type": "衍生物", "sourceName": "坦克机动（衍生物）", "targetName": "空中支援（衍生物）"}
+{"source": "task_force_44", "target": "blue_sky", "type": "衍生物", "sourceName": "第 44 特混舰队", "targetName": "蓝天（衍生物）"}
+{"source": "task_force_44", "target": "gale", "type": "衍生物", "sourceName": "第 44 特混舰队", "targetName": "狂风（衍生物）"}
+{"source": "task_force_44", "target": "mist", "type": "衍生物", "sourceName": "第 44 特混舰队", "targetName": "薄雾（衍生物）"}
+{"source": "tatra_division", "target": "panzer", "type": "衍生物", "sourceName": "塔特拉师", "targetName": "坦克（衍生物）"}
+{"source": "the_pact_expands", "target": "panzer", "type": "衍生物", "sourceName": "盟约扩张", "targetName": "坦克（衍生物）"}
+{"source": "the_peoples_army", "target": "light_infantry", "type": "衍生物", "sourceName": "人民军", "targetName": "轻步兵（衍生物）"}
+{"source": "the_regulars", "target": "the_regulars_vet", "type": "老兵", "sourceName": "正规军装甲步兵团", "targetName": "正规军装甲步兵团（老兵）"}
+{"source": "the_regulars", "target": "unity_is_strength", "type": "衍生", "sourceName": "正规军装甲步兵团", "targetName": "团结就是力量"}
+{"source": "the_silent_seventh", "target": "the_silent_seventh_vet", "type": "老兵", "sourceName": "沉默七师", "targetName": "沉默七师（老兵）"}
+{"source": "the_white_death", "target": "sissi", "type": "衍生物", "sourceName": "白色死神", "targetName": "游击队员（衍生物）"}
+{"source": "tigercat", "target": "sbd_3_dauntless", "type": "衍生", "sourceName": "F7F 虎猫", "targetName": "SBD 3 无畏"}
+{"source": "tractor_factories", "target": "t34_1942", "type": "衍生", "sourceName": "拖拉机厂", "targetName": "T-34 1942"}
+{"source": "tractor_factories", "target": "t34_1942_b", "type": "衍生物", "sourceName": "拖拉机厂", "targetName": "T-34 1942（衍生物）"}
+{"source": "tropic_lightning", "target": "tropic_lightning_vet", "type": "老兵", "sourceName": "热带闪电师", "targetName": "热带闪电师（老兵）"}
+{"source": "tupolev_tb3", "target": "i16_ishak", "type": "衍生", "sourceName": "特勃-3", "targetName": "伊-16 毛驴"}
+{"source": "type_94_tk", "target": "surprise_attack", "type": "衍生", "sourceName": "九四式轻装甲车", "targetName": "偷袭"}
+{"source": "underground_state", "target": "legions", "type": "衍生物", "sourceName": "地下国", "targetName": "军团（衍生物）"}
+{"source": "universal_carrier", "target": "blast", "type": "衍生物", "sourceName": "通用载具", "targetName": "爆破（衍生物）"}
+{"source": "universal_carrier", "target": "plan", "type": "衍生物", "sourceName": "通用载具", "targetName": "计划（衍生物）"}
+{"source": "us_military_research", "target": "advanced_us_research", "type": "衍生物", "sourceName": "美国军事研发", "targetName": "高级美国研发（衍生物）"}
+{"source": "us_military_research", "target": "depth_charges", "type": "衍生物", "sourceName": "美国军事研发", "targetName": "深水炸弹（衍生物）"}
+{"source": "us_military_research", "target": "expanded_us_research", "type": "衍生物", "sourceName": "美国军事研发", "targetName": "扩展美国研发（衍生物）"}
+{"source": "us_military_research", "target": "manhattan_project", "type": "衍生物", "sourceName": "美国军事研发", "targetName": "曼哈顿计划（衍生物）"}
+{"source": "us_military_research", "target": "penicillin", "type": "衍生物", "sourceName": "美国军事研发", "targetName": "青霉素（衍生物）"}
+{"source": "us_military_research", "target": "pressurized_cabin", "type": "衍生物", "sourceName": "美国军事研发", "targetName": "加压舱（衍生物）"}
+{"source": "us_weather_bureau", "target": "blue_sky", "type": "衍生物", "sourceName": "美国气象局", "targetName": "蓝天（衍生物）"}
+{"source": "us_weather_bureau", "target": "gale", "type": "衍生物", "sourceName": "美国气象局", "targetName": "狂风（衍生物）"}
+{"source": "us_weather_bureau", "target": "mist", "type": "衍生物", "sourceName": "美国气象局", "targetName": "薄雾（衍生物）"}
+{"source": "uss_yorktown", "target": "brewster_f2a", "type": "衍生物", "sourceName": "USS 约克城号", "targetName": "F2A 水牛（衍生物）"}
+{"source": "uusimaa_regiment", "target": "sissi", "type": "衍生物", "sourceName": "新地团", "targetName": "游击队员（衍生物）"}
+{"source": "vive_la_resistance", "target": "resistance_b", "type": "衍生物", "sourceName": "抵抗万岁！", "targetName": "抵抗（衍生物）"}
+{"source": "war_guarantees", "target": "neutral_battalion", "type": "衍生物", "sourceName": "安全保证", "targetName": "中立营（衍生物）"}
+{"source": "war_guarantees", "target": "neutral_force", "type": "衍生物", "sourceName": "安全保证", "targetName": "中立部队（衍生物）"}
+{"source": "war_guarantees", "target": "neutral_guard", "type": "衍生物", "sourceName": "安全保证", "targetName": "中立卫兵（衍生物）"}
+{"source": "wolfhounds", "target": "wolfhounds_vet", "type": "老兵", "sourceName": "猎狼犬团", "targetName": "猎狼犬团（老兵）"}
+{"source": "yank", "target": "retribution", "type": "衍生物", "sourceName": "洋基周刊", "targetName": "惩戒（衍生物）"}
+{"source": "yank", "target": "retribution_b", "type": "衍生物", "sourceName": "洋基周刊", "targetName": "惩戒（衍生物）"}
+{"source": "yank", "target": "retribution_c", "type": "衍生物", "sourceName": "洋基周刊", "targetName": "惩戒（衍生物）"}
+{"source": "yank", "target": "retribution_d", "type": "衍生物", "sourceName": "洋基周刊", "targetName": "惩戒（衍生物-zU）"}
+{"source": "yank", "target": "retribution_e", "type": "衍生物", "sourceName": "洋基周刊", "targetName": "惩戒（衍生物-zV）"}
+{"source": "yank", "target": "retribution_f", "type": "衍生物", "sourceName": "洋基周刊", "targetName": "惩戒（衍生物-zW）"}
+{"source": "yank", "target": "retribution_g", "type": "衍生物", "sourceName": "洋基周刊", "targetName": "惩戒（衍生物）"}
+{"source": "yank", "target": "retribution_h", "type": "衍生物", "sourceName": "洋基周刊", "targetName": "惩戒（衍生物）"}
+{"source": "yank", "target": "retribution_i", "type": "衍生物", "sourceName": "洋基周刊", "targetName": "惩戒（衍生物）"}
+{"source": "yank", "target": "retribution_j", "type": "衍生物", "sourceName": "洋基周刊", "targetName": "惩戒（衍生物-z）"}
+{"source": "yank", "target": "retribution_k", "type": "衍生物", "sourceName": "洋基周刊", "targetName": "惩戒（衍生物）"}
+{"source": "yank", "target": "retribution_l", "type": "衍生物", "sourceName": "洋基周刊", "targetName": "惩戒（衍生物-A1）"}
+{"source": "yokosuka_e14y", "target": "blue_sky", "type": "衍生物", "sourceName": "E14Y 零式小型水侦", "targetName": "蓝天（衍生物）"}
+{"source": "yokosuka_e14y", "target": "gale", "type": "衍生物", "sourceName": "E14Y 零式小型水侦", "targetName": "狂风（衍生物）"}
+{"source": "yokosuka_e14y", "target": "mist", "type": "衍生物", "sourceName": "E14Y 零式小型水侦", "targetName": "薄雾（衍生物）"}

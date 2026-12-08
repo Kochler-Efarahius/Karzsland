@@ -1,0 +1,42 @@
+# Karzsland 卡兹大陆（Rust 版）
+
+KARDS 卡牌的本地全中文工作台：卡牌检索 + 卡组构筑（v1）；egui 桌面应用，运行时零外网。非官方粉丝项目。
+
+## 技术栈
+- Rust 1.100（MSVC）；GUI = egui/eframe 0.38；HTTP 仅可选适配层（axum，默认关）
+- 存储：官方数据内存加载（`data/` 只读）+ 用户库 SQLite；版本基线见 decisions #20
+
+## 常用命令
+| 目的 | 命令 |
+|---|---|
+| 编译检查 | `cargo check` |
+| 测试 | `cargo nextest run` |
+| 跑界面 | `cargo run -p kz-app` |
+| 无头接口（可选） | `cargo run -p kz-app -- serve` |
+| lint / 格式 | `cargo clippy --workspace` / `cargo fmt` |
+| 产物清理 | `cargo clean`（D 盘 <30G 必清） |
+
+## 目录地图
+- `crates/kz-core` 领域规则/编解码（纯函数零 IO）｜`kz-store` 官方加载+user.db+迁移｜`kz-media` 缩略图纹理
+- `crates/kz-api` 可选 HTTP 适配器（默认不启动）｜`kz-app` egui GUI（bin: karzsland）｜`kz-ffi` 移动桥（占位）
+- `data/` 官方只读数据｜`docs/` 文档体系｜`clients/` 移动壳占位｜`scripts/` 工具脚本
+
+## 硬性约定
+- `data/` 只读；卡图文件名=卡 ID 禁改名；user.db 结构变更必须走迁移
+- 设计语言 = YSL 黑白灰（唯一落点 kz-app/src/style.rs）；违规卡=置灰禁用（非弹窗）
+- 错误处理：库 thiserror / 应用 anyhow；生产路径禁 unwrap；crate 依赖方向见架构手册 §2
+- HTTP 不是骨架：默认不监听任何端口（决策 #21）；新增依赖先说明理由
+
+## 上下文入口（新会话必读，按序）
+1. `docs/current-state.md`（现状一页）
+2. `docs/_INDEX.md`（总索引）
+3. `docs/04-计划/plan.md`「进行中」区（领任务）
+
+## GitHub
+另建新仓库：[科赫勒-埃法拉希乌斯/卡兹斯兰 --- Kochler-Efarahius/Karzsland](https://github.com/Kochler-Efarahius/Karzsland)（旧 Karzsland 仓不动）。
+
+## 行为纪律
+- 一次只做一项；没实测通过不标完成；验证贴实际输出，不用「应该可以」
+- 每轮收尾：更新 plan + 写 `docs/05-进度/` + 同步 current-state
+- 架构级决策追加 decisions.md（必须带放弃的方案）；新坑追加 known-pitfalls
+- 不顺手重构、不升级依赖；文档与代码不一致先报告；扩大范围先停下确认

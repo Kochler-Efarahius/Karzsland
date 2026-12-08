@@ -1,0 +1,40 @@
+# ---- Rust 构建产物 ----
+/target/
+**/*.rs.bk
+
+# ---- 运行时用户数据与生成缓存（程序写入，不入库）----
+# data/official、data/images、data/cards-md、data/ai-index 为官方只读数据，入库；
+# 用户库、裁切缓存、缩略图、运行时状态不入库（沿用旧库口径）
+/data/user/
+/data/cache/
+/data/thumbs/
+/data/logs/
+/data/runtime.json
+
+# ---- 移动端构建产物（clients/ 为预留占位，开工后生效）----
+clients/android/build/
+clients/android/.gradle/
+clients/android/local.properties
+clients/ios/DerivedData/
+clients/ios/Pods/
+
+# ---- 打包产物（S5 阶段使用）----
+/dist/
+
+# ---- 密钥 / 环境文件 ----
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+
+# ---- 本机工具状态（不入库）----
+/.zcode/
+
+# ---- 系统垃圾 ----
+.DS_Store
+Thumbs.db
+desktop.ini
+*.tmp
+*.log

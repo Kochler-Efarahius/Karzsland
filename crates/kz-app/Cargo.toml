@@ -1,0 +1,14 @@
+[package]
+name = "kz-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "karzsland"
+path = "src/main.rs"
+
+[dependencies]

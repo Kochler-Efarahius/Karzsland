@@ -1,0 +1,10 @@
+{
+ "root": ".",
+ "ai": "00_AI速读",
+ "data": "01_卡牌数据库",
+ "images": "02_卡牌图片库",
+ "system": "03_系统",
+ "export": "04_导出",
+ "software": "05_KARDS 工作台",
+ "archive": "06_归档"
+}

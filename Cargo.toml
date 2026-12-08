@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/kz-core",
+    "crates/kz-store",
+    "crates/kz-media",
+    "crates/kz-api",
+    "crates/kz-app",
+    "crates/kz-ffi",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.100"
+
+[workspace.lints.clippy]
+all = "warn"
+
+[profile.release]
+lto = "thin"

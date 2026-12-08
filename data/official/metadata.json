@@ -1,0 +1,12 @@
+{
+ "schema_version": 1,
+ "card_count": 1745,
+ "category_counts": {
+  "衍生物": 89,
+  "官方": 1612,
+  "老兵": 44
+ },
+ "official_version": "v54+战火号召",
+ "build_time": "2026-12-09",
+ "relation_count": 403
+}
