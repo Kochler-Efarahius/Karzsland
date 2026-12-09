@@ -61,8 +61,9 @@
   5. 搜索扩到英文名和正文。搜索做成 kz-core 里可复用的函数——T91 的全局搜索和 T22 的首页检索都调它，不各写一套。
   6. 补「关系」筛选组（从属 / 老兵 / 衍生物）。
   7. 筛选 pill 选中、清除的过渡按动效规范 M-04。
+  8. **页面行数调整**（需求方 2026-12-09）：左栏「视图与排序」区加「页面行数」按钮组 n∈[1,6]；`TILE_W` 改为按「网格可视高 ÷ n − GAP」反推（不写死，决策 #25），列数随宽自适应；滚动最末行保持「下方卡牌顶部小幅露出」的自然裁切比例（show_rows 原生特性，不改）。选择存内存态即可，持久化随 T26 设置存取顺路。
 - 涉及：新文件 `crates/kz-core/src/filter.rs`、`crates/kz-core/src/lib.rs`、`crates/kz-core/tests/`、`crates/kz-app/src/pages/cards.rs`
-- 验收：产品文档 15–20；`cargo nextest run --workspace` 全绿，filter 单测覆盖每组筛选和反选。
+- 验收：产品文档 15–20；`cargo nextest run --workspace` 全绿，filter 单测覆盖每组筛选和反选；行数 n=1 与 n=6 各一张截图（TILE_W 随之变化、末行露出可见）。
 - 规模：中
 
 ### T91 · 全局搜索框

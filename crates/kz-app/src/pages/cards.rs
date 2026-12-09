@@ -15,8 +15,6 @@ const DETAIL_W: f32 = 324.0;
 /// 一屏 4 行密集排布（需求方 2026-12-09 定）：按最大化窗口网格可视高 ≈780 逻辑 px 反推。
 const TILE_W: f32 = 96.0;
 const GAP: f32 = 8.0;
-/// 图区下方文字区高（卡名最多两行 + K 费行）。
-const TEXT_H: f32 = 56.0;
 
 #[derive(Clone, Copy, PartialEq, Default)]
 enum CatFilter {
@@ -111,8 +109,17 @@ impl CardsPage {
         }
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, data: &OfficialData, media: &mut CardMedia) {
-        egui::Panel::left("kz_filters")
+    /// 当前筛选命中数（顶栏收起态计数用）。
+    pub fn hit_count(&self, data: &OfficialData) -> usize {
+        data.cards.iter().filter(|c| self.matches(c)).count()
+    }
+
+    /// 关闭详情面板 / 浮层（Esc，快捷键 Action::CloseOverlay 分发进来）。
+    pub fn close_overlay(&mut self) {
+        self.selected = None;
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, data: &OfficialData, media: &mut CardMedia) {        egui::Panel::left("kz_filters")
             .size_range(SIDEBAR_W..=SIDEBAR_W)
             .resizable(false)
             .show(ui, |ui| {
@@ -591,7 +598,7 @@ impl CardsPage {
         let mut clicked: Option<String> = None;
         ScrollArea::vertical().auto_shrink(false).show_rows(
             ui,
-            TILE_W * 585.0 / 416.0 + TEXT_H + GAP,
+            TILE_W * 585.0 / 416.0 + GAP,
             rows,
             |ui, row_range| {
                 ui.spacing_mut().item_spacing = vec2(GAP, GAP);
@@ -775,7 +782,8 @@ fn chip(ui: &mut egui::Ui, label: &str) -> egui::Response {
     ui.add(btn)
 }
 
-/// 单张卡瓦片：真卡图（后台加载，未就绪 = 灰底）+ 选中粗描边 + 左上 ✓ 角标 + 下方卡名/K费。返回点击的卡 id。
+/// 单张卡瓦片：纯卡图（后台加载，未就绪 = 灰底）+ 四角 BG 圆遮黑点（视觉柔和）+ 选中粗描边与 ✓ 角标。返回点击的卡 id。
+/// （需求方 2026-12-09：删下方卡名/K 费、间距一致；四角黑点柔和。）
 fn tile(
     ui: &mut egui::Ui,
     media: &mut CardMedia,
@@ -817,30 +825,16 @@ fn tile(
             stroke,
         );
     }
-    // 文字画在图区下方，用 ui.painter()（不受图区矩形裁剪）；卡名按像素宽折行（epaint 有 CJK 断点），
-    // 整块居中——单行名与样机一致，两行短行略偏左（样机无两行样式，可接受）。
-    let cx = rect.center().x;
-    let name_gal =
-        ui.painter()
-            .layout(card.name.clone(), style::label(), style::INK, TILE_W - 8.0);
-    let name_top = rect.bottom() + 6.0;
-    ui.painter().galley(
-        egui::pos2(cx - name_gal.size().x / 2.0, name_top),
-        name_gal.clone(),
-        style::INK,
-    );
-    ui.painter().text(
-        egui::pos2(cx, name_top + name_gal.size().y + 9.0),
-        Align2::CENTER_CENTER,
-        format!(
-            "K {}",
-            card.cost.map_or_else(|| "—".to_owned(), |k| k.to_string())
-        ),
-        style::label(),
-        style::MUTED,
-    );
-    // 撑满行高（show_rows 行高 = 图区 + 文字区）；0 宽不占水平空间。
-    ui.allocate_exact_size(Vec2::new(0.0, img_h + TEXT_H), Sense::hover());
+    // 四角柔和：BG 色小圆盖住卡图四角的黑色角标（egui 无圆角裁剪，遮角近似圆角）。
+    let r = 3.0;
+    for corner in [
+        rect.min,
+        egui::pos2(rect.right(), rect.top()),
+        egui::pos2(rect.left(), rect.bottom()),
+        rect.max,
+    ] {
+        painter.circle_filled(corner, r, style::BG);
+    }
     resp.clicked().then(|| card.id.clone())
 }
 
@@ -939,7 +933,7 @@ fn opt_str(v: Option<u8>) -> String {
     v.map_or_else(|| "—".to_owned(), |k| k.to_string())
 }
 
-fn fmt_thousands(mut n: usize) -> String {
+pub fn fmt_thousands(mut n: usize) -> String {
     let mut parts = Vec::new();
     loop {
         if n < 1000 {

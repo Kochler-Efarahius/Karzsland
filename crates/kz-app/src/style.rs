@@ -94,7 +94,11 @@ pub fn brand() -> FontId {
 pub fn install(ctx: &Context, fonts: FontDefinitions) {
     ctx.set_fonts(fonts);
     for theme in [Theme::Light, Theme::Dark] {
-        ctx.style_mut_of(theme, scheme_a);
+        ctx.style_mut_of(theme, |st| {
+            scheme_a(st);
+            // 网格滚动条横向厚度翻倍（egui 默认 6px，需求方 2026-12-09：太细）。
+            st.spacing.scroll.bar_width = 12.0;
+        });
     }
 }
 

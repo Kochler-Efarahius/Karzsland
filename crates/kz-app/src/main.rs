@@ -8,6 +8,7 @@ mod style;
 mod widgets;
 
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use anyhow::Context;
@@ -39,13 +40,37 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             style::install(&cc.egui_ctx, dev_fonts());
-            let media = CardMedia::new(cc.egui_ctx.clone(), data_root().join("卡牌图片_images"));
+            let thumbs_zip = data_root()
+                .join("../用户数据_user/cache/thumbs.zip")
+                .canonicalize()
+                .unwrap_or_else(|_| data_root().join("../用户数据_user/cache/thumbs.zip"));
+            let media = CardMedia::new(
+                cc.egui_ctx.clone(),
+                data_root().join("卡牌图片_images"),
+                thumbs_zip.clone(),
+            );
             let cards = pages::cards::CardsPage::new(&data);
+            // 全量预热（启动屏显示进度，完成前不进主界面——需求方 2026-12-09 建议）；
+            // 缓存已建全时预热秒过，跳过启动屏。
+            let preheat_total = data.cards.len();
+            // 按 image_rel 排序：同目录连续 → 磁盘顺序读（HDD 上随机读是预热瓶颈，实测 46ms/张）。
+            let mut items: Vec<(String, String)> = data
+                .cards
+                .iter()
+                .map(|c| (c.id.clone(), c.image_rel.clone()))
+                .collect();
+            items.sort_by(|a, b| a.1.cmp(&b.1));
+            let preheat = media.preheat(items, thumbs_zip);
             Ok(Box::new(App {
                 data,
-                page: Page::Cards,
+                route: pages::Route::default(),
                 cards,
                 media,
+                top_bar: widgets::top_bar::TopBar::new(),
+                toast: widgets::toast::ToastHost::new(),
+                hotkeys: widgets::hotkeys::default_table(),
+                preheat: Some(preheat),
+                preheat_total,
                 start,
                 first_frame: true,
             }))
@@ -122,18 +147,16 @@ fn dev_fonts() -> egui::FontDefinitions {
     fonts
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Page {
-    Cards,
-    Decks,
-    Settings,
-}
-
 struct App {
     data: OfficialData,
-    page: Page,
+    route: pages::Route,
     cards: pages::cards::CardsPage,
     media: CardMedia,
+    top_bar: widgets::top_bar::TopBar,
+    toast: widgets::toast::ToastHost,
+    hotkeys: Vec<widgets::hotkeys::Hotkey>,
+    preheat: Option<kz_media::PreheatProgress>,
+    preheat_total: usize,
     start: Instant,
     first_frame: bool,
 }
@@ -144,89 +167,87 @@ impl eframe::App for App {
             self.first_frame = false;
             println!("首帧（含渲染器初始化）：{:?}", self.start.elapsed());
         }
+        let ctx = ui.ctx().clone();
         self.media.poll();
+
+        // 启动屏：全量预热完成前不进主界面（M-01 语义外的静态屏，进度条即时刷新）。
+        // finished = zip 已收尾（防 done 满格但中央目录未写的竞态）。
+        if let Some(ph) = &self.preheat {
+            let d = ph.done.load(Ordering::Relaxed);
+            let finished = ph.finished.load(Ordering::Relaxed);
+            if !finished || d < self.preheat_total {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(220.0);
+                        ui.label(egui::RichText::new("KARZSLAND  卡兹大陆").font(style::brand()));
+                        ui.add_space(24.0);
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "正在准备卡图 {d} / {}",
+                                self.preheat_total
+                            ))
+                            .font(style::label())
+                            .color(style::MUTED),
+                        );
+                        ui.add_space(12.0);
+                        ui.add(
+                            egui::ProgressBar::new(d as f32 / self.preheat_total.max(1) as f32)
+                                .desired_width(320.0),
+                        );
+                    });
+                });
+                return;
+            }
+            // 预热完成：打开 zip 缓存句柄；失败也进主界面（运行时走源图路径，不影响可用）。
+            if !self.media.open_cache() {
+                eprintln!("[kz] 缓存 zip 不可用，运行时走源图路径");
+            }
+            self.preheat = None; // 预热完成，进入主界面
+        }
         #[cfg(debug_assertions)]
         widgets::anim_lab::show(ui);
-        self.top_bar(ui);
-        match self.page {
-            Page::Cards => self.cards.show(ui, &self.data, &mut self.media),
-            Page::Decks => {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    ui.label(egui::RichText::new("卡组库——T09/T10 实现").color(style::MUTED));
-                });
-            }
-            Page::Settings => {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    ui.label(egui::RichText::new("设置——T12 实现").color(style::MUTED));
-                });
-            }
-        }
-    }
-}
 
-impl App {
-    /// 方案 A 顶栏：左导航（选中 = 加粗 + 1px ink 底线）｜中央品牌｜右「新建卡组」。
-    fn top_bar(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::top("kz_top_bar")
-            .show_separator_line(false)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.add_space(12.0);
-                    for (page, name) in [
-                        (Page::Cards, "卡牌库"),
-                        (Page::Decks, "卡组库"),
-                        (Page::Settings, "设置"),
-                    ] {
-                        let selected = self.page == page;
-                        let text = if selected {
-                            egui::RichText::new(name).font(style::label_strong())
-                        } else {
-                            egui::RichText::new(name)
-                                .font(style::label())
-                                .color(style::MUTED)
-                        };
-                        let resp = ui.add(egui::Button::new(text).frame(false));
-                        if resp.clicked() {
-                            self.page = page;
-                        }
-                        if selected {
-                            let r = resp.rect;
-                            ui.painter().line_segment(
-                                [
-                                    r.left_bottom() + egui::vec2(0.0, 2.0),
-                                    r.right_bottom() + egui::vec2(0.0, 2.0),
-                                ],
-                                egui::Stroke::new(1.5, style::INK),
-                            );
-                        }
-                        ui.add_space(12.0);
-                    }
-                    // 「新建卡组」占位（T09 卡组域接入后启用；绝对右对齐待 S4 顶栏重做）。
-                    ui.add_space(24.0);
-                    let btn = egui::Button::new(
-                        egui::RichText::new("新建卡组")
-                            .color(style::ON_INK)
-                            .font(style::label()),
-                    )
-                    .fill(style::INK);
-                    let resp = ui.add(btn);
-                    resp.on_hover_text("T09 卡组域接入后启用");
-                });
-                // 品牌：绝对居中画在可视面板中线。
-                // （0.38 Panel 闭包内 max_rect ≠ 可视矩形，clip_rect 才是真实可视区。）
-                let rect = ui.clip_rect();
-                ui.painter().text(
-                    egui::pos2(rect.center().x, rect.center().y),
-                    egui::Align2::CENTER_CENTER,
-                    "KARZSLAND  卡兹大陆",
-                    style::brand(),
-                    style::INK,
-                );
-                // 顶栏 1px 底线（line-soft）。
-                ui.painter().line_segment(
-                    [rect.left_bottom(), rect.right_bottom()],
-                    egui::Stroke::new(1.0, style::LINE_SOFT),
-                );
-            });
+        // 快捷键（查表分发，T92 换键位表不改这里）。
+        match widgets::hotkeys::poll(&ctx, &self.hotkeys) {
+            Some(widgets::hotkeys::Action::FocusSearch) => self.top_bar.focus_search = true,
+            Some(widgets::hotkeys::Action::OpenSettings) => {
+                self.route.switch_to(pages::Page::Settings);
+            }
+            Some(widgets::hotkeys::Action::NewDeck) => {
+                self.toast.show(&ctx, widgets::toast::Kind::Warn, "新建卡组——后续里程碑接入");
+            }
+            Some(widgets::hotkeys::Action::SendToBoard) => {
+                self.toast.show(&ctx, widgets::toast::Kind::Warn, "送入白板——后续里程碑接入");
+            }
+            Some(widgets::hotkeys::Action::NewNote) => {
+                self.toast.show(&ctx, widgets::toast::Kind::Warn, "新建便签——后续里程碑接入");
+            }
+            Some(widgets::hotkeys::Action::CloseOverlay) if self.route.current == pages::Page::Cards => {
+                self.cards.close_overlay();
+            }
+            Some(_) => {}
+            None => {}
+        }
+
+        // 顶栏（计数 = 卡牌库当前命中，X4；其他页在各自实现时换口径）。
+        let (count, count_label) =
+            (self.cards.hit_count(&self.data), "张 · 官方");
+        if let Some(page) = self.top_bar.show(ui, &self.route, count, count_label) {
+            self.route.switch_to(page);
+        }
+
+        // 页面分发（M-01：新页内容整体淡入，旧页直接消失）。
+        let fade = widgets::anim::toggle(&ctx, self.route.fade_id(), true, style::MOTION_SMALL);
+        ui.set_opacity(fade);
+        if self.route.current.implemented() {
+            if self.route.current == pages::Page::Cards {
+                self.cards.show(ui, &self.data, &mut self.media);
+            }
+        } else {
+            self.route.show_placeholder(ui);
+        }
+
+        // 状态提示画在页面之上（M-03）。
+        self.toast.draw(&ctx);
     }
 }

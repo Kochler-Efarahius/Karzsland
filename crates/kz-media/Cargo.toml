@@ -10,3 +10,4 @@ workspace = true
 [dependencies]
 egui = "0.38"
 image = "0.25"
+zip = "9.9.0"
