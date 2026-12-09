@@ -12,3 +12,8 @@ name = "karzsland"
 path = "src/main.rs"
 
 [dependencies]
+eframe = "0.38"
+egui = "0.38"
+anyhow = "1"
+kz-core = { path = "../kz-core" }
+kz-media = { path = "../kz-media" }

@@ -18,9 +18,12 @@
 | 6 | 长脚本接 `\| head` 在 Windows 缓冲下可能 OSError EINVAL 崩掉后半段（旧库 T37 实际事故） | 长脚本不接管道 head；要抽查用输出重定向再单独读文件 |
 | 7 | 中文路径下个别工具（ImageMagick freetype）读不到文件 | IM 类工具走 `D:/ai-tools` ASCII 短链；cargo/rustc 实测无碍 |
 | 8 | CRLF/LF 混用会让 diff 噪声爆炸 | 仓库已设 `core.autocrlf=false`；新文件统一 LF |
-| 9 | 删除是**永久**的（v1 无回收站） | 所有删除路径必须二次确认；测试用临时卡组并按 id 清理 |
+| 9 | 回收站落地之前（M6 的 T50），删除仍是**永久**的（决策 #36 起改为软删进回收站） | 落地前所有删除路径必须二次确认；测试一律用临时数据 |
 | 10 | 旧库 SQLite 表名是 `card_relations` 不是 `relations` | 读旧库存档 `data/官方导出_official/kards.sqlite` 时注意（新程序不依赖它） |
 | 11 | SQLite 并发写（GUI + 可选 API 线程）会 `database is locked` | 开 WAL + busy_timeout + 单写者约定（决策 #22/#3 技术设计） |
 | 12 | 字体子集是按当前数据字符集提取的，**新卡带来新字符会变豆腐块** | 数据更新后重跑字体子集脚本（data/README 更新流程第 3 步） |
-| 13 | **总部只是占位符**（决策 #30）：固定主国默认总部名，不做总部功能——勿实现总部选择界面、勿加 HQ 接口、勿管理 15 HQ 数据 | v1 只保留「国家→默认总部名」占位映射；v2 DIY 制卡的总部编辑是唯一例外 |
+| 13 | **总部只是占位符**（决策 #30）：固定主国默认总部名，不做总部功能——勿实现总部选择界面、勿加 HQ 接口、勿管理 15 HQ 数据 | 只保留「国家→默认总部名」占位映射（新建浮层底部、文本卡表的 HQ 行只读展示）；DIY 编辑器的总部模板（M9）是唯一例外 |
 | 14 | 盟国**必选且 ≠ 主国**（决策 #30）——新建卡组流程没有「不选盟国」分支 | 规则引擎与新建流程都按必选实现；「宇 宙 苏」样例（苏+美）天然合规 |
+| 15 | **egui 0.38 顶栏/Panel 闭包内 `ui.max_rect()` ≠ 可视矩形**（实测偏大导致绝对定位元素画出窗外）；`ui.put` / `with_layout(right_to_left)` 在该 Ui 上组件不渲染 | 可视区定位一律用 `ui.clip_rect()`；贴右组件用 painter+interact 手绘或常规布局流，不用 ui.put |
+| 16 | egui 0.38 API 大改名（vs 旧资料）：`App::update`→`ui`、`SidePanel/TopBottomPanel`→`Panel::left|top`、`rounding`→`corner_radius`、`widgets.selected`→`open`、`panel_bg_color`→`panel_fill`、`size_vec2`→`resolution_vec2`、`Id::new` 弃用 | 改 UI 前直接 grep 本地 crate 源码（cargo registry egui-0.38.0/src）核对，别信记忆 |
+| 17 | **中文 Windows 脚本编码**：cmd 按 ANSI/GBK 解析 `.bat`（UTF-8 中文注释/echo 被拆成乱码命令，实测发生）；PowerShell 5.1 读无 BOM 的 UTF-8 `.ps1` 同样乱码 | `.bat` 一律 ASCII-only（启动卡兹大陆.bat 有注释提醒）；`.ps1` 含中文必须带 UTF-8 BOM |

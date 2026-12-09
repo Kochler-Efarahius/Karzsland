@@ -1,0 +1,43 @@
+---
+source: crates/kz-core/tests/golden.rs
+assertion_line: 20
+expression: "cards[0]"
+---
+{
+  "id": "v1_flying_bomb",
+  "name": "V-1 飞行炸弹（衍生物）",
+  "officialName": "V-1 飞行炸弹",
+  "english": "V-1 FLYING BOMB",
+  "nation": "01德国",
+  "cost": 0,
+  "actionCost": null,
+  "attack": null,
+  "defense": null,
+  "rarity": "金卡",
+  "type": "指令",
+  "series": "衍生物",
+  "category": "衍生物",
+  "variant": "无",
+  "pool": "衍生",
+  "playable": false,
+  "keywords": [],
+  "triggers": [
+    "其他"
+  ],
+  "effects": [
+    "消灭"
+  ],
+  "targets": [
+    "其他"
+  ],
+  "importCode": "f3",
+  "textFlat": "消灭 1 个花费不大于 3 的单位。",
+  "fromRelations": [
+    [
+      "reich_research",
+      "衍生物"
+    ]
+  ],
+  "toRelations": [],
+  "imageRel": "01德国/0费/V-1 飞行炸弹（衍生物）/0k_衍生物_德国_金卡_指令_V-1 飞行炸弹（衍生物）.jpg"
+}

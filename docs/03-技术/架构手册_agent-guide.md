@@ -13,9 +13,9 @@
 
 1. 读 `AGENTS.md`（根目录，≤60 行）
 2. 读 `docs/current-state.md`（现状一页）
-3. 读 `docs/04-计划/plan.md` 的「进行中」区领任务 → 做完更新 plan + 写 `05-进度/` + 同步 current-state
+3. 读 `docs/04-计划/plan.md` 的「进行中」区领任务；没有就取下一个未收口的里程碑，打开 `04-计划/里程碑/` 里对应文件读任务卡 → 做完更新 plan + 写 `05-进度/` + 同步 current-state
 
-读取预算：三文件合计 < 200 行，不要全库通读。
+读取预算：三文件合计 < 200 行，不要全库通读。任务卡只读当前里程碑那一份；界面任务收口按 `90-参考/设计对照_方案A.md` 逐行打勾，动效按 `90-参考/动效规范_motion.md` 的编号打勾。
 
 ## 2. 架构一页
 
@@ -33,9 +33,11 @@ karzsland.exe（单进程，三态，决策 #21/#28）
 └─ kz-ffi     移动端 UniFFI 桥（占位，v2）
 ```
 
-**依赖方向（单向，不许反向）**：`kz-app → {kz-core, kz-store, kz-media}`；`kz-api → {kz-core, kz-store}`；kz-core/kz-store/kz-media 之间零互相依赖（core 依赖谁都不依赖）；`kz-ffi → {kz-core, kz-store}`（v2）。
+**依赖方向（单向，不许反向）**：`kz-app → {kz-core, kz-store, kz-media}`；`kz-api → {kz-core, kz-store, kz-media}`（api 调 media 是为了导出图片，决策 #45）；kz-core/kz-store/kz-media 之间零互相依赖（core 依赖谁都不依赖）；`kz-ffi → {kz-core, kz-store}`（v2）。
 
 **平台无关纪律**（移动端复用的前提）：core/store/media 不碰平台 API；路径/时钟/随机数注入；文件系统走 store 的 trait。
+
+全量范围（白板 / 数据分析 / DIY）的模块归属见 tech-design §9.1（2026-12-09 复审通过）；第二批改进的设计点（动效公共件、键位表、全局搜索、卡组图布局规则、两个外部资源目录）见 §9.6。
 
 ## 3. agent 接入方式（决策 #21——尽可能不依赖 127.0.0.1:8787）
 
@@ -52,7 +54,7 @@ karzsland.exe（单进程，三态，决策 #21/#28）
 | 任务 | 步骤 |
 |---|---|
 | 加一个 API 路由 | kz-api routes 加 handler（utoipa 宏注解）→ 更新 `接口契约_api-contract.md` → 加契约测试 → `cargo nextest run` |
-| 加一个 UI 页面 | kz-app/pages 新页面 → 样式只进 `style.rs`（设计 tokens 唯一落点）→ 对照设计契约 Do/Don't 自查 → 产品文档验收标准补对应条目 |
+| 加一个 UI 页面 | kz-app/pages 新页面 → 样式只进 `style.rs`（设计 tokens 唯一落点，动效时长也在这里）→ 动效只用 `widgets/anim.rs` 的公共件，别处不写动画 → 对照 `90-参考/设计对照_方案A.md` 逐行打勾、动效规范对应编号打勾 → 产品文档验收标准的对应条目点验 |
 | 加一个数据字段 | **只改 kz-core 的 Card serde 模型**（单点）→ 快照测试更新 → data/README 记字段来源 → 不许在 API/UI 层各自造字段名 |
 | 改卡组规则 | kz-core rules → golden 测试同步 → **decisions.md 记一条**（带放弃方案）→ 产品文档验收对应条目改 |
 | 加筛选/排序 | 内存索引在 kz-core loader 建；UI 状态在 kz-app 页面内；不进 store |
@@ -62,6 +64,7 @@ karzsland.exe（单进程，三态，决策 #21/#28）
 - `data/` 官方数据**只读**（改数据走旧库流水线 + 拷贝，见 data/README）；`data/卡牌图片_images/` 文件名 = 卡牌 ID，**永不改名**
 - `data/` 整个目录**只读无例外**（纯官方数据，决策 #29）；程序唯一可写区是平级 `用户数据_user/`（user.db/备份/缓存/日志）——user.db 结构变更必须走 store 迁移机制，测试用临时目录，不许碰真实库
 - 旧库 `D:\桌面\卡兹陆\卡牌数据库` 是只读参照，不许改动
+- 两个外部资源目录也是只读参照，不拷贝、不改动：`D:\桌面\卡兹陆\卡牌的概率与期望`（公式原件）、`D:\桌面\破解实验室\Kards-DIY`（diykard 原件）
 - `AGENTS.md` 保持 ≤60 行（知识进 docs/，不往里堆）
 - crate 依赖方向见 §2，禁止反向依赖与 crate 间横向依赖（core/store/media 互不依赖）
 

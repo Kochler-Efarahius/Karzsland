@@ -1,10 +1,15 @@
 ---
-状态：✅（设计契约，改前必须过需求方）
+状态：⚠️ 已被决策 #34 取代（2026-12-09 需求方实机否决，本文留档不再维护）
 最后更新：2026-12-09
 上游来源：`D:\桌面\ai工具\skill\design-md\ysl\DESIGN.md`（Saint Laurent 设计语言分析）
 ---
 
 # 设计语言 · YSL → egui 落法
+
+> **⚠️ 本契约已作废（决策 #34）**：现行设计语言 = 旧库「方案 A」实物——
+> 事实源为 `卡牌数据库/05_KARDS 工作台/frontend/css/`（tokens.css + schemes/A.css，色板/圆角=0/阴影=none 均以 A.css 实值为准）
+> 与 `design/app-shots/redesign/shots/A/`（方案 A 渲染截图，布局/组件对照基准）。
+> kz-app 落点仍是 `crates/kz-app/src/style.rs`。以下 YSL 内容仅供历史参考。
 
 > 方案 A 的设计思路源头。**这是全应用唯一视觉事实源**；egui 侧唯一落点是
 > `crates/kz-app/src/style.rs`——任何 UI 代码不许散落写样式。

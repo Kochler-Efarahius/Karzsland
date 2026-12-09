@@ -1,9 +1,20 @@
-//! kz-core · 领域层（占位）
+//! kz-core · 领域层：官方数据模型 / 加载 / 内存索引（T05）。
 //!
-//! 规划内容：
-//! - 卡牌模型与官方数据加载（kards.sqlite / cards.jsonl）
-//! - 卡组规则引擎（40 张 / 同名上限铁4铜3银2金1 / 盟国≤12 且无金卡 / 导入码 2 字符）
-//! - `%%` 卡组代码与文本卡表的编解码
-//! - F1–F36 卡组分析引擎（纯函数，金样测试基线在旧库 test_analysis_golden.py）
+//! 平台无关纪律（决策 #27）：本 crate 零 std::fs、零时钟、零随机——数据一律 `impl Read`
+//! 进出，文件句柄由调用方（kz-store / bin / 测试）打开。
 //!
-//! 行为基线：旧库 90 项单测的期望值移植为 cargo test。
+//! 后续（T09 起，勿在本层提前实现）：卡组规则引擎（39 主卡 + 总部占位 1、盟国必选且
+//! ≠ 主国、同名铁4铜3银2金1、盟国 ≤12 无金卡——决策 #30）与 `%%` 卡组码 / 文本卡表
+//! 编解码；行为基线 = 旧库 90 项单测期望值移植为测试。
+
+pub mod error;
+pub mod index;
+pub mod loader;
+pub mod model;
+
+pub use error::KzError;
+pub use index::OfficialData;
+pub use loader::{
+    load_hq_placeholders_from_reader, load_official_from_reader, load_relations_from_reader,
+};
+pub use model::{Card, Category, Hq, Nation, Rarity, Relation};
