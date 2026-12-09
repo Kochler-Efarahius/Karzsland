@@ -3,8 +3,6 @@
 
 pub mod cards;
 
-use egui::Id;
-
 use crate::style;
 
 /// 六个页面（X1 导航顺序 = 决策 #35 的复刻范围；卡组域等后续里程碑逐个实现）。
@@ -46,29 +44,38 @@ impl Page {
     }
 }
 
-/// 当前页 + 切换计数。M-01 的淡入动画 id 带计数做盐：每次切换新 id，动画从头播。
+/// 当前页 + 切换时刻。M-01 的淡入用手动时间插值（坑 #19：换盐 id 会让 egui 动画
+/// 管理器走 None 分支直达目标值，淡入整段跳过——toast.rs 出现段同款对策）。
 pub struct Route {
     pub current: Page,
-    switches: u32,
+    /// 本次切换发生的时刻（`ctx.time()`）；默认 0 = 远早于现在，首页直接满透明度。
+    switched_at: f64,
 }
 
 impl Default for Route {
     fn default() -> Self {
-        Self { current: Page::Cards, switches: 0 }
+        Self { current: Page::Cards, switched_at: 0.0 }
     }
 }
 
 impl Route {
-    pub fn switch_to(&mut self, page: Page) {
+    /// 切页并记录时刻（M-01 淡入从这一刻起算）；切到当前页是空操作。
+    pub fn switch_to(&mut self, page: Page, now: f64) {
         if page != self.current {
             self.current = page;
-            self.switches += 1;
+            self.switched_at = now;
         }
     }
 
-    /// 当前页内容的 M-01 淡入进度动画 id（拿 0→1 进度后 `ui.set_opacity`）。
-    pub fn fade_id(&self) -> Id {
-        Id::unique("page_fade").with(self.switches)
+    /// 当前页内容的 M-01 淡入进度（0..1，供 `ui.set_opacity`）；未到位时请求重绘，
+    /// 到位自动停（静止零重绘语义保持）。
+    pub fn fade_alpha(&self, ctx: &egui::Context) -> f32 {
+        let elapsed = (ctx.time() - self.switched_at) as f32;
+        let t = (elapsed / style::MOTION_SMALL.open_dur).clamp(0.0, 1.0);
+        if t < 1.0 {
+            ctx.request_repaint();
+        }
+        (style::MOTION_SMALL.open_ease)(t)
     }
 
     /// 未实现页的「建设中」空态（P8：空态样式待需求方过目，先按方案 A 中性排版）。

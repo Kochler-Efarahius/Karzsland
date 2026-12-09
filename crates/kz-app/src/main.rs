@@ -211,7 +211,7 @@ impl eframe::App for App {
         match widgets::hotkeys::poll(&ctx, &self.hotkeys) {
             Some(widgets::hotkeys::Action::FocusSearch) => self.top_bar.focus_search = true,
             Some(widgets::hotkeys::Action::OpenSettings) => {
-                self.route.switch_to(pages::Page::Settings);
+                self.route.switch_to(pages::Page::Settings, ctx.time());
             }
             Some(widgets::hotkeys::Action::NewDeck) => {
                 self.toast.show(&ctx, widgets::toast::Kind::Warn, "新建卡组——后续里程碑接入");
@@ -233,11 +233,11 @@ impl eframe::App for App {
         let (count, count_label) =
             (self.cards.hit_count(&self.data), "张 · 官方");
         if let Some(page) = self.top_bar.show(ui, &self.route, count, count_label) {
-            self.route.switch_to(page);
+            self.route.switch_to(page, ctx.time());
         }
 
-        // 页面分发（M-01：新页内容整体淡入，旧页直接消失）。
-        let fade = widgets::anim::toggle(&ctx, self.route.fade_id(), true, style::MOTION_SMALL);
+        // 页面分发（M-01：新页内容整体淡入，旧页直接消失；手动插值见 Route::fade_alpha）。
+        let fade = self.route.fade_alpha(&ctx);
         ui.set_opacity(fade);
         if self.route.current.implemented() {
             if self.route.current == pages::Page::Cards {

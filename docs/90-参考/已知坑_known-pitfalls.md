@@ -1,6 +1,6 @@
 ---
 状态：✅ 随发现追加
-最后更新：2026-12-09
+最后更新：2026-12-10
 上游来源：实践与旧库教训
 ---
 
@@ -30,3 +30,4 @@
 | 18 | **egui Context 锁嵌套死锁**（T90 实测）：`ctx.data_mut` 闭包内再调 `ui.input` 等 Context API——两者都拿 Context 的 RwLock；debug 构建 epaint 10s 后 panic（`DEBUG PANIC: Failed to acquire RwLock write`），release 是普通锁会**真挂死** | `input` 等读取一律放 `data_mut`/`data` 闭包**之外**；闭包内只碰 data 本身 |
 | 19 | **egui 动画新 id 首帧直达目标值**（T15 实测）：`animate_value_with_time` 对首次出现的 id 直接返回 target（动画管理器 None 分支 from=to=target），带时间戳做盐的 id 每次都是新 id——淡入整段跳过。另：Area 无内容时 `ui.max_rect()` 是空 rect，`rect_filled` 画不出来 | 时间戳盐的动画改手动时间插值 + 未到位时 `request_repaint`；Area 里画固定尺寸内容先 `Rect::from_center_size` 自算，不依赖 `ui.max_rect`（toast.rs 两处均此修法） |
 | 20 | **`cargo check` ≠ `cargo build`——跑 exe 验证前必须 build**（2026-12-09~10 三次误判同源）：check 只到元数据，exe 还是旧代码；旧实例/旧 release 的行为被当成新代码的 bug（Ctrl+S「无反应」实为 release 旧、散文件缓存实为旧 exe 在跑） | 改码后的实机验证流程固定为：`cargo build -p kz-app` → **杀掉全部旧实例**（`tasklist` 确认）→ 再启动；多实例并存时按 PID 区分（`Get-Process -Id`） |
+| 21 | **模拟输入取证两坑**（T15 收口实测）：①PowerShell 每次调用都重新 Add-Type 编译（冷启动实测 ~1.5–2s），按预估时刻触发的点击整体后漂、落到 ffmpeg 捕捉窗口之外（T15 展开过渡两次没拍着同因）；②录制中途用户窗口会盖到目标窗口上（同属 TOPMOST band 的窗口按激活序排），继续发点击就落进**用户正在用的窗口**（T15 收口轮实际发生，单击无实害但必须杜绝） | 全部动作放**一次** PS 进程内（Add-Type 编译一次，内部 sleep 定时多次点击）；每次连拍前先抓小图确认目标窗口仍在置顶层、窗口 rect 未变；**用户在操作机器时立即停止模拟输入**；坐标换算注意本机 ppp≈1.25（125% DPI），gdigrab 物理像素 = SetCursorPos 物理坐标 1:1 |
