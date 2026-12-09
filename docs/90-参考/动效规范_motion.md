@@ -22,15 +22,15 @@
 
 | 档 | 进 | 出 | 缓动 | 用在哪 |
 |---|---|---|---|---|
-| 微 · 即时反馈 | 120ms | 120ms | 线性 | 悬停、按下、选中、勾选、底色与描边过渡 |
-| 小 · 常规状态变化 | 180ms | 120ms | 进 ease-out，出 ease-in | 下拉、状态提示、内容切换、清单行 |
-| 中 · 布局与浮层 | 300ms | 180ms | 进 ease-out，出 ease-in | 浮层、面板展开、顶栏收起、页面切换 |
-| 焦点 · 放大浮层 | 320ms | 200ms | 进 ease-out，出 ease-in | M-07 |
+| 微 · 即时反馈 | 120ms | 120ms | 线性 = `emath::easing::linear` | 悬停、按下、选中、勾选、底色与描边过渡 |
+| 小 · 常规状态变化 | 180ms | 120ms | 进 ease-out = `emath::easing::cubic_out`，出 ease-in = `emath::easing::cubic_in` | 下拉、状态提示、内容切换、清单行 |
+| 中 · 布局与浮层 | 300ms | 180ms | 进 `cubic_out`，出 `cubic_in` | 浮层、面板展开、顶栏收起、页面切换 |
+| 焦点 · 放大浮层 | 320ms | 200ms | 进 `cubic_out`，出 `cubic_in` | M-07 |
 
 - 进 ease-out = 快出慢停（近似 cubic-bezier(0.16, 1, 0.3, 1)）；不用回弹、弹性。
 - 出比进快：用户决定关掉的时候不该等。
 - 放大浮层是高频动作，不按「焦点时刻 500ms 以上」的惯例做，压到 320ms。
-- egui 0.38 里用哪几个缓动 / 动画函数，由 T90 读本地源码核对后回填这里（已知坑 #16：别信记忆）。
+- egui 0.38 缓动 / 动画函数（T90 已对照本地源码回填，2026-12-09）：动画值 = `Context::animate_value_with_time(id, target, time)`（任意值插值）、0–1 开关 = `Context::animate_bool_with_time_and_easing(id, value, time, easing)`；缓动函数全在 `emath::easing`（linear / cubic_in / cubic_out / cubic_in_out…）。**重绘机制**：`animate_value_with_time` 源码内「当前值 ≠ 目标值时 `request_repaint()`，到位自动停」——动画结束自动回静止零重绘，无需手动管理。
 
 ## 3. 清单
 

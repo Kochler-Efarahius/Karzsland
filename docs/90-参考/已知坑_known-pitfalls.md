@@ -26,4 +26,5 @@
 | 14 | 盟国**必选且 ≠ 主国**（决策 #30）——新建卡组流程没有「不选盟国」分支 | 规则引擎与新建流程都按必选实现；「宇 宙 苏」样例（苏+美）天然合规 |
 | 15 | **egui 0.38 顶栏/Panel 闭包内 `ui.max_rect()` ≠ 可视矩形**（实测偏大导致绝对定位元素画出窗外）；`ui.put` / `with_layout(right_to_left)` 在该 Ui 上组件不渲染 | 可视区定位一律用 `ui.clip_rect()`；贴右组件用 painter+interact 手绘或常规布局流，不用 ui.put |
 | 16 | egui 0.38 API 大改名（vs 旧资料）：`App::update`→`ui`、`SidePanel/TopBottomPanel`→`Panel::left|top`、`rounding`→`corner_radius`、`widgets.selected`→`open`、`panel_bg_color`→`panel_fill`、`size_vec2`→`resolution_vec2`、`Id::new` 弃用 | 改 UI 前直接 grep 本地 crate 源码（cargo registry egui-0.38.0/src）核对，别信记忆 |
-| 17 | **中文 Windows 脚本编码**：cmd 按 ANSI/GBK 解析 `.bat`（UTF-8 中文注释/echo 被拆成乱码命令，实测发生）；PowerShell 5.1 读无 BOM 的 UTF-8 `.ps1` 同样乱码 | `.bat` 一律 ASCII-only（启动卡兹大陆.bat 有注释提醒）；`.ps1` 含中文必须带 UTF-8 BOM |
+| 17 | **中文 Windows 脚本编码**：cmd 按 ANSI/GBK 解析 `.bat`（UTF-8 中文注释/echo 被拆成乱码命令，实测发生）；PowerShell 5.1 读无 BOM 的 UTF-8 `.ps1` 同样乱码 | `.bat` 一律 ASCII-only（启动卡兹大陆.bat 有注释提醒）；`.ps1` 含中文必须带 UTF-8 BOM；bat 引用中文_英文命名的脚本时用运行时通配解析、不写中文字面量 |
+| 18 | **egui Context 锁嵌套死锁**（T90 实测）：`ctx.data_mut` 闭包内再调 `ui.input` 等 Context API——两者都拿 Context 的 RwLock；debug 构建 epaint 10s 后 panic（`DEBUG PANIC: Failed to acquire RwLock write`），release 是普通锁会**真挂死** | `input` 等读取一律放 `data_mut`/`data` 闭包**之外**；闭包内只碰 data 本身 |

@@ -12,10 +12,11 @@ use kz_media::CardMedia;
 
 const SIDEBAR_W: f32 = 236.0;
 const DETAIL_W: f32 = 324.0;
-const TILE_W: f32 = 176.0;
-const GAP: f32 = 10.0;
-/// 中文字符显示宽（12.5px 字号下的折行估算）。
-const NAME_CHARS: usize = 13;
+/// 一屏 4 行密集排布（需求方 2026-12-09 定）：按最大化窗口网格可视高 ≈780 逻辑 px 反推。
+const TILE_W: f32 = 96.0;
+const GAP: f32 = 8.0;
+/// 图区下方文字区高（卡名最多两行 + K 费行）。
+const TEXT_H: f32 = 56.0;
 
 #[derive(Clone, Copy, PartialEq, Default)]
 enum CatFilter {
@@ -590,12 +591,13 @@ impl CardsPage {
         let mut clicked: Option<String> = None;
         ScrollArea::vertical().auto_shrink(false).show_rows(
             ui,
-            TILE_W * 585.0 / 416.0 + 40.0 + GAP,
+            TILE_W * 585.0 / 416.0 + TEXT_H + GAP,
             rows,
             |ui, row_range| {
                 ui.spacing_mut().item_spacing = vec2(GAP, GAP);
                 for row in row_range {
-                    ui.horizontal(|ui| {
+                    // 顶对齐（horizontal 默认垂直居中，行内图区/占位高度不同会让列间基准错位）
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::TOP), |ui| {
                         let start = row * cols;
                         let end = (start + cols).min(hits.len());
                         for &idx in &hits[start..end] {
@@ -773,7 +775,7 @@ fn chip(ui: &mut egui::Ui, label: &str) -> egui::Response {
     ui.add(btn)
 }
 
-/// 单张卡瓦片：真卡图（后台加载，未就绪 = 灰底）+ 选中 1px ink 描边 + 下方卡名/K费。返回点击的卡 id。
+/// 单张卡瓦片：真卡图（后台加载，未就绪 = 灰底）+ 选中粗描边 + 左上 ✓ 角标 + 下方卡名/K费。返回点击的卡 id。
 fn tile(
     ui: &mut egui::Ui,
     media: &mut CardMedia,
@@ -795,23 +797,40 @@ fn tile(
         );
     }
     if selected.as_deref() == Some(card.id.as_str()) {
+        // C14：粗黑边框 + 左上角黑底白勾小方块
         painter.rect_stroke(
             rect,
             0.0,
-            Stroke::new(1.5, style::INK),
+            Stroke::new(2.0, style::INK),
             egui::StrokeKind::Inside,
         );
+        let mark = egui::Rect::from_min_size(rect.min, Vec2::splat(14.0));
+        painter.rect_filled(mark, 0.0, style::INK);
+        let c = mark.center();
+        let stroke = Stroke::new(2.0, style::BG);
+        painter.line_segment(
+            [egui::pos2(c.x - 5.0, c.y + 1.0), egui::pos2(c.x - 1.5, c.y + 5.0)],
+            stroke,
+        );
+        painter.line_segment(
+            [egui::pos2(c.x - 1.5, c.y + 5.0), egui::pos2(c.x + 5.5, c.y - 4.5)],
+            stroke,
+        );
     }
+    // 文字画在图区下方，用 ui.painter()（不受图区矩形裁剪）；卡名按像素宽折行（epaint 有 CJK 断点），
+    // 整块居中——单行名与样机一致，两行短行略偏左（样机无两行样式，可接受）。
     let cx = rect.center().x;
-    painter.text(
-        egui::pos2(cx, rect.bottom() + 12.0),
-        Align2::CENTER_CENTER,
-        wrap_chars(&card.name, NAME_CHARS, 1),
-        style::label(),
+    let name_gal =
+        ui.painter()
+            .layout(card.name.clone(), style::label(), style::INK, TILE_W - 8.0);
+    let name_top = rect.bottom() + 6.0;
+    ui.painter().galley(
+        egui::pos2(cx - name_gal.size().x / 2.0, name_top),
+        name_gal.clone(),
         style::INK,
     );
-    painter.text(
-        egui::pos2(cx, rect.bottom() + 26.0),
+    ui.painter().text(
+        egui::pos2(cx, name_top + name_gal.size().y + 9.0),
         Align2::CENTER_CENTER,
         format!(
             "K {}",
@@ -821,7 +840,7 @@ fn tile(
         style::MUTED,
     );
     // 撑满行高（show_rows 行高 = 图区 + 文字区）；0 宽不占水平空间。
-    ui.allocate_exact_size(Vec2::new(0.0, img_h + 40.0), Sense::hover());
+    ui.allocate_exact_size(Vec2::new(0.0, img_h + TEXT_H), Sense::hover());
     resp.clicked().then(|| card.id.clone())
 }
 
@@ -914,14 +933,6 @@ fn rarity_from_label(s: &str) -> Option<Rarity> {
     .into_iter()
     .find(|(_, l)| *l == s)
     .map(|(r, _)| r)
-}
-
-fn wrap_chars(s: &str, per_line: usize, _max_lines: usize) -> String {
-    let mut out: String = s.chars().take(per_line).collect();
-    if s.chars().count() > per_line {
-        out.push('…');
-    }
-    out
 }
 
 fn opt_str(v: Option<u8>) -> String {

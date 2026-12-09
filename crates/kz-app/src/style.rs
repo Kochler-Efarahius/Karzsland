@@ -26,6 +26,54 @@ pub const ON_INK: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
 /// Medium 子集字族名（known-pitfalls #3：加粗走独立字族）。
 pub const MEDIUM: &str = "medium";
 
+// ===== 动效 tokens（docs/90-参考/动效规范_motion.md §2；决策 #45 初版值，T90 实装，微调回写规范） =====
+// T90 只落基建，部分档位 T15 起才被页面使用——逐常量豁免 dead_code。
+/// 缓动函数签名（emath::easing 系列全部匹配）。
+pub type Easing = fn(f32) -> f32;
+
+/// 一档动效 = 进/出的时长与曲线成对（规范 §2 的四行）。
+pub struct Motion {
+    pub open_dur: f32,
+    pub close_dur: f32,
+    pub open_ease: Easing,
+    pub close_ease: Easing,
+}
+
+/// 微 · 即时反馈：120/120ms 线性（悬停、按下、选中、勾选、底色与描边）。
+#[allow(dead_code)]
+pub const MOTION_MICRO: Motion = Motion {
+    open_dur: 0.120,
+    close_dur: 0.120,
+    open_ease: egui::emath::easing::linear,
+    close_ease: egui::emath::easing::linear,
+};
+/// 小 · 常规状态变化：进 180 / 出 120（下拉、状态提示、内容切换、清单行）。
+#[allow(dead_code)]
+pub const MOTION_SMALL: Motion = Motion {
+    open_dur: 0.180,
+    close_dur: 0.120,
+    open_ease: egui::emath::easing::cubic_out,
+    close_ease: egui::emath::easing::cubic_in,
+};
+/// 中 · 布局与浮层：进 300 / 出 180（浮层、面板展开、顶栏收起、页面切换）。
+#[allow(dead_code)]
+pub const MOTION_MID: Motion = Motion {
+    open_dur: 0.300,
+    close_dur: 0.180,
+    open_ease: egui::emath::easing::cubic_out,
+    close_ease: egui::emath::easing::cubic_in,
+};
+/// 焦点 · 放大浮层：进 320 / 出 200（M-07）。
+#[allow(dead_code)]
+pub const MOTION_FOCUS: Motion = Motion {
+    open_dur: 0.320,
+    close_dur: 0.200,
+    open_ease: egui::emath::easing::cubic_out,
+    close_ease: egui::emath::easing::cubic_in,
+};
+/// 小位移上限（规范 §1：动效只动透明度与 ≤8px 小位移）。
+pub const SHIFT_MAX: f32 = 8.0;
+
 /// 12.5px（A.css `--fs-12`）正文。
 pub fn label() -> FontId {
     FontId::new(12.5, FontFamily::Proportional)

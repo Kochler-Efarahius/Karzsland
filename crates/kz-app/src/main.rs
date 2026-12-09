@@ -5,6 +5,7 @@
 
 mod pages;
 mod style;
+mod widgets;
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -144,6 +145,8 @@ impl eframe::App for App {
             println!("首帧（含渲染器初始化）：{:?}", self.start.elapsed());
         }
         self.media.poll();
+        #[cfg(debug_assertions)]
+        widgets::anim_lab::show(ui);
         self.top_bar(ui);
         match self.page {
             Page::Cards => self.cards.show(ui, &self.data, &mut self.media),
