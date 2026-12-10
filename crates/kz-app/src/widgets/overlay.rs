@@ -98,7 +98,7 @@ mod tests {
         let (t, done) = o.progress_at(10.0, 0.32, 0.20);
         assert!((t - 1.0).abs() < 1e-6 && !done, "满时长打开 → t=1 未 done");
         // 关闭半程：t 应落在起点 1.0 与 0.0 之间，且未 done。
-        let mut closing = Overlay {
+        let closing = Overlay {
             closing: Some((10.0, 1.0)),
             ..o
         };

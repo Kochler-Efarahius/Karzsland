@@ -1,7 +1,6 @@
 ---
-状态：✅ 全文已确认（§0–§8：需求方 2026-12-09 技术验收通过；§9 全量补充稿：2026-12-09 复审通过，含 §9.6；决策 #45）
-最后更新：2026-12-09
-上游来源：01-需求/产品文档_product-spec.md（v2.1）+ 决策 #35–#45
+最后核对：2026-12-10
+状态：✅ 全文已确认（§0–§8 技术验收；§9 复审通过，决策 #45）
 ---
 
 # 技术设计 · Karzsland（§0–§8 基线 + §9 全量补充）
@@ -24,13 +23,13 @@
 
 ## 1. 架构与数据流
 
-> §1–§8 写于范围缩小到「卡牌库 + 卡组」时。白板、数据分析、DIY 三块的模块归属、数据表、待验证选型见 **§9**。
+> 白板、数据分析、DIY 三块的模块归属、数据表、待验证选型见 **§9**。
 
 ```mermaid
 flowchart LR
-  subgraph 只读数据["data/ 只读（git 入库）"]
+  subgraph 只读数据["data/ 只读（文本入库；卡图仅本地，决策 #52）"]
     jsonl["官方导出_official/cards.jsonl（1745 卡）"]
-    imgs["卡牌图片_images/（125MB 卡图）"]
+    imgs["卡牌图片_images/（1763 张卡图，仅本地）"]
     hqs["AI索引_ai-index/hqs.json（15 总部）"]
   end
   subgraph 用户数据["用户数据_user/（不入库，决策 #29）"]
@@ -131,7 +130,7 @@ kz-store 定义 `trait OfficialSource`：v1 唯一实现 `LocalFiles`（读 data
 
 | 约定 | 内容 |
 |---|---|
-| 目录结构 | crates 五层职责见 §1 图；S2 执行重命名：kz-server→kz-api、kz-web→kz-app、kz-imaging→kz-media（kz-ffi 已占位） |
+| 目录结构 | crates 职责见 §1 图：kz-core / kz-store / kz-media / kz-api / kz-app / kz-ffi（占位） |
 | 命名 | 代码遵循 rust-skills 规则（类型 CamelCase、函数 snake_case、禁 Service/Manager 空词）；**卡牌 id 保持数据原样（snake_case，外部契约不改编）**；文档名 = 中文名_英文名（决策 #16） |
 | 错误处理 | 库 crate（core/store/media）用 thiserror 定义 KzError 系；应用/接口层用 anyhow + context；API 错误体统一 `{"error":{"code","message"}}`，code 为稳定标识；生产路径禁 unwrap（expect 仅限注释过的不变量） |
 | 状态管理 | egui App 单一结构持有全部状态，**禁全局 static**（api-avoid-statics）；共享 Store 用 `Arc<RwLock<>>`，锁内不做 IO/长计算 |
@@ -146,7 +145,7 @@ kz-store 定义 `trait OfficialSource`：v1 唯一实现 `LocalFiles`（读 data
 | 项 | 选定 | 候选与放弃原因 |
 |---|---|---|
 | GUI 框架 | egui/eframe **0.38** | iced（声明式但画布自由度低）、Slint（DSL 另学）——均无 egui 的 immediate-mode 直接画卡网格的便利 |
-| 渲染后端 | **wgpu（eframe 0.38 默认）** | glow（OpenGL）：仅在驱动异常时作为后备特性启用，一行 feature 切换。依据：eframe 0.38 default 含 wgpu（cargo info 实查） |
+| 渲染后端 | **glow（决策 #54）** | wgpu：已裁除（占产物 39%、首帧慢 3 倍）；决策 #17 的「glow 后备一行可切」口径正式启用 |
 | 中文字体 | **构建期子集 + 运行时兜底** | 全量 TTF（3×20MB 常驻内存，启动慢）放弃；用 fonttools pyftsubset 从「cards.jsonl 全部字符 + ASCII + 常用标点」提取子集（预计 2–4MB/字重，随库提交，OFL 保留许可文件）；运行时再挂系统 msyh.ttc 作最后回退，子集缺字不出现豆腐块 |
 | 用户库 | SQLite（rusqlite 0.43 bundled） | redb/sled（生态小、无 SQL 演进路径）、规范化子表（v1 无跨卡组查询，白背复杂度） |
 | API 框架 | axum 0.8 | actix-web（actor 系心智负担）、裸 hyper（样板代码多） |
@@ -156,7 +155,7 @@ kz-store 定义 `trait OfficialSource`：v1 唯一实现 `LocalFiles`（读 data
 | 卡组码编解码 | kz-core 自研 + golden 测试 | 找现成库（KARDS 私有格式，无现成品）；外部契约样例「宇 宙 苏」锁往返 |
 | 移动端 FFI | uniffi（v2 启用） | 手写 unsafe extern（rust-skills unsafe 纪律成本高，uniffi 生成绑定免手写） |
 
-> 全量范围新增的选型（拖拽、无限画布、1000×1404 渲染、图表、zip、文件对话框、剪贴板、后台计算）**尚未拍板**：候选、倾向、验证任务见 §9.3。验证通过后补进本表并记 decisions.md。
+> 全量范围新增的选型：rfd 与 zip 已获批准（决策 #46）；拖拽、无限画布、1000×1404 渲染、图表、剪贴板、后台计算的候选、倾向、验证任务见 §9.3。验证通过后补进本表并记 decisions.md。
 
 ## 5. 关键取舍与三大返工风险（加固版，2026-12-09）
 
@@ -174,7 +173,7 @@ kz-store 定义 `trait OfficialSource`：v1 唯一实现 `LocalFiles`（读 data
 | 技术 | 它负责什么 | 你需要盯哪几个文件 |
 |---|---|---|
 | egui / eframe | 全部界面绘制与交互（immediate mode，每帧重绘） | `crates/kz-app/src/style.rs`（设计 tokens 唯一落点）、`kz-app/src/pages/` |
-| wgpu | GPU 渲染后端（显存/驱动兼容） | 基本不用盯；驱动异常时 `kz-app/Cargo.toml` 的 feature 切 glow |
+| glow | GPU 渲染后端（决策 #54） | 基本不用盯 |
 | uniffi | v2 时生成 Kotlin/Swift 绑定 | `crates/kz-ffi/src/`（现在只有占位文档） |
 | utoipa | 从代码生成 API 契约页 | `crates/kz-api/src/routes/` 的宏注解 |
 | 无限画布 / 图表 / 1000×1404 渲染 | 白板、分析图表、DIY 出图 | 尚未选型，见 §9.3；验证任务 T53 / T66 / T74 |
@@ -216,7 +215,7 @@ kz-store 定义 `trait OfficialSource`：v1 唯一实现 `LocalFiles`（读 data
 | DIY | 模型、发号算法 | diy_* 表、缩略图文件 | 1000×1404 合成渲染 | 编辑器三栏 |
 | 设置 / 备份 | 设置键定义、默认值、校验 | settings 表、备份与恢复 | — | 设置页 |
 
-需要改的一条依赖：**kz-api 要能调 kz-media**（导出卡组图片、白板 PNG）。现在是 `kz-api → {core, store}`，改为 `kz-api → {core, store, media}`，仍是单向。
+依赖方向要点：**kz-api 可调 kz-media**（导出卡组图片、白板 PNG），即 `kz-api → {core, store, media}`，仍是单向。
 
 ### 9.2 用户库全量表结构（已确认；表比 #19 的「三表」多，聚合内部用 JSON 列整存的原则不变）
 
@@ -252,7 +251,7 @@ diy_nations / diy_keywords 是否单独建表，在 M9 设计时定。
 | 后台计算 | std 线程 + 通道；rayon | 单工作线程 | T70 | rayon |
 | PNG 合成（白板 / 卡组图） | image（已有） | — | — | — |
 
-rfd 与 zip 是新增依赖，T40 验证后先报需求方批准，再进 Cargo.toml。
+rfd 与 zip 已获批准（决策 #46）；T40 验证后记录体积数据，写进 Cargo.toml。
 
 ### 9.4 接口分册（随里程碑生成，不复刻旧 URL）
 
@@ -272,7 +271,7 @@ rfd 与 zip 是新增依赖，T40 验证后先报需求方批准，再进 Cargo.
 ### 9.5 新增风险
 
 1. **三块没有 egui 先例的能力**：无限画布、1000×1404 渲染、图表。各自先做可行性验证，通过才排实现。
-2. **内存**：release 实测 303MB，目标 100MB。全量字体是主因之一，T08 子集后复测；仍超标按 §0 红线升级需求方。白板图片与 DIY 素材进来后预算更紧。
+2. **内存**：release 实测 303MB（glow 前口径；glow 后待 T23 复测），目标 100MB。全量字体是主因之一，T08 子集后复测；仍超标按 §0 红线升级需求方。白板图片与 DIY 素材进来后预算更紧。
 3. **样机只有默认态**：弹窗与空错态没有图，靠「开工前出图确认」兜底（`设计对照_方案A.md` 末节）。
 4. **DIY 素材许可**：卡框与部分字体来自 APK 逆向（D-DAY、方正楷体、Franklin Gothic），能否随程序分发要需求方定（T72）。
 5. **范围扩大后的工期**：79 个新任务，按里程碑交付，每个里程碑结束都有一页能用的界面。
