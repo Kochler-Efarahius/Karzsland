@@ -9,5 +9,7 @@ workspace = true
 
 [dependencies]
 egui = "0.38"
-image = "0.25"
-zip = "9.9.0"
+# 只用 JPEG（卡图源）+ PNG（国家图标/取证编码）：EXR/HDR/TIFF/WebP 等默认编解码器全部砍掉（决策 #25 体积小）
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+# 缓存条目恒为 Stored（无压缩），全部压缩后端（deflate/zstd/bzip2）砍掉
+zip = { version = "9.9.0", default-features = false }

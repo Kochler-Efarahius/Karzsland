@@ -12,7 +12,9 @@ name = "karzsland"
 path = "src/main.rs"
 
 [dependencies]
-eframe = "0.38"
+# glow 渲染器（决策 #54）：砍 wgpu 栈 —— 实测 exe 17.88→10.93MB、首帧（含渲染器初始化）816→268ms；
+# accesskit/clipboard/default_fonts 保留。观感差异由需求方实机过目验收。
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow"] }
 egui = "0.38"
 anyhow = "1"
 kz-core = { path = "../kz-core" }
