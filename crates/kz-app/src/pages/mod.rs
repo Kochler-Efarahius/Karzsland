@@ -2,12 +2,15 @@
 //! main.rs 只做启动与顶层布局；新增页面改这里，不动外壳。
 
 pub mod cards;
+pub mod home;
 
 use crate::style;
 
-/// 六个页面（X1 导航顺序 = 决策 #35 的复刻范围；卡组域等后续里程碑逐个实现）。
+/// 页面（X1 导航顺序 = 决策 #35 的复刻范围；卡组域等后续里程碑逐个实现）。
+/// **Home 不在 [`Page::ALL`] 导航表里**——首页只出不进（决策 #56），顶栏 6 导航仍指功能页。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
+    Home,
     Cards,
     Decks,
     Board,
@@ -17,7 +20,7 @@ pub enum Page {
 }
 
 impl Page {
-    /// 顶栏导航顺序（X1：卡牌库 / 卡组库 / 测评白板 / 数据分析 / DIY 编辑器 / 设置）。
+    /// 顶栏导航顺序（X1：卡牌库 / 卡组库 / 测评白板 / 数据分析 / DIY 编辑器 / 设置；无 Home）。
     pub const ALL: [Page; 6] = [
         Self::Cards,
         Self::Decks,
@@ -29,6 +32,7 @@ impl Page {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Home => "首页",
             Self::Cards => "卡牌库",
             Self::Decks => "卡组库",
             Self::Board => "测评白板",
@@ -38,9 +42,36 @@ impl Page {
         }
     }
 
+    /// 持久化键（state.json / dev-shot tag 共用；刻意与显示名解耦，改名不破存档）。
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Home => "home",
+            Self::Cards => "cards",
+            Self::Decks => "decks",
+            Self::Board => "board",
+            Self::Analysis => "analysis",
+            Self::Diy => "diy",
+            Self::Settings => "settings",
+        }
+    }
+
+    /// 由持久化键还原；未知键（旧版存档 / 手改坏值）返回 None，调用方回默认页。
+    pub fn from_key(key: &str) -> Option<Self> {
+        Some(match key {
+            "home" => Self::Home,
+            "cards" => Self::Cards,
+            "decks" => Self::Decks,
+            "board" => Self::Board,
+            "analysis" => Self::Analysis,
+            "diy" => Self::Diy,
+            "settings" => Self::Settings,
+            _ => return None,
+        })
+    }
+
     /// 已实现页（其余进「建设中」空态，不崩——T15 步骤 3；卡组库/设置在 T24/T26 实现后加回）。
     pub fn implemented(self) -> bool {
-        matches!(self, Self::Cards)
+        matches!(self, Self::Home | Self::Cards)
     }
 }
 
@@ -62,6 +93,14 @@ impl Default for Route {
 }
 
 impl Route {
+    /// 以指定页起步（T22：启动落点 = 上次退出页，决策 #56；`switched_at = 0` 满透明度）。
+    pub fn starting_at(page: Page) -> Self {
+        Self {
+            current: page,
+            switched_at: 0.0,
+        }
+    }
+
     /// 切页并记录时刻（M-01 淡入从这一刻起算）；切到当前页是空操作。
     pub fn switch_to(&mut self, page: Page, now: f64) {
         if page != self.current {

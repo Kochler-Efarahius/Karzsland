@@ -1836,6 +1836,7 @@ dependencies = [
  "kz-core",
  "kz-media",
  "raw-window-handle",
+ "serde",
  "serde_json",
 ]
 

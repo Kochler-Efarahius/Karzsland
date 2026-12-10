@@ -24,10 +24,27 @@ use kz_media::CardMedia;
 // 侧栏宽度 = style::SIDE_FILTER_W（左 253）/ style::SIDE_DETAIL_W（右 340）——决策 #49，
 // 左右不再共用一个常量（T19 返工二曾并为单一 SIDE_W=244，与样机 .side.detail 340 冲突）。
 const GAP: f32 = 8.0;
-/// 卡图原始比例（416×585）。
-const IMG_RATIO: f32 = 585.0 / 416.0;
+/// 卡图原始比例（416×585）。首页卡牌墙（T22 四层背景，2026-12-11 返工）复用。
+pub const IMG_RATIO: f32 = 585.0 / 416.0;
 /// 露出行可见高度占整卡高的比例（第 n+1 行顶部露出 + 渐变——需求方 2026-12-10）。
 const PEEK_FRACTION: f32 = 0.3;
+
+/// 网格布局解（行数优先口径，`grid_view` 与首页卡牌墙共用——需求方 2026-12-11
+/// 拍板「墙卡尺寸 = 卡牌库行数 6、全屏、无右侧边框时的绝对卡牌像素大小」，
+/// 复用同一公式 = 改网格布局墙自动跟随，不写死像素）：返回 (瓦片宽, 列数)。
+/// ①瓦片宽按「可视高 ÷ (n + 露出比)」估；②列数 = 宽度装得下的整数列 + 1，
+/// 瓦片收窄到正好铺满（最右列贴边）；③收窄后 n 行放不下（极端窗口）加一列重算。
+pub fn grid_layout(budget_h: f32, avail_w: f32, rows: f32) -> (f32, usize) {
+    let target_w = ((budget_h / (rows + PEEK_FRACTION)) - GAP) / IMG_RATIO;
+    let mut cols = (((avail_w + GAP) / (target_w + GAP)).floor().max(1.0) as usize) + 1;
+    loop {
+        let tile_w = ((avail_w - (cols as f32 + 1.0) * GAP) / cols as f32).max(40.0);
+        if cols >= 60 || rows * (tile_w * IMG_RATIO + GAP) + GAP <= budget_h {
+            return (tile_w, cols);
+        }
+        cols += 1;
+    }
+}
 
 /// ===== 列表视图参数（T17；样式口径 = 旧库 live.css 中性表：列距 10、缩略图 26×37）=====
 const LIST_ROW_PAD_H: f32 = 10.0;
@@ -297,6 +314,12 @@ impl CardsPage {
     /// 视图切换（T95 测试驱动入口，语义同 set_mode）。
     pub fn set_view(&mut self, view: CardView) {
         self.view = view;
+    }
+
+    /// 当前选中卡 id（T22-① 动态列机制先行：App 层轮询写 state.recents——
+    /// CardsPage 不反向依赖 App 状态，只暴露只读访问器）。
+    pub fn selected_id(&self) -> Option<&str> {
+        self.selected.as_deref()
     }
 
     /// 顶栏收起态计数后缀（X4「N 张 · 官方」），跟随当前模式。
@@ -1249,23 +1272,12 @@ impl CardsPage {
         entries: &[CardEntry<'_>],
         hits: &[usize],
     ) {
-        // 页面行数（需求方 2026-12-10）：n = 完全可读行数。
-        // ①瓦片宽按「可视高 ÷ (n + 露出比)」估；②列数 = 宽度装得下的整数列 + 1，瓦片收窄到正好
-        // 铺满——最右列右缘与最左列左缘同样贴边（消除右侧空白）；③末行下第 n+1 行顶部露出并渐变淡出。
-        // 若收窄后 n 行放不下（极端窗口），加一列重算，直到 n 行必可完全可读。
+        // 页面行数（需求方 2026-12-10）：n = 完全可读行数。尺寸公式 = grid_layout
+        // （与首页卡牌墙共用，函数注释有完整口径）。
         let rows_n = self.rows.clamp(1, 6) as f32;
         let budget_h = ui.available_height();
         let avail_w = ui.available_width();
-        let target_w = ((budget_h / (rows_n + PEEK_FRACTION)) - GAP) / IMG_RATIO;
-        let mut cols = (((avail_w + GAP) / (target_w + GAP)).floor().max(1.0) as usize) + 1;
-        let mut tile_w;
-        loop {
-            tile_w = ((avail_w - (cols as f32 + 1.0) * GAP) / cols as f32).max(40.0);
-            if cols >= 60 || rows_n * (tile_w * IMG_RATIO + GAP) + GAP <= budget_h {
-                break;
-            }
-            cols += 1;
-        }
+        let (tile_w, cols) = grid_layout(budget_h, avail_w, rows_n);
         let row_h = tile_w * IMG_RATIO + GAP;
         let total_rows = hits.len().div_ceil(cols);
 

@@ -4,6 +4,7 @@
 
 pub mod app;
 pub mod pages;
+pub mod state;
 pub mod style;
 pub mod widgets;
 

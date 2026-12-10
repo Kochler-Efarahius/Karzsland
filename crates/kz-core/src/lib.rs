@@ -13,6 +13,7 @@ pub mod filter;
 pub mod index;
 pub mod loader;
 pub mod model;
+pub mod random;
 
 pub use error::KzError;
 pub use filter::{
@@ -26,6 +27,7 @@ pub use loader::{
     load_hq_placeholders_from_reader, load_official_from_reader, load_relations_from_reader,
 };
 pub use model::{Card, Category, Hq, Nation, Rarity, Relation};
+pub use random::{random_buildable_card, random_buildable_sample, Rng};
 
 /// T18：DIY 卡模型 + 统一「卡片视图」（M9 前只有模型，无数据源）。
 pub use diy::{CardEntry, DiyCard};

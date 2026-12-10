@@ -9,11 +9,11 @@ use anyhow::Context;
 use eframe::egui;
 use kz_core::{
     load_hq_placeholders_from_reader, load_official_from_reader, load_relations_from_reader,
-    DiyCard, OfficialData,
+    random_buildable_card, random_buildable_sample, DiyCard, OfficialData, Rng,
 };
 use kz_media::CardMedia;
 
-use crate::{pages, style, widgets};
+use crate::{pages, state, style, widgets};
 
 // T94 取证通道引用（调用点在同名 cfg 块内）。
 #[cfg(all(debug_assertions, feature = "dev-shot"))]
@@ -33,6 +33,30 @@ pub fn icon_dir() -> PathBuf {
         Some(dir) => PathBuf::from(dir),
         None => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/nations"),
     }
+}
+
+/// 首页宣传截图目录（T22-②）：crate 内 assets/home-shots（入库资产，决策 #56④
+/// 拍板；打包落位随 T23/M11 与 icon_dir 同步定）。
+pub fn home_shots_dir() -> PathBuf {
+    match std::env::var_os("KARZS_SHOT_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/home-shots"),
+    }
+}
+
+/// 数据条版本号（T22-③）：counts.json 的 official_version（数据侧维护，更新数据
+/// 自动跟随——不写死日期）；读失败 → 「—」（防御，不因此崩）。
+fn official_version() -> String {
+    let path = data_root().join("AI索引_ai-index/counts.json");
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|v| {
+            v.get("official_version")
+                .and_then(|x| x.as_str())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "—".into())
 }
 
 /// 官方数据加载：KARZS_DATA_DIR → 默认仓库旁 data/（S5 打包后 = exe 旁）。
@@ -123,6 +147,21 @@ pub struct App {
     pub icon_dir: PathBuf,
     pub route: pages::Route,
     pub cards: pages::cards::CardsPage,
+    /// 首页（T22，决策 #56 三屏宣传画面；本轮骨架，三屏随 T22-②③ 填充）。
+    pub home: pages::home::HomePage,
+    /// 首页宣传截图目录（T22-②）：字段化供快照测试指空路径（占位灰底确定性，坑 #35 同款）。
+    pub shots_dir: PathBuf,
+    /// 持久化应用状态（T22-①，决策 #56⑤）：启动落点 / 各页位置 / 动态列对象名；
+    /// 内存内随时更新，落盘在 on_exit（state.rs：体验加速器，坏档回默认）。
+    pub state: state::AppState,
+    /// 今日一卡（T22 第三屏，#56：每次启动随机一张可构筑官方卡；kz-core
+    /// random_buildable_card + 系统时间种子）。测试确定性：直接覆盖本 pub 字段。
+    pub today_card: Option<String>,
+    /// 卡牌墙随机卡池（T22 四层背景，2026-12-11 返工）：构造时 random_buildable_sample
+    /// 抽好固定序（同种子派生——两次启动墙不同）。测试确定性：直接覆盖本 pub 字段。
+    pub wall_cards: Vec<String>,
+    /// 数据条版本号（T22-③，counts.json official_version；构造读一次）。
+    pub official_version: String,
     pub media: CardMedia,
     pub top_bar: widgets::top_bar::TopBar,
     pub toast: widgets::toast::ToastHost,
@@ -140,19 +179,23 @@ pub struct App {
 
 /// bin 与 kittest harness 共用的构造入口（T95）。
 /// `with_preheat`：bin = true（启动屏全量预热）；测试 = false（headless 直接进主界面）。
+/// bin 侧读真实 state.json（T22 启动落点）；测试走 [`build_app_with`] 手造状态。
 pub fn build_app(cc: &eframe::CreationContext<'_>, data: OfficialData, with_preheat: bool) -> App {
-    build_app_with(cc, data, with_preheat, None)
+    let st = state::AppState::load(&state::AppState::state_path());
+    build_app_with(cc, data, with_preheat, None, st)
 }
 
 /// 构造入口带卡图目录替换（T95）：`media_img_dir = Some(空路径)` 时瓦片全灰底——
 /// 卡图纹理异步加载在 headless 下时序不定（worker 池不受 kittest 等待机制管辖），
 /// 快照基线会抖动；灰底 = kz-media failed 集既有机制（缺图不重试不崩溃），快照
 /// 由此定格为确定性布局骨架。bin 恒传 None（真卡图）。
+/// T22-① 起第 5 参 `state`：调用方加载好传入（bin 读盘 / 测试手造——测试不碰真档）。
 pub fn build_app_with(
     cc: &eframe::CreationContext<'_>,
     data: OfficialData,
     with_preheat: bool,
     media_img_dir: Option<PathBuf>,
+    state: state::AppState,
 ) -> App {
     let img_dir = media_img_dir
         .clone()
@@ -166,8 +209,45 @@ pub fn build_app_with(
             .unwrap_or_else(|_| data_root().join("../用户数据_user/cache/thumbs.zip")),
     };
     style::install(&cc.egui_ctx, dev_fonts());
-    let media = CardMedia::new(cc.egui_ctx.clone(), img_dir, thumbs_zip.clone());
+    let media = CardMedia::new(cc.egui_ctx.clone(), img_dir.clone(), thumbs_zip.clone());
     let cards = pages::cards::CardsPage::new(&data);
+    // 启动落点（决策 #56）：上次退出页；首次运行 / 键失效 → Home（新默认落点页）。
+    let landing = state
+        .last_page
+        .as_deref()
+        .and_then(pages::Page::from_key)
+        .unwrap_or(pages::Page::Home);
+    // 今日一卡（#56：每次启动随机一张可构筑官方卡；时间种子在启动方——kz-core
+    // 纯结构不碰时钟）。空数据集 → None（防御；1745 卡实际不发生）。
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let today_card = random_buildable_card(&data, &mut Rng::new(seed)).map(|c| c.id.clone());
+    // 卡牌墙池（2026-12-11 返工）：同一时间种子派生（旋转 32 位防同序——洗牌路径
+    // 与今日一卡错开），WALL_POOL 张不重复可构筑卡；墙格循环取用。
+    let wall_cards = random_buildable_sample(
+        &data,
+        &mut Rng::new(seed.rotate_left(32)),
+        pages::home::WALL_POOL,
+    )
+    .into_iter()
+    .map(|c| c.id.clone())
+    .collect();
+    let official_version = official_version();
+    // 第二屏中图所属页（决策 #56）：上次会话最后所在功能页；无 → 默认 Cards（第 0 项）。
+    let center_idx = state
+        .last_function_page
+        .as_deref()
+        .and_then(pages::Page::from_key)
+        .and_then(|p| pages::Page::ALL.iter().position(|&x| x == p))
+        .unwrap_or(0);
+    // bin 启动播 M-19 入场（首页**首帧**才设钟——entrance_pending；构造时刻早于
+    // 预热完成数秒，直接设 entered_at 会让动效从未播放，用户实测定位 2026-12-11）。
+    // 测试走 build_app_with 恒 false = 终态，快照确定性不随时钟漂移。
+    let mut home = pages::home::HomePage::new();
+    home.center_idx = center_idx;
+    home.entrance_pending = with_preheat;
     // 全量预热（启动屏显示进度，完成前不进主界面——需求方 2026-12-09 建议）；
     // 缓存已建全时预热秒过，跳过启动屏。测试构造不预热（见上）。
     let preheat_total = data.cards.len();
@@ -188,8 +268,14 @@ pub fn build_app_with(
         // DIY 数据源（T18 步骤 2）：M9 前为空列表，卡牌库按模式与官方数据合成。
         diy: Vec::new(),
         icon_dir: icon_dir(),
-        route: pages::Route::default(),
+        route: pages::Route::starting_at(landing),
         cards,
+        home,
+        shots_dir: home_shots_dir(),
+        state,
+        today_card,
+        wall_cards,
+        official_version,
         media,
         top_bar: widgets::top_bar::TopBar::new(),
         toast: widgets::toast::ToastHost::new(),
@@ -220,9 +306,15 @@ impl eframe::App for App {
                 .send_viewport_cmd(egui::ViewportCommand::Visible(true));
             // 决策 #55④：初始窗高钳到屏幕逻辑高内（本机屏 864 逻辑 < 默认 900，底缘出屏
             // 是第四十轮返工定位的实机缺陷）。像素高 / 缩放 = 逻辑高；无缩放信息时不钳。
-            let (px_h, ppp) = ui
-                .ctx()
-                .input(|i| (screen_px_height(), i.viewport().native_pixels_per_point));
+            // 钳制保留**当前宽**（只钳高）——写死 1440 会覆盖测试 harness 的窄窗
+            //（T97 缩窗快照三档全变 1440 实证）。
+            let (px_h, ppp, cur_w) = ui.ctx().input(|i| {
+                (
+                    screen_px_height(),
+                    i.viewport().native_pixels_per_point,
+                    i.raw.screen_rect.map(|r| r.width()).unwrap_or(1440.0),
+                )
+            });
             if let (Some(px_h), Some(ppp)) = (px_h, ppp) {
                 let logical = px_h as f32 / ppp;
                 let max_h = logical - 40.0; // 任务栏 + 边缘余量
@@ -232,7 +324,7 @@ impl eframe::App for App {
                         "[kz] 窗口初始高钳制：900 → {h:.0}（屏 {px_h}px / ppp {ppp} = {logical:.0} 逻辑，#55④）"
                     );
                     ui.ctx()
-                        .send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(1440.0, h)));
+                        .send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(cur_w, h)));
                 }
             }
         }
@@ -288,6 +380,25 @@ impl eframe::App for App {
             .find(|h| h.action == widgets::hotkeys::Action::FocusSearch)
             .map(|h| format!("CTRL {}", format!("{:?}", h.key).to_uppercase()))
             .unwrap_or_default();
+        // 配色随屏区反相（决策 #56②）：首页第一屏白（scroll=0 → NORMAL），滚入
+        // 黑屏区渐变到纯黑（#61 = 不透明）；第二→第三屏再渐变到墙观感色（#61 衔接
+        // 动效——墙顶升到顶栏底缘同刻完成，分界消失）；功能页恒方案 A。
+        let bar_colors = if self.route.current == pages::Page::Home {
+            // 整窗高（此刻顶栏 Panel 尚未消费空间）− 顶栏 = 首页视口高。
+            let view_h = (ui.max_rect().height() - widgets::top_bar::BAR_H_EXPANDED).max(1.0);
+            let inv = widgets::top_bar::BarColors::lerp(
+                &widgets::top_bar::BarColors::NORMAL,
+                &widgets::top_bar::BarColors::INVERTED,
+                pages::home::topbar_t(self.home.scroll, view_h),
+            );
+            widgets::top_bar::BarColors::lerp(
+                &inv,
+                &widgets::top_bar::BarColors::WALL,
+                pages::home::topbar_wall_t(self.home.scroll, view_h),
+            )
+        } else {
+            widgets::top_bar::BarColors::NORMAL
+        };
         let out = self.top_bar.show(
             ui,
             &self.route,
@@ -296,6 +407,7 @@ impl eframe::App for App {
             &self.data,
             &mut self.media,
             &hint,
+            &bar_colors,
         );
         if let Some(page) = out.page {
             self.route.switch_to(page, ctx.time());
@@ -359,6 +471,26 @@ impl eframe::App for App {
                                 egui::pos2(0.0, 0.0),
                             ));
                             self.dev_shot_pending = Some(name.to_owned());
+                        } else if let Some(name) = tag.strip_prefix("route:") {
+                            // T22-① 资产取证：切页再拍（KARZS_DEV_SHOT=route:<Page::key>），
+                            // 40→70 帧间隔 500ms 足够 M-01 淡入完成。窗口归位左上同 bottom:
+                            // 先例——连续拍摄窗口位置层叠漂移，会把后面的窗口残影拍进来
+                            //（decks 首拍实証），归位后六张位置一致、按 meta.json 客户区裁剪。
+                            if let Some(p) = pages::Page::from_key(name) {
+                                self.route.switch_to(p, ctx.time());
+                            }
+                            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(
+                                egui::pos2(0.0, 0.0),
+                            ));
+                            self.dev_shot_pending = Some(name.to_owned());
+                        } else if let Some(y) = tag.strip_prefix("home:") {
+                            // T22-②：首页带滚动拍（KARZS_DEV_SHOT=home:<y>；868 = 第二屏）。
+                            self.route.switch_to(pages::Page::Home, ctx.time());
+                            self.home.scroll = y.parse::<f32>().unwrap_or(0.0);
+                            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(
+                                egui::pos2(0.0, 0.0),
+                            ));
+                            self.dev_shot_pending = Some(y.to_owned());
                         }
                     }
                 }
@@ -432,6 +564,52 @@ impl eframe::App for App {
                 if let Some((kind, msg)) = self.cards.notice.take() {
                     self.toast.show(&ctx, kind, msg);
                 }
+                // 动态列机制先行（决策 #56，数据随 M3+ 齐全）：卡牌库「上一次查看的卡」
+                // → state.recents（内存随时更新，落盘在 on_exit）。
+                if let Some(id) = self.cards.selected_id() {
+                    if let Some(&idx) = self.data.by_id.get(id) {
+                        let name = self.data.cards[idx].name.clone();
+                        let entry = self.state.recents.entry("cards".to_owned()).or_insert_with(
+                            || state::RecentEntry {
+                                object: None,
+                                kind: "卡".to_owned(),
+                            },
+                        );
+                        if entry.object.as_deref() != Some(name.as_str()) {
+                            entry.object = Some(name);
+                        }
+                    }
+                }
+            } else if self.route.current == pages::Page::Home {
+                // T22-②③：一二三屏+页底（hero M-19 + 轮播 + 今日一卡 + 页底三列）。
+                let shots_dir = self.shots_dir.clone();
+                let deps = pages::home::HomeDeps {
+                    media: &mut self.media,
+                    shots_dir: &shots_dir,
+                    data: &self.data,
+                    today_card: self.today_card.as_deref(),
+                    official_version: &self.official_version,
+                    recents: &self.state.recents,
+                    wall_cards: &self.wall_cards,
+                };
+                self.home.show(ui, deps);
+                // 点中图/功能列 → 跳页（同 cards.rs requested_page 通道）。
+                if let Some(p) = self.home.requested_page.take() {
+                    self.route.switch_to(p, ctx.time());
+                }
+                // 点今日一卡 = 「查看」（product-spec 9）：跳卡牌库并选中（加入卡组/
+                // 送入白板随 M3/M7 接入）。
+                if let Some(id) = self.home.requested_card.take() {
+                    self.route.switch_to(pages::Page::Cards, ctx.time());
+                    self.cards.jump_to("", &id);
+                }
+                // 更多列外链：用户点击才开系统浏览器（决策 #56；#21 = 不监听端口，
+                // 与显式外开不冲突）。start 首参数 = 窗口标题占位（URL 带参数时必须）。
+                if let Some(url) = self.home.open_url.take() {
+                    let _ = std::process::Command::new("cmd")
+                        .args(["/C", "start", "", &url])
+                        .spawn();
+                }
             }
         } else {
             self.route.show_placeholder(ui);
@@ -439,6 +617,20 @@ impl eframe::App for App {
 
         // 状态提示画在页面之上（M-03）。
         self.toast.draw(&ctx);
+    }
+
+    /// 退出落盘（T22-①，决策 #56⑤：上次退出页 / 各页最后位置 / 动态列对象名）。
+    /// state.json 是体验加速器（state.rs 模块注释）：写失败只打日志，绝不阻断退出。
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.state.last_page = Some(self.route.current.key().to_owned());
+        // 第二屏轮播中图所属页（#56）= 上次会话最后所在的功能页；整会话未离开首页 → 维持旧值。
+        if let Some(p) = pages::Page::ALL.iter().find(|p| **p == self.route.current) {
+            self.state.last_function_page = Some(p.key().to_owned());
+        }
+        let path = state::AppState::state_path();
+        if let Err(e) = self.state.save(&path) {
+            eprintln!("[kz] state.json 落盘失败（不影响退出）: {e}");
+        }
     }
 }
 

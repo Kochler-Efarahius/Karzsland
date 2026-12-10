@@ -20,6 +20,9 @@ use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 /// 内存 FIFO 缓存上限。
 const CACHE_MAX: usize = 160;
 
+/// blurw:* 高斯模糊 sigma（首页卡牌墙模糊层，#60；半尺寸像素）。
+const BLUR_SIGMA: f32 = 2.5;
+
 /// zip 条目压缩方法：Stored——JPEG 已压缩，二次压缩白费 CPU。
 fn zip_options() -> SimpleFileOptions {
     SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)
@@ -85,10 +88,25 @@ impl CardMedia {
         let (icon_tx, icon_rx_job) = channel::<(String, PathBuf)>();
         std::thread::spawn(move || {
             while let Ok((key, path)) = icon_rx_job.recv() {
+                // key 前缀承载语义（"full:" 先例）：homeg:* = 首页宣传侧图（T22）落灰度
+                //（草图 grayscale(1) 口径）；home:* 同文件彩色版供中图；blurw:* =
+                // 首页卡牌墙高斯模糊版（#60：半尺寸+高斯——真模糊替代重影）。
+                let grayscale = key.starts_with("homeg:");
+                let blur = key.starts_with("blurw:");
                 let tex = image::open(&path)
                     .map_err(|e| eprintln!("[kz-media] 图标解码失败 {key}: {e}"))
                     .ok()
                     .map(|img| {
+                        let img = if grayscale { img.grayscale() } else { img };
+                        // blurw:*：先半尺寸到瓦片同口径（208×293）再高斯——与墙卡显示尺寸一致。
+                        let img = if blur {
+                            let w = (img.width() / 2).max(1);
+                            let h = (img.height() / 2).max(1);
+                            let half = img.resize_exact(w, h, image::imageops::FilterType::Triangle);
+                            image::DynamicImage::from(image::imageops::blur(&half, BLUR_SIGMA))
+                        } else {
+                            img
+                        };
                         let color = egui::ColorImage::from_rgba_unmultiplied(
                             [img.width() as usize, img.height() as usize],
                             img.to_rgba8().as_raw(),
