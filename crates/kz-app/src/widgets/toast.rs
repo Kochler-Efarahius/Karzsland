@@ -41,7 +41,9 @@ impl ToastHost {
 
     /// App::ui 每帧调用（画在顶栏之后、页面之上）。
     pub fn draw(&mut self, ctx: &Context) {
-        let Some((kind, text, born)) = &self.current else { return };
+        let Some((kind, text, born)) = &self.current else {
+            return;
+        };
         const HOLD: f64 = 3.4;
         let elapsed = (ctx.time() - *born) as f32;
         let visible = (elapsed as f64) < HOLD;
@@ -75,7 +77,11 @@ impl ToastHost {
             Kind::Error => (style::INK, style::ON_INK, false, true),
         };
         let label = format!("{} {text}", kind.glyph());
-        let font = if strong { style::label_strong() } else { style::label() };
+        let font = if strong {
+            style::label_strong()
+        } else {
+            style::label()
+        };
         // 尺寸自算（Area 无内容时 ui.max_rect 为空 rect，rect_filled 会画不出来——T15 实测）。
         let screen = ctx.content_rect();
         let rect = egui::Rect::from_center_size(
@@ -96,7 +102,13 @@ impl ToastHost {
                         egui::StrokeKind::Middle,
                     );
                 }
-                painter.text(rect.center(), Align2::CENTER_CENTER, label, font, anim::fade(fg, alpha));
+                painter.text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    label,
+                    font,
+                    anim::fade(fg, alpha),
+                );
             });
     }
 }

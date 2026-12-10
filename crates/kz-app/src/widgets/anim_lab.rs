@@ -36,10 +36,16 @@ pub fn show(ui: &mut egui::Ui) {
         // 1. 透明度 · 微档 120ms 线性（M-04 底色/描边过渡的底座）
         ui.heading("1 透明度 · 微 120ms 线性");
         let on1 = switch(ui, "lab_alpha_on");
-        let t1 = anim::toggle(ui.ctx(), Id::unique("lab_alpha_t"), on1, style::MOTION_MICRO);
+        let t1 = anim::toggle(
+            ui.ctx(),
+            Id::unique("lab_alpha_t"),
+            on1,
+            style::MOTION_MICRO,
+        );
         ui.monospace(format!("t = {t1:.3}"));
         let (rect, _) = ui.allocate_exact_size(egui::vec2(220.0, 24.0), egui::Sense::hover());
-        ui.painter().rect_filled(rect, 0.0, anim::fade(style::INK, t1));
+        ui.painter()
+            .rect_filled(rect, 0.0, anim::fade(style::INK, t1));
 
         // 2. 小位移 · 中档 300/180 进 cubic_out 出 cubic_in（M-06 面板淡入上移）
         ui.heading("2 小位移 · 中 300/180ms");
@@ -52,7 +58,8 @@ pub fn show(ui: &mut egui::Ui) {
             rect.min + egui::vec2(0.0, y2),
             egui::vec2(rect.width(), 16.0),
         );
-        ui.painter().rect_filled(bar, 0.0, anim::fade(style::INK, t2));
+        ui.painter()
+            .rect_filled(bar, 0.0, anim::fade(style::INK, t2));
 
         // 3. 矩形插值 · 焦点档 320/200（M-07 放大浮层从瓦片长大的底座）
         ui.heading("3 矩形插值 · 焦点 320/200ms");
@@ -62,8 +69,11 @@ pub fn show(ui: &mut egui::Ui) {
         let (area, _) = ui.allocate_exact_size(egui::vec2(220.0, 64.0), egui::Sense::hover());
         let small = egui::Rect::from_center_size(area.left_center(), egui::vec2(24.0, 32.0));
         let big = egui::Rect::from_center_size(area.center(), egui::vec2(72.0, 56.0));
-        ui.painter()
-            .rect_filled(anim::lerp_rect(small, big, t3), 0.0, anim::fade(style::INK, t3.max(0.15)));
+        ui.painter().rect_filled(
+            anim::lerp_rect(small, big, t3),
+            0.0,
+            anim::fade(style::INK, t3.max(0.15)),
+        );
 
         ui.separator();
         ui.label("对照：90-参考/动效规范_motion.md §2（进 cubic_out / 出 cubic_in / 微线性）");
@@ -75,10 +85,7 @@ fn switch(ui: &mut egui::Ui, key: &str) -> bool {
     let id = Id::unique(key);
     let ctx = ui.ctx().clone();
     let mut on = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(id, || false));
-    if ui
-        .button(if on { "关" } else { "开" })
-        .clicked()
-    {
+    if ui.button(if on { "关" } else { "开" }).clicked() {
         on = !on;
         ctx.data_mut(|d| d.insert_temp(id, on));
     }

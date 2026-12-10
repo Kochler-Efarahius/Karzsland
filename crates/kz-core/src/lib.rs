@@ -7,14 +7,25 @@
 //! ≠ 主国、同名铁4铜3银2金1、盟国 ≤12 无金卡——决策 #30）与 `%%` 卡组码 / 文本卡表
 //! 编解码；行为基线 = 旧库 90 项单测期望值移植为测试。
 
+pub mod diy;
 pub mod error;
+pub mod filter;
 pub mod index;
 pub mod loader;
 pub mod model;
 
 pub use error::KzError;
+pub use filter::{
+    cost_bucket, has_relation_flag, nation_from_label, nation_label, rarity_from_label,
+    rarity_label, search_hits, search_matches, search_matches_entry, series_rank, sort_entry_hits,
+    sort_hits, sort_series_newest_first, CategoryFilter, Dim, FilterState, SortKey,
+    COST_BUCKET_MAX, NON_RELEASE_SERIES, RELATION_LABELS, SERIES_ORDER,
+};
 pub use index::OfficialData;
 pub use loader::{
     load_hq_placeholders_from_reader, load_official_from_reader, load_relations_from_reader,
 };
 pub use model::{Card, Category, Hq, Nation, Rarity, Relation};
+
+/// T18：DIY 卡模型 + 统一「卡片视图」（M9 前只有模型，无数据源）。
+pub use diy::{CardEntry, DiyCard};

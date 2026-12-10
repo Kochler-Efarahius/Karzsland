@@ -54,7 +54,10 @@ pub struct Route {
 
 impl Default for Route {
     fn default() -> Self {
-        Self { current: Page::Cards, switched_at: 0.0 }
+        Self {
+            current: Page::Cards,
+            switched_at: 0.0,
+        }
     }
 }
 

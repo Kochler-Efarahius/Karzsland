@@ -36,8 +36,7 @@ KARDS 卡牌的本地全中文工作台与数据库：卡牌检索、卡组构�
 
 双击**桌面快捷方式「卡兹大陆」**即可（或双击根目录的 [启动卡兹大陆.bat](启动卡兹大陆.bat)）：
 
-- 启动器检测到 `target/release/karzsland.exe` 不存在时会先自动编译（首次约几分钟，之后秒开）。
-- 改过代码后 exe 是旧的，需在根目录执行 `cargo build --release -p kz-app` 重建（或让 agent 重建）。
+- 启动器每次先关闭正在运行的实例，再做**增量编译**（没改代码秒过；改过代码自动跟上，大改约一两分钟；首次或 `target/` 清理后全量约几分钟），然后启动——**双击永远是最新版**，无需手动重建。
 - 快捷方式丢了可重建：`powershell -NoProfile -ExecutionPolicy Bypass -File 脚本_scripts\创建桌面快捷方式_create-shortcut.ps1`。
 
 ## 手动提交（入库）

@@ -26,6 +26,28 @@ pub const ON_INK: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
 /// Medium 子集字族名（known-pitfalls #3：加粗走独立字族）。
 pub const MEDIUM: &str = "medium";
 
+// ===== 侧栏 tokens（决策 #49 三层数值：A.css 侧栏实值 + 样机实测；T93 侧栏整改唯一落点） =====
+/// 左筛选栏宽 ≈253px（样机 02 实测；A.css 对 `.cards-page .filter-panel` 无宽度覆写，以样机图为准）。
+pub const SIDE_FILTER_W: f32 = 253.0;
+/// 右详情面板宽 340px（A.css `.side.detail { width: 340px; border-left: 1px solid var(--ink) }`）。
+pub const SIDE_DETAIL_W: f32 = 340.0;
+/// 详情卡图显示宽 208px（kz-media `half_rgba` 半尺寸口径 208×293 原生 1:1；340 面板内
+/// 居中、四周留白不满框——样机 03 口径）。
+pub const DETAIL_IMG_W: f32 = 208.0;
+/// pill 字号 9.5px（components.css `.pill { font-size: var(--fs-9) }` ≈17px 高小 chip）。
+pub fn pill_font() -> FontId {
+    FontId::new(9.5, FontFamily::Proportional)
+}
+/// pill 内距 6×1（components.css `.pill { padding: 1px 6px }`）。egui Button 无 per-button
+/// padding——pill()/chip() 内用 `ui.spacing_mut().button_padding` 局部覆写，不外泄。
+pub const PILL_PAD: egui::Vec2 = egui::Vec2::new(6.0, 1.0);
+/// 筛选组间距 12px（A.css `.filter-groups { gap: 12px }`）。
+pub const GROUP_GAP: f32 = 12.0;
+/// 组内行距 4px（A.css `.fgroup { gap: 4px }`）。
+pub const ROW_GAP: f32 = 4.0;
+/// 详情面板属性行高（样机 02 属性表实测 ≈25px/行；R4 复核重构 attr_pair 时入 token）。
+pub const ATTR_ROW_H: f32 = 25.0;
+
 // ===== 动效 tokens（docs/90-参考/动效规范_motion.md §2；决策 #45 初版值，T90 实装，微调回写规范） =====
 // T90 只落基建，部分档位 T15 起才被页面使用——逐常量豁免 dead_code。
 /// 缓动函数签名（emath::easing 系列全部匹配）。
@@ -77,6 +99,11 @@ pub const SHIFT_MAX: f32 = 8.0;
 /// 12.5px（A.css `--fs-12`）正文。
 pub fn label() -> FontId {
     FontId::new(12.5, FontFamily::Proportional)
+}
+
+/// 11px（A.css `--fs-11`）辅助小字（紧凑列表池标记行等）。
+pub fn label_small() -> FontId {
+    FontId::new(11.0, FontFamily::Proportional)
 }
 
 /// 12.5px Medium——区题、选中态、强调。
@@ -134,8 +161,9 @@ fn scheme_a(style: &mut egui::Style) {
         w.bg_fill = BG;
         w.weak_bg_fill = BG;
     }
-    // 分隔线/面板描边 = 1px line（--line #CFCFCF；更淡处用 LINE_SOFT）。
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, LINE_SOFT);
+    // 分隔线/面板描边 = 1px ink（决策 #49：A.css `.filter-panel`/`.side.detail` 分隔线
+    // 实值 = 1px solid var(--ink)；egui Panel 分隔线 idle 色取自这里——panel.rs:932）。
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, INK);
 
     // tokens.css 间距刻度（4/6/8/10/12/14/16/20/24）——常用项落 6/8。
     style.spacing.item_spacing = egui::vec2(8.0, 6.0);

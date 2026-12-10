@@ -2108,8 +2108,11 @@ dependencies = [
  "anyhow",
  "eframe",
  "egui",
+ "image",
  "kz-core",
  "kz-media",
+ "raw-window-handle",
+ "serde_json",
 ]
 
 [[package]]

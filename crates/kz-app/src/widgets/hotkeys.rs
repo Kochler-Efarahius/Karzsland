@@ -31,13 +31,41 @@ pub struct Hotkey {
 /// 默认键位表（任务卡 T15 步骤 5；T92 起由设置存取替换整表）。
 pub fn default_table() -> Vec<Hotkey> {
     vec![
-        Hotkey { action: Action::FocusSearch, key: Key::S, ctrl: true },
-        Hotkey { action: Action::OpenSettings, key: Key::Comma, ctrl: true },
-        Hotkey { action: Action::NewDeck, key: Key::N, ctrl: false },
-        Hotkey { action: Action::SendToBoard, key: Key::B, ctrl: false },
-        Hotkey { action: Action::SendToBoard, key: Key::B, ctrl: true },
-        Hotkey { action: Action::NewNote, key: Key::W, ctrl: false },
-        Hotkey { action: Action::CloseOverlay, key: Key::Escape, ctrl: false },
+        Hotkey {
+            action: Action::FocusSearch,
+            key: Key::S,
+            ctrl: true,
+        },
+        Hotkey {
+            action: Action::OpenSettings,
+            key: Key::Comma,
+            ctrl: true,
+        },
+        Hotkey {
+            action: Action::NewDeck,
+            key: Key::N,
+            ctrl: false,
+        },
+        Hotkey {
+            action: Action::SendToBoard,
+            key: Key::B,
+            ctrl: false,
+        },
+        Hotkey {
+            action: Action::SendToBoard,
+            key: Key::B,
+            ctrl: true,
+        },
+        Hotkey {
+            action: Action::NewNote,
+            key: Key::W,
+            ctrl: false,
+        },
+        Hotkey {
+            action: Action::CloseOverlay,
+            key: Key::Escape,
+            ctrl: false,
+        },
     ]
 }
 
@@ -46,7 +74,14 @@ pub fn poll(ctx: &Context, table: &[Hotkey]) -> Option<Action> {
     let text_focused = ctx.egui_wants_keyboard_input();
     ctx.input(|i| {
         for e in &i.events {
-            if let Event::Key { key, pressed: true, repeat: false, modifiers, .. } = e {
+            if let Event::Key {
+                key,
+                pressed: true,
+                repeat: false,
+                modifiers,
+                ..
+            } = e
+            {
                 for hk in table {
                     if hk.key == *key && hk.ctrl == modifiers.ctrl && (hk.ctrl || !text_focused) {
                         return Some(hk.action);

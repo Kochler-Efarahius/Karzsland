@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 
 use egui::{Context, TextureHandle, TextureOptions};
 use image::ImageEncoder;
-use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
 /// 内存 FIFO 缓存上限。
 const CACHE_MAX: usize = 160;
@@ -45,6 +45,14 @@ pub struct CardMedia {
     txs: Vec<Sender<(String, PathBuf)>>,
     next: usize,
     rx: Receiver<(String, Option<TextureHandle>)>,
+    /// 小图标（国家旗等，T19）：常驻缓存不逐出、不进卡图 zip/FIFO；key = 文件名词干+变体。
+    /// 失败集防缺文件每帧重发刷盘；T21 放大浮层全尺寸纹理同通道（key = full:{id}，单槽：换卡清旧）。
+    icons: HashMap<String, TextureHandle>,
+    icons_pending: HashSet<String>,
+    icons_failed: HashSet<String>,
+    icon_txs: Vec<Sender<(String, PathBuf)>>,
+    icon_next: usize,
+    rx_icons: Receiver<(String, Option<TextureHandle>)>,
 }
 
 impl CardMedia {
@@ -52,7 +60,9 @@ impl CardMedia {
     pub fn new(ctx: Context, root: PathBuf, cache_zip_path: PathBuf) -> Self {
         let (tx_done, rx) = channel::<(String, Option<TextureHandle>)>();
         // worker 池：线程数 = 逻辑核数（不写死）；每 worker 私有 job 队列，round-robin 分发。
-        let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).max(2);
+        let workers = std::thread::available_parallelism()
+            .map_or(2, |n| n.get())
+            .max(2);
         let cache_zip = Arc::new(Mutex::new(None));
         let mut txs = Vec::with_capacity(workers);
         for _ in 0..workers {
@@ -69,6 +79,25 @@ impl CardMedia {
             });
             txs.push(tx);
         }
+        // 小图标通道：条目 ≤ 32 张、单文件几十 KB，单 worker 足够（容量选择，非常量写死）。
+        let (tx_icons_done, rx_icons) = channel::<(String, Option<TextureHandle>)>();
+        let icon_ctx = ctx.clone();
+        let (icon_tx, icon_rx_job) = channel::<(String, PathBuf)>();
+        std::thread::spawn(move || {
+            while let Ok((key, path)) = icon_rx_job.recv() {
+                let tex = image::open(&path)
+                    .map_err(|e| eprintln!("[kz-media] 图标解码失败 {key}: {e}"))
+                    .ok()
+                    .map(|img| {
+                        let color = egui::ColorImage::from_rgba_unmultiplied(
+                            [img.width() as usize, img.height() as usize],
+                            img.to_rgba8().as_raw(),
+                        );
+                        icon_ctx.load_texture(key.clone(), color, TextureOptions::default())
+                    });
+                let _ = tx_icons_done.send((key, tex));
+            }
+        });
         Self {
             root,
             cache_zip_path,
@@ -80,6 +109,12 @@ impl CardMedia {
             txs,
             next: 0,
             rx,
+            icons: HashMap::new(),
+            icons_pending: HashSet::new(),
+            icons_failed: HashSet::new(),
+            icon_txs: vec![icon_tx],
+            icon_next: 0,
+            rx_icons,
         }
     }
 
@@ -97,6 +132,60 @@ impl CardMedia {
                 eprintln!("[kz-media] job 发送失败（worker 全部退出）: {id}");
             }
             self.next = self.next.wrapping_add(1);
+        }
+        None
+    }
+
+    /// 放大浮层全尺寸纹理（T21）：单槽——换卡即清旧（key = full:{id}），原图 416×585 解码
+    /// 走图标通道（无缩放、不进 zip/FIFO）。命中返回 Some；未命中后台解码返回 None
+    /// （浮层先以半尺寸瓦片纹理放大显示，就绪后无缝替换）。
+    pub fn full_texture(&mut self, id: &str, image_rel: &str) -> Option<&TextureHandle> {
+        let key = format!("full:{id}");
+        let old: Vec<String> = self
+            .icons
+            .keys()
+            .filter(|k| k.starts_with("full:") && k.as_str() != key)
+            .cloned()
+            .collect();
+        for k in old {
+            self.icons.remove(&k);
+        }
+        self.icons_failed.remove(&key); // 换卡重试同一张也不受阻——单槽语义
+        if let Some(t) = self.icons.get(&key) {
+            return Some(t);
+        }
+        if !self.icons_pending.contains(&key) {
+            let path = self.root.join(image_rel);
+            self.icons_pending.insert(key.clone());
+            let res = self.icon_txs[self.icon_next % self.icon_txs.len()].send((key, path));
+            if res.is_err() {
+                eprintln!("[kz-media] 全尺寸 job 发送失败: full:{id}");
+            }
+            self.icon_next = self.icon_next.wrapping_add(1);
+        }
+        None
+    }
+
+    /// 全尺寸纹理是否解码失败（T21：浮层据此以半尺寸放大兜底）。
+    pub fn full_failed(&self, id: &str) -> bool {
+        self.icons_failed.contains(&format!("full:{id}"))
+    }
+
+    /// 小图标纹理（T19）：`key` 必须唯一（文件名词干 + 变体，如 ger_k）；命中返回 Some，
+    /// 未命中触发后台解码并返回 None（下一帧就绪）。常驻缓存（条目少、体积小，不逐出）；
+    /// 换图标文件 = 重启生效（启动时读盘，验收口径「临时换图不改代码」）。
+    pub fn icon_texture(&mut self, key: &str, path: &Path) -> Option<&TextureHandle> {
+        if let Some(t) = self.icons.get(key) {
+            return Some(t);
+        }
+        if !self.icons_pending.contains(key) && !self.icons_failed.contains(key) {
+            self.icons_pending.insert(key.to_owned());
+            let res = self.icon_txs[self.icon_next % self.icon_txs.len()]
+                .send((key.to_owned(), path.to_path_buf()));
+            if res.is_err() {
+                eprintln!("[kz-media] 图标 job 发送失败: {key}");
+            }
+            self.icon_next = self.icon_next.wrapping_add(1);
         }
         None
     }
@@ -119,6 +208,18 @@ impl CardMedia {
         while self.order.len() > CACHE_MAX {
             let evict = self.order.remove(0);
             self.grid.remove(&evict);
+        }
+        while let Ok((key, tex)) = self.rx_icons.try_recv() {
+            self.icons_pending.remove(&key);
+            match tex {
+                Some(t) => {
+                    self.icons.insert(key, t);
+                }
+                None => {
+                    // 解码失败入失败集：不重试（防每帧刷盘）；重启后重试。
+                    self.icons_failed.insert(key);
+                }
+            }
         }
     }
 
@@ -157,7 +258,9 @@ impl CardMedia {
         // join 全部 worker 后 drop，保证 App 在 finished 置位时打开必然成功。
         let zw = Arc::new(Mutex::new(ZipWriter::new(out)));
         let mut handles = Vec::new();
-        let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).max(2);
+        let workers = std::thread::available_parallelism()
+            .map_or(2, |n| n.get())
+            .max(2);
         for _ in 0..workers {
             let d = d.clone();
             let items = items.clone();
@@ -237,9 +340,10 @@ fn decode_or_cache(
     id: &str,
     cache_zip: &Arc<Mutex<Option<ZipArchive<std::fs::File>>>>,
 ) -> Option<TextureHandle> {
-    let t0 = std::time::Instant::now();
-    // 锁内只拷字节（by_name + read，微秒-毫秒级）；JPEG 解码在锁外并行——
-    // 否则 16 worker 被 Mutex 串行化成 1 线程（实测 271ms/张，T15 轮）。
+    #[cfg(debug_assertions)]
+    let t0 = std::time::Instant::now(); // 仅诊断日志用（审计 finding 3）
+                                        // 锁内只拷字节（by_name + read，微秒-毫秒级）；JPEG 解码在锁外并行——
+                                        // 否则 16 worker 被 Mutex 串行化成 1 线程（实测 271ms/张，T15 轮）。
     let (bytes, from_zip) = {
         let mut guard = cache_zip.lock().ok()?;
         match guard.as_mut() {
@@ -250,10 +354,10 @@ fn decode_or_cache(
                     (buf, true)
                 }
                 // zip 里没有（预热遗漏/新卡）→ 源图。
-                _ => (std::fs::read(&root.join(path)).ok()?, false),
+                _ => (std::fs::read(root.join(path)).ok()?, false),
             },
             // 缓存未打开（预热期不应有 job；防御走源图）。
-            None => (std::fs::read(&root.join(path)).ok()?, false),
+            None => (std::fs::read(root.join(path)).ok()?, false),
         }
     };
     let rgba = image::load_from_memory(&bytes)
