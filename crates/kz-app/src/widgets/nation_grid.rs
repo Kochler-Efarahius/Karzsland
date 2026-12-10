@@ -21,11 +21,16 @@ use crate::widgets::anim;
 const VARIANT_NORMAL: &str = "_k";
 /// 选中反白变体（样机 04 苏联格 = 黑底白标）。
 const VARIANT_SELECTED: &str = "_w";
-/// 格尺寸（格宽按可用宽 ÷ 行内格数推导——侧栏宽度改了自动适配；图标按旗比例 26×17）。
-const CELL_H: f32 = 66.0;
+/// 格尺寸（格宽按可用宽 ÷ 行内格数推导——侧栏宽度改了自动适配）。
+/// 样机 A.css `.kz-nation`：竖排格 min-height 56、边框 1px hair；图标 22×22 contain 不裁切；
+/// 国名 11px / 数量 10px dim；横排 kz-span 行高 32；空框 .kz-none 20×20 虚线 hair。
+const CELL_H: f32 = 50.0;
+const CELL_H_WIDE: f32 = 32.0;
 const CELL_GAP: f32 = 4.0;
-const ICON_W: f32 = 26.0;
-const ICON_H: f32 = 17.0;
+const ICON_W: f32 = 22.0;
+const ICON_H: f32 = 22.0;
+/// 空框尺寸（样机 `.kz-none { width: 20px; height: 20px; border: 1px dashed }`）。
+const NONE_BOX: f32 = 20.0;
 
 /// 国家 → 图标文件词干（中立无图标 → None = 空框）。
 pub fn icon_stem(n: Nation) -> Option<&'static str> {
@@ -81,6 +86,9 @@ impl NationGrid<'_> {
             .unwrap_or(5)
             .max(1) as f32;
         let cell_w = ((avail - (ref_cols - 1.0) * CELL_GAP) / ref_cols).max(40.0);
+        // 整行宽 = 基准列数 × 格宽 + 列间 gap（wide 行拉通到此宽——T96 返工：中立行
+        // 左缘对齐第 1 列、右缘对齐末列）。
+        let grid_w = ref_cols * cell_w + (ref_cols - 1.0) * CELL_GAP;
         for row in &self.rows {
             ui.add_space(2.0);
             ui.horizontal(|ui| {
@@ -96,6 +104,7 @@ impl NationGrid<'_> {
                         self.tag,
                         row.wide,
                         cell_w,
+                        grid_w,
                     );
                     if clicked {
                         on_toggle(*n);
@@ -106,7 +115,7 @@ impl NationGrid<'_> {
     }
 }
 
-/// 单格（竖排：图标 / 国名 / 数量；wide = 横排整行占两格位）。返回是否被点击。
+/// 单格（竖排：图标 / 国名 / 数量；wide = 横排整行拉通 grid_w）。返回是否被点击。
 #[allow(clippy::too_many_arguments)]
 fn nation_cell(
     ui: &mut egui::Ui,
@@ -118,12 +127,13 @@ fn nation_cell(
     tag: &dyn Fn(Nation) -> Option<&'static str>,
     wide: bool,
     cell_w: f32,
+    grid_w: f32,
 ) -> bool {
     let label = nation_label(n);
     let sel = selected.contains(&n);
     let n_count = count(n);
     let (w, h) = if wide {
-        (cell_w * 2.0 + CELL_GAP, CELL_H)
+        (grid_w, CELL_H_WIDE)
     } else {
         (cell_w, CELL_H)
     };
@@ -135,48 +145,52 @@ fn nation_cell(
         style::MOTION_MICRO,
     );
     let p = ui.painter_at(rect);
-    // 选中黑底反白：底色 BG→INK、描边淡出、字色 INK→ON_INK（M-04 微档，元素不位移不缩放）。
+    // 选中黑底反白：底色 BG→INK、字色 INK→ON_INK（M-04 微档，元素不位移不缩放）。
     let fill = style::BG.lerp_to_gamma(style::INK, t);
     p.rect_filled(rect, 0.0, fill);
-    if t < 1.0 {
-        p.rect_stroke(
-            rect,
-            0.0,
-            Stroke::new(1.0, anim::fade(style::LINE, 1.0 - t)),
-            egui::StrokeKind::Inside,
-        );
-    }
+    // 常态恒有 1px hair 框（样机 `.kz-nation { border: 1px solid var(--hair) }`）；
+    // hover 框变 ink（`.kz-nation:hover`）；选中后框同底色黑、视觉消失（`.on` 同值）。
+    let border = if (resp.hovered() && !sel) || t > 0.0 {
+        style::INK
+    } else {
+        style::HAIR
+    };
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0, border),
+        egui::StrokeKind::Inside,
+    );
     if resp.hovered() && !sel {
         p.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, 10));
     }
     let ink = style::INK.lerp_to_gamma(style::ON_INK, t);
-    let muted = style::MUTED2.lerp_to_gamma(style::ON_INK, t);
+    let muted = style::DIM.lerp_to_gamma(style::DIMW, t);
 
     let slot = |center: egui::Pos2, icon: Option<&egui::TextureHandle>| {
-        let r = Rect::from_center_size(center, vec2(ICON_W, ICON_H));
         match icon {
             Some(tex) => {
-                // cover：图标比例不一，填满小框裁溢出。第 4 参 = tint（颜色乘法）：
-                // 恒白 = 保持图标原色——反白来自 _w 白变体文件本身，不能用黑 tint
-                // （把白标乘成黑标、黑底上隐形——实测踩过）。
+                // contain：完整显示不裁切（样机 `object-fit: contain`，图标比例不一）。
+                // 第 4 参 = tint（颜色乘法）：恒白 = 保持图标原色——反白来自 _w 白变体
+                // 文件本身，不能用黑 tint（把白标乘成黑标、黑底上隐形——实测踩过）。
                 let ts = tex.resolution_vec2();
-                let scale = (ICON_W / ts.x).max(ICON_H / ts.y);
+                let scale = (ICON_W / ts.x).min(ICON_H / ts.y);
                 let draw = ts * scale;
                 p.image(
                     tex.id(),
-                    Rect::from_min_size(r.center() - draw * 0.5, draw),
+                    Rect::from_min_size(center - draw * 0.5, draw),
                     Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
                     style::BG,
                 );
             }
             None => {
-                // 空框（中立 / 图标未就绪）：1px 淡框。
-                p.rect_stroke(
-                    r,
-                    0.0,
-                    Stroke::new(1.0, style::LINE_SOFT),
-                    egui::StrokeKind::Inside,
-                );
+                // 空框（中立 / 图标未就绪）：20×20 虚线框（样机 `.kz-none`）。
+                let r = Rect::from_center_size(center, vec2(NONE_BOX, NONE_BOX));
+                let st = Stroke::new(1.0, style::HAIR);
+                dashed_line(&p, [r.left_top(), r.right_top()], st);
+                dashed_line(&p, [r.right_top(), r.right_bottom()], st);
+                dashed_line(&p, [r.right_bottom(), r.left_bottom()], st);
+                dashed_line(&p, [r.left_bottom(), r.left_top()], st);
             }
         }
     };
@@ -190,38 +204,38 @@ fn nation_cell(
     let icon = icon.as_ref();
 
     if wide {
-        // 横排整行：图标位 / 国名 / 数量（样机 04 中立行同款）。
+        // 横排整行：图标位 / 国名 / 数量（样机 `.kz-nation.kz-span` 高 32、padding 0 8）。
         let cy = rect.center().y;
-        slot(pos2(rect.left() + 14.0 + ICON_W * 0.5, cy), icon);
+        slot(pos2(rect.left() + 8.0 + NONE_BOX * 0.5, cy), icon);
         p.text(
             pos2(rect.center().x + 8.0, cy),
             Align2::CENTER_CENTER,
             label,
-            style::label(),
+            style::label_small(),
             ink,
         );
         p.text(
-            pos2(rect.right() - 14.0, cy),
+            pos2(rect.right() - 8.0, cy),
             Align2::RIGHT_CENTER,
             n_count.to_string(),
-            style::label(),
+            style::label_xs(),
             muted,
         );
     } else {
-        // 竖排：图标上 / 国名中 / 数量下。
-        slot(pos2(rect.center().x, rect.top() + 7.0 + ICON_H * 0.5), icon);
+        // 竖排：图标上 / 国名中 / 数量下（50 高内垂直分布；T96 返工压密自 56）。
+        slot(pos2(rect.center().x, rect.top() + 3.0 + ICON_H * 0.5), icon);
         p.text(
-            pos2(rect.center().x, rect.top() + 38.0),
+            pos2(rect.center().x, rect.top() + 33.0),
             Align2::CENTER_CENTER,
             label,
-            style::label(),
+            style::label_small(),
             ink,
         );
         p.text(
-            pos2(rect.center().x, rect.top() + 54.0),
+            pos2(rect.center().x, rect.top() + 44.0),
             Align2::CENTER_CENTER,
             n_count.to_string(),
-            style::label(),
+            style::label_xs(),
             muted,
         );
     }
@@ -238,6 +252,21 @@ fn nation_cell(
     }
 
     resp.clicked()
+}
+
+/// 虚线段（样机 `.kz-none` 的 dashed 边框；egui painter 无原生虚线，3px 画 3px 空手绘）。
+fn dashed_line(p: &egui::Painter, [a, b]: [egui::Pos2; 2], stroke: Stroke) {
+    let v = b - a;
+    let len = v.length();
+    let dir = v.normalized(); // 零长向量 = 零方向，段画在同点，无害
+    const ON: f32 = 3.0;
+    const OFF: f32 = 3.0;
+    let mut d = 0.0;
+    while d < len {
+        let e = (d + ON).min(len);
+        p.line_segment([a + dir * d, a + dir * e], stroke);
+        d = e + OFF;
+    }
 }
 
 /// 取图标纹理（后台解码，未就绪/缺文件 = None → 空框）。

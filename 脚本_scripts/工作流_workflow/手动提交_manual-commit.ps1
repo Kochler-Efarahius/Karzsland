@@ -3,14 +3,14 @@
 #       或 powershell -NoProfile -ExecutionPolicy Bypass -File 脚本_scripts\手动提交_manual-commit.ps1 [-Message "提交信息"]
 param([string]$Message = '')
 
-$repo = Split-Path -Parent (Split-Path -Parent $PSCommandPath)   # 脚本位于 脚本_scripts/，上两级 = 仓库根
-Set-Location $repo
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }   # 输出统一 UTF-8（bat 已 chcp 65001）
 
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
     Write-Output '[错误] git 不在 PATH，请先安装 Git 或修复 PATH。'
     exit 1
 }
+$repo = git -C (Split-Path -Parent $PSCommandPath) rev-parse --show-toplevel   # 脚本可位于 脚本_scripts/ 任意子夹，git 自行定位仓库根
+Set-Location $repo
 
 $status = git status --porcelain
 if (-not $status) {

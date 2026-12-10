@@ -30,20 +30,21 @@ KARDS 卡牌的本地全中文工作台与数据库：卡牌检索、卡组构�
 | `crates/kz-ffi/` + `客户端_clients/` | 移动端预留（UniFFI 桥 + 安卓/苹果壳占位） |
 | `data/` | 纯官方只读数据（来源映射见 [data/README.md](data/README.md)） |
 | `用户数据_user/` | 程序唯一可写区：用户库/备份/缓存/日志（运行时生成，不入库） |
-| `docs/` | 文档体系（入口 [docs/current-state.md](docs/current-state.md)） |
+| `docs/` | 文档体系（总索引与写入路由 [docs/README.md](docs/README.md)；AI 入口 current-state.md） |
+| `脚本_scripts/` | 本机工具脚本（工作流 / 取证分类；入口 [脚本_scripts/README.md](脚本_scripts/README.md)） |
 
 ## 打开程序（日常使用）
 
-双击**桌面快捷方式「卡兹大陆」**即可（或双击根目录的 [启动卡兹大陆.bat](启动卡兹大陆.bat)）：
+双击**桌面快捷方式「卡兹大陆」**即可（启动器 `启动卡兹大陆.bat` 在本地根目录，不入库——决策 #51）：
 
 - 启动器每次先关闭正在运行的实例，再做**增量编译**（没改代码秒过；改过代码自动跟上，大改约一两分钟；首次或 `target/` 清理后全量约几分钟），然后启动——**双击永远是最新版**，无需手动重建。
-- 快捷方式丢了可重建：`powershell -NoProfile -ExecutionPolicy Bypass -File 脚本_scripts\创建桌面快捷方式_create-shortcut.ps1`。
+- 快捷方式丢了可重建：`powershell -NoProfile -ExecutionPolicy Bypass -File 脚本_scripts\工作流_workflow\创建桌面快捷方式_create-shortcut.ps1`。
 
 ## 手动提交（入库）
 
-双击**桌面快捷方式「卡兹大陆-提交」**（或根目录 [提交卡兹大陆.bat](提交卡兹大陆.bat)）：先列出待提交变更，输入提交信息（直接回车用默认「chore: 手动存档 日期」），自动 `git add -A` 并 commit——**只提交到本地，不推送**。
+双击**桌面快捷方式「卡兹大陆-提交」**（提交器 `提交卡兹大陆.bat` 在本地根目录，不入库——决策 #51）：先列出待提交变更，输入提交信息（直接回车用默认「chore: 手动存档 日期」），自动 `git add -A` 并 commit——**只提交到本地，不推送**。
 
-- 快捷方式丢了可重建：`powershell -NoProfile -ExecutionPolicy Bypass -File 脚本_scripts\创建提交快捷方式_create-commit-shortcut.ps1`。
+- 快捷方式丢了可重建：`powershell -NoProfile -ExecutionPolicy Bypass -File 脚本_scripts\工作流_workflow\创建提交快捷方式_create-commit-shortcut.ps1`。
 
 ## 运行（开发）
 
@@ -55,5 +56,6 @@ cargo run -p kz-app -- serve # 无头接口（可选，端口 KARZS_PORT）
 ## 给 agent / 贡献者
 
 - 开工三件套：`AGENTS.md` → `docs/current-state.md` → `docs/04-计划/plan.md`
+- 产物落点：`docs/README.md`「写入路由表」——验收截图等取证材料只存本地不入库（决策 #51）
 - 架构实操手册：[docs/03-技术/架构手册_agent-guide.md](docs/03-技术/架构手册_agent-guide.md)
 - 硬规矩：一次一项、验证贴输出、决策必须带放弃方案

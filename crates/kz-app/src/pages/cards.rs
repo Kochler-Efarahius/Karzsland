@@ -5,7 +5,7 @@
 //! 列表样式 = 旧库 live.css 中性表 + 需求方拍板（核心三列 + 次要列按优先级收起；舒展 / 紧凑）。
 //! 筛选 / 排序 / 搜索逻辑在 kz-core::filter（T16 下沉，T91 / T22 复用）。
 
-use egui::{vec2, Align2, Id, Rect, ScrollArea, Sense, Stroke, Vec2};
+use egui::{pos2, vec2, Align2, Color32, Id, Rect, ScrollArea, Sense, Stroke, Vec2};
 
 use super::Page;
 use crate::style;
@@ -220,6 +220,10 @@ pub struct CardsPage {
     selected_tile_rect: Option<Rect>,
     /// T91：全局搜索点选后要滚动到的卡（用后即清）。
     scroll_to_id: Option<String>,
+    /// 取证钩子（`KARZS_DEV_SHOT=bottom:<名>` / `bottom2:<名>`）：侧栏跳过前 n 组再拍，
+    /// 让折叠线下组块进入视口（egui 0.38 滚动通道实测到不了底——坑 #29，取证期临时
+    /// 绕过、需求方知情；bottom:=5 验国家→卡池，bottom2:=8 验现役/卡池/关系）。
+    dev_skip_sidebar_blocks: usize,
     /// 页面间跳转请求（DIY 空态「去 DIY 编辑器」等）；main.rs 每帧取走并清空。
     pub requested_page: Option<Page>,
     branch_opts: Vec<(String, String)>,
@@ -319,6 +323,13 @@ impl CardsPage {
         }
     }
 
+    /// debug 取证钩子（dev-shot 双门）：侧栏跳过前 n 组，供自动快照拍折叠线下组块
+    /// （`KARZS_DEV_SHOT=bottom:<名>` / `bottom2:<名>`；见字段注释）。
+    #[cfg(all(debug_assertions, feature = "dev-shot"))]
+    pub fn debug_skip_sidebar_blocks(&mut self, n: usize) {
+        self.dev_skip_sidebar_blocks = n;
+    }
+
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -332,11 +343,9 @@ impl CardsPage {
             .size_range(style::SIDE_FILTER_W..=style::SIDE_FILTER_W)
             .resizable(false)
             .show(ui, |ui| {
-                ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                    // 组内行距 4px（A.css .fgroup；组间 12 由 section() 前置——决策 #49）。
-                    ui.spacing_mut().item_spacing = vec2(6.0, style::ROW_GAP);
-                    self.sidebar(ui, &entries, icon_dir, media)
-                });
+                // 组内行距 4px（A.css .fgroup；组间 12 由 section() 前置——决策 #49）。
+                ui.spacing_mut().item_spacing = vec2(6.0, style::ROW_GAP);
+                self.sidebar(ui, &entries, icon_dir, media);
             });
         if self.selected.is_some() {
             // M-05：面板打开 / 换卡 → 内容淡入起点（手动时间插值，坑 #19 对策）。
@@ -484,454 +493,521 @@ impl CardsPage {
         icon_dir: &std::path::Path,
         media: &mut CardMedia,
     ) {
-        ui.label(egui::RichText::new("视图与排序").font(style::label_strong()));
-        // C1 + C2（需求方 2026-12-10「两行内容对齐」）：同一 Grid 共享列 x——「列表」左缘
-        // 对齐「混合」左缘、「DIY」接第 3 列（样机 02 同构）；按钮 = 自然宽，行 1 第 3 格留空。
-        let mut view_clicked: Option<CardView> = None;
-        let mut mode_clicked: Option<CardMode> = None;
-        egui::Grid::new("kz_view_mode")
-            .num_columns(3)
-            .spacing([8.0, style::ROW_GAP])
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
-                    for (v, label) in [(CardView::Grid, "卡片"), (CardView::List, "列表")] {
-                        let selected = self.view == v;
-                        if pill(
-                            ui,
-                            Id::unique(("pill", "view", label)),
-                            label,
-                            None,
-                            selected,
-                        )
-                        .clicked()
-                        {
-                            view_clicked = Some(v);
+        // bottom:/bottom2: 取证模式（debug+dev-shot 双门）：跳过前 n 组让折叠线下组块
+        // 进入视口。**需求方知情的临时绕过**——egui 0.38 各滚动通道实测到不了底
+        // （坑 #29 追记），本模式只服务取证截图，正式运行零影响。
+        let skip = self.dev_skip_sidebar_blocks;
+        if skip < 5 {
+            // 视图与排序组（样机 `.kz-fg.kz-fg-view` 块式：上留白 → 题 → 内容 → 组底线）。
+            ui.add_space(style::GROUP_PAD_V);
+            ui.label(egui::RichText::new("视图与排序").font(style::label_strong()));
+            // C1 + C2（需求方 2026-12-10「两行内容对齐」）：同一 Grid 共享列 x——「列表」左缘
+            // 对齐「混合」左缘、「DIY」接第 3 列（样机 02 同构）；按钮 = 自然宽，行 1 第 3 格留空。
+            let mut view_clicked: Option<CardView> = None;
+            let mut mode_clicked: Option<CardMode> = None;
+            egui::Grid::new("kz_view_mode")
+                .num_columns(3)
+                .spacing([8.0, style::ROW_GAP])
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+                        for (v, label) in [(CardView::Grid, "卡片"), (CardView::List, "列表")] {
+                            let selected = self.view == v;
+                            if seg_btn(ui, Id::unique(("pill", "view", label)), label, selected)
+                                .clicked()
+                            {
+                                view_clicked = Some(v);
+                            }
                         }
-                    }
-                });
-                ui.end_row();
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
-                    for (m, label) in [
-                        (CardMode::Official, "官方"),
-                        (CardMode::Mixed, "混合"),
-                        (CardMode::Diy, "DIY"),
-                    ] {
-                        let selected = self.mode == m;
-                        if pill(
-                            ui,
-                            Id::unique(("pill", "mode", label)),
-                            label,
-                            None,
-                            selected,
-                        )
-                        .clicked()
-                        {
-                            mode_clicked = Some(m);
+                    });
+                    ui.end_row();
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+                        for (m, label) in [
+                            (CardMode::Official, "官方"),
+                            (CardMode::Mixed, "混合"),
+                            (CardMode::Diy, "DIY"),
+                        ] {
+                            let selected = self.mode == m;
+                            if seg_btn(ui, Id::unique(("pill", "mode", label)), label, selected)
+                                .clicked()
+                            {
+                                mode_clicked = Some(m);
+                            }
                         }
-                    }
+                    });
+                    ui.end_row();
                 });
-                ui.end_row();
-            });
-        if let Some(v) = view_clicked {
-            if self.view != v {
-                self.view = v;
-                self.content_switched_at = ui.ctx().time(); // M-08 淡入起点
+            if let Some(v) = view_clicked {
+                if self.view != v {
+                    self.view = v;
+                    self.content_switched_at = ui.ctx().time(); // M-08 淡入起点
+                }
             }
-        }
-        if let Some(m) = mode_clicked {
-            if self.mode != m {
-                self.mode = m;
-                self.content_switched_at = ui.ctx().time();
+            if let Some(m) = mode_clicked {
+                if self.mode != m {
+                    self.mode = m;
+                    self.content_switched_at = ui.ctx().time();
+                }
             }
-        }
-        // C3：排序下拉（费用 / 名称 / 推出时间——推出时间 = 系列顺序，kz-core SERIES_ORDER）。
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("排序").color(style::MUTED));
-            egui::ComboBox::from_id_salt("kz_sort")
-                .selected_text(self.sort.label())
-                .width(88.0)
-                .show_ui(ui, |ui| {
+            // C3：排序（费用 / 名称 / 推出时间——推出时间 = 系列顺序，kz-core SERIES_ORDER）。
+            // 样机 `.kz-field.kz-sort`：灰标签 + 下划线式值文本，点击弹选单（egui Popup::menu）。
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("排序")
+                        .color(style::DIM)
+                        .font(style::side_font()),
+                );
+                let resp = ui.add(
+                    egui::Button::new(
+                        egui::RichText::new(self.sort.label())
+                            .color(style::INK)
+                            .font(style::side_font()),
+                    )
+                    .frame(false),
+                );
+                underline(ui, &resp, style::INK);
+                egui::Popup::menu(&resp).show(|ui| {
                     for k in SortKey::ALL {
-                        let resp = ui.selectable_label(self.sort == k, k.label());
-                        if resp.clicked() {
+                        if ui.selectable_label(self.sort == k, k.label()).clicked() {
                             self.sort = k;
+                            ui.close();
                         }
                     }
                 });
-        });
-        // 页面行数（网格）/ 列表形式 + 页面列数（列表）——需求方 2026-12-10 返工：
-        // 列表视图不显示「页面行数」，换「页面列数」∈[1,4]，按钮 2 行 2 列。内存态，持久化随 T26。
-        match self.view {
-            CardView::Grid => {
-                // 3 列 × 2 行、左对齐；n = 完全可读行数（末行下露第 n+1 行渐变）。
-                ui.label(egui::RichText::new("页面行数").color(style::MUTED));
-                egui::Grid::new("kz_rows")
-                    .num_columns(3)
-                    .spacing([6.0, style::ROW_GAP])
-                    .show(ui, |ui| {
+            });
+            // 页面行数（网格）/ 列表形式 + 页面列数（列表）——需求方 2026-12-10 返工：
+            // 列表视图不显示「页面行数」，换「页面列数」∈[1,4]。内存态，持久化随 T26。
+            // T96 返工：数字钮改单行排列 + 无框（需求方；页面列数同款——拍板「同样处理」）。
+            match self.view {
+                CardView::Grid => {
+                    // 单行 6 钮、无框；n = 完全可读行数（末行下露第 n+1 行渐变）。
+                    ui.label(
+                        egui::RichText::new("页面行数")
+                            .color(style::MUTED)
+                            .font(style::side_font()),
+                    );
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
                         for n in 1..=6usize {
                             let selected = self.rows == n;
-                            if pill(
+                            if seg_btn(
                                 ui,
                                 Id::unique(("pill", "rows", n)),
                                 &n.to_string(),
-                                None,
                                 selected,
                             )
                             .clicked()
                             {
                                 self.rows = n;
                             }
-                            if n % 3 == 0 {
-                                ui.end_row();
+                        }
+                    });
+                }
+                CardView::List => {
+                    // 列表形式（舒展 = 现行 8 列带表头；紧凑 = 无表头三列 + 池标记行）。
+                    // 设置可选「舒展 / 紧凑」随 T82（产品文档 §3.10），本页先内存态。
+                    ui.label(
+                        egui::RichText::new("列表形式")
+                            .color(style::MUTED)
+                            .font(style::side_font()),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        for (f, label) in
+                            [(ListForm::Spacious, "舒展"), (ListForm::Compact, "紧凑")]
+                        {
+                            let selected = self.list_form == f;
+                            if seg_btn(ui, Id::unique(("pill", "form", label)), label, selected)
+                                .clicked()
+                            {
+                                self.list_form = f;
                             }
                         }
                     });
-            }
-            CardView::List => {
-                // 列表形式（舒展 = 现行 8 列带表头；紧凑 = 无表头三列 + 池标记行）。
-                // 设置可选「舒展 / 紧凑」随 T82（产品文档 §3.10），本页先内存态。
-                ui.label(egui::RichText::new("列表形式").color(style::MUTED));
-                ui.horizontal_wrapped(|ui| {
-                    for (f, label) in [(ListForm::Spacious, "舒展"), (ListForm::Compact, "紧凑")]
-                    {
-                        let selected = self.list_form == f;
-                        if pill(
-                            ui,
-                            Id::unique(("pill", "form", label)),
-                            label,
-                            None,
-                            selected,
-                        )
-                        .clicked()
-                        {
-                            self.list_form = f;
-                        }
-                    }
-                });
-                ui.label(egui::RichText::new("页面列数").color(style::MUTED));
-                egui::Grid::new("kz_list_cols")
-                    .num_columns(2)
-                    .spacing([6.0, style::ROW_GAP])
-                    .show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new("页面列数")
+                            .color(style::MUTED)
+                            .font(style::side_font()),
+                    );
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
                         for n in 1..=LIST_TILED_COLS_MAX {
                             let selected = self.list_cols == n;
-                            if pill(
+                            if seg_btn(
                                 ui,
                                 Id::unique(("pill", "lcols", n)),
                                 &n.to_string(),
-                                None,
                                 selected,
                             )
                             .clicked()
                             {
                                 self.list_cols = n;
                             }
-                            if n % 2 == 0 {
-                                ui.end_row();
-                            }
                         }
                     });
-            }
-        }
-        ui.checkbox(&mut self.filter.invert, "反选（排除所选）");
-        let resp = ui.add(
-            egui::TextEdit::singleline(&mut self.filter.search)
-                .desired_width(style::SIDE_FILTER_W - 28.0)
-                .hint_text(egui::RichText::new("搜卡名 / 英文 / 卡牌文本").color(style::MUTED2)),
-        );
-        underline(ui, &resp, style::LINE);
-        // 搜索框 → 命中数 = 组间距（样机 02 口径：命中数是独立块）。
-        ui.add_space(style::GROUP_GAP);
-
-        let total = entries
-            .iter()
-            .filter(|e| self.filter.matches_entry(e))
-            .count();
-        ui.label(
-            egui::RichText::new(format!("{} 张命中", fmt_thousands(total)))
-                .font(style::label_strong()),
-        );
-        ui.add_space(4.0);
-
-        // 类别
-        if section(ui, "类别", self.filter.category != CategoryFilter::All) {
-            self.filter.category = CategoryFilter::All;
-        }
-        ui.horizontal_wrapped(|ui| {
-            for cat in CategoryFilter::ALL {
-                let selected = self.filter.category == cat;
-                if pill(
-                    ui,
-                    Id::unique(("pill", "cat", cat.label())),
-                    cat.label(),
-                    None,
-                    selected,
-                )
-                .clicked()
-                {
-                    self.filter.category = cat;
                 }
             }
-        });
-
-        // 兵种（需求方 2026-12-10）：2 列排布——第一列 步兵 / 坦克 / 火炮，第二列 战斗机 / 轰炸机；
-        // 未来新增兵种按列序接在后。
-        if section(ui, "兵种", !self.filter.branches.is_empty()) {
-            self.filter.branches.clear();
-        }
-        let opts = self.branch_opts.clone();
-        const BRANCH_ORDER: [&str; 5] = [
-            "步兵单位",
-            "战斗机单位",
-            "坦克单位",
-            "轰炸机单位",
-            "火炮单位",
-        ];
-        let mut ordered: Vec<_> = BRANCH_ORDER
-            .iter()
-            .filter_map(|p| opts.iter().find(|(_, f)| f == p))
-            .cloned()
-            .collect();
-        for o in &opts {
-            if !ordered.iter().any(|(_, f)| f == &o.1) {
-                ordered.push(o.clone());
+            // 反选（功能不动：egui checkbox → 样机分段钮同款开关视觉）。
+            if seg_btn(
+                ui,
+                Id::unique(("toggle", "invert")),
+                "反选（排除所选）",
+                self.filter.invert,
+            )
+            .clicked()
+            {
+                self.filter.invert = !self.filter.invert;
             }
-        }
-        egui::Grid::new("kz_branch")
-            .num_columns(2)
-            .spacing([6.0, style::ROW_GAP])
-            .show(ui, |ui| {
-                for (i, (label, full)) in ordered.iter().enumerate() {
-                    let n =
-                        self.facet_count(entries, Dim::Branch, |e| e.card_type() == full.as_str());
-                    let selected = self.filter.branches.contains(full);
-                    if pill(
+            ui.add_space(2.0);
+            // 搜索框 11px（T96 返工「缩小整个字号」）——scope 覆写 Body 字号，不外泄。
+            let resp = ui
+                .scope(|ui| {
+                    ui.style_mut()
+                        .text_styles
+                        .insert(egui::TextStyle::Body, style::side_font());
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.filter.search)
+                            .desired_width(style::SIDE_FILTER_W - 28.0)
+                            .hint_text(
+                                egui::RichText::new("搜卡名 / 英文 / 卡牌文本")
+                                    .color(style::MUTED2)
+                                    .font(style::side_font()),
+                            ),
+                    )
+                })
+                .inner;
+            underline(ui, &resp, style::INK);
+            // 视图与排序组收线（样机视图块 border-bottom hair）。
+            group_rule(ui);
+
+            // 命中数（样机 `.kz-fcount`：13px 粗数字 + 「张命中」，块底 hair 线）。
+            let total = entries
+                .iter()
+                .filter(|e| self.filter.matches_entry(e))
+                .count();
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(fmt_thousands(total)).font(style::count_font()));
+                ui.label(egui::RichText::new("张命中").font(style::side_font()));
+            });
+            group_rule(ui);
+
+            // 类别
+            if section(ui, "类别", self.filter.category != CategoryFilter::All) {
+                self.filter.category = CategoryFilter::All;
+            }
+            ui.horizontal_wrapped(|ui| {
+                for cat in CategoryFilter::ALL {
+                    let selected = self.filter.category == cat;
+                    if seg_btn(
                         ui,
-                        Id::unique(("pill", "branch", full)),
-                        label,
-                        Some(n),
+                        Id::unique(("pill", "cat", cat.label())),
+                        cat.label(),
                         selected,
                     )
                     .clicked()
                     {
-                        if selected {
-                            self.filter.branches.remove(full);
-                        } else {
-                            self.filter.branches.insert(full.clone());
-                        }
-                    }
-                    if i % 2 == 1 {
-                        ui.end_row();
+                        self.filter.category = cat;
                     }
                 }
             });
+            group_rule(ui);
 
-        // 费用柱状图
-        if section(ui, "费用", !self.filter.costs.is_empty()) {
-            self.filter.costs.clear();
-        }
-        let opts = self.cost_opts.clone();
-        self.histogram(ui, entries, &opts);
+            // 兵种（需求方 2026-12-10）：2 列排布——第一列 步兵 / 坦克 / 火炮，第二列 战斗机 / 轰炸机；
+            // 未来新增兵种按列序接在后。
+            if section(ui, "兵种", !self.filter.branches.is_empty()) {
+                self.filter.branches.clear();
+            }
+            let opts = self.branch_opts.clone();
+            const BRANCH_ORDER: [&str; 5] = [
+                "步兵单位",
+                "战斗机单位",
+                "坦克单位",
+                "轰炸机单位",
+                "火炮单位",
+            ];
+            let mut ordered: Vec<_> = BRANCH_ORDER
+                .iter()
+                .filter_map(|p| opts.iter().find(|(_, f)| f == p))
+                .cloned()
+                .collect();
+            for o in &opts {
+                if !ordered.iter().any(|(_, f)| f == &o.1) {
+                    ordered.push(o.clone());
+                }
+            }
+            // T96 返工：样式换套装行模样（无框文本行、计数右贴；需求方拍板），列序保持今早 2 列。
+            let branch_cell_w = (ui.available_width() - 8.0) / 2.0;
+            egui::Grid::new("kz_branch")
+                .num_columns(2)
+                .spacing([8.0, 2.0])
+                .show(ui, |ui| {
+                    for (i, (label, full)) in ordered.iter().enumerate() {
+                        let n = self
+                            .facet_count(entries, Dim::Branch, |e| e.card_type() == full.as_str());
+                        let selected = self.filter.branches.contains(full);
+                        if series_row(
+                            ui,
+                            Id::unique(("pill", "branch", full)),
+                            branch_cell_w,
+                            label,
+                            n,
+                            selected,
+                            None,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            if selected {
+                                self.filter.branches.remove(full);
+                            } else {
+                                self.filter.branches.insert(full.clone());
+                            }
+                        }
+                        if i % 2 == 1 {
+                            ui.end_row();
+                        }
+                    }
+                });
+            group_rule(ui);
+
+            // 费用柱状图
+            if section(ui, "费用", !self.filter.costs.is_empty()) {
+                self.filter.costs.clear();
+            }
+            let opts = self.cost_opts.clone();
+            self.histogram(ui, entries, &opts);
+            group_rule(ui);
+        } // end !dev_scroll_sidebar_bottom（bottom: 取证跳过上方五组）
 
         // 国家（C11 / T19：主国 5 + 盟国 5 各一行 5 列，中立独占一行；DIY 国家随 M9 数据源
         // 从第 4 行起接—— NationGrid 行布局由调用方给，不写死）。图标走 kz-media 后台解码。
-        if section(ui, "国家", !self.filter.nations.is_empty()) {
-            self.filter.nations.clear();
-        }
-        // facet 计数先算进局部表、选中集克隆：count/selected 持局部借用，
-        // on_toggle 才能拿到 &mut self.filter（借位互不交叠）。
-        let nations_all = [
-            Nation::Germany,
-            Nation::UnitedKingdom,
-            Nation::Japan,
-            Nation::SovietUnion,
-            Nation::UnitedStates,
-            Nation::France,
-            Nation::Italy,
-            Nation::Poland,
-            Nation::Finland,
-            Nation::Anzac,
-            Nation::Neutral,
-        ];
-        let counts: std::collections::HashMap<Nation, usize> = nations_all
-            .iter()
-            .map(|&n| {
-                (
-                    n,
-                    self.facet_count(entries, Dim::Nation, |e| e.nation() == n),
-                )
-            })
-            .collect();
-        let selected = self.filter.nations.clone();
-        NationGrid {
-            rows: vec![
-                NationRow {
-                    nations: nations_all[..5].to_vec(),
-                    wide: false,
-                },
-                NationRow {
-                    nations: nations_all[5..10].to_vec(),
-                    wide: false,
-                },
-                NationRow {
-                    nations: vec![Nation::Neutral],
-                    wide: true,
-                },
-            ],
-            selected: &selected,
-            count: &|n| counts.get(&n).copied().unwrap_or(0),
-            tag: &|_| None,
-        }
-        .show(ui, media, icon_dir, &mut |n| {
-            if self.filter.nations.contains(&n) {
-                self.filter.nations.remove(&n);
-            } else {
-                self.filter.nations.insert(n);
+        if skip < 6 {
+            if section(ui, "国家", !self.filter.nations.is_empty()) {
+                self.filter.nations.clear();
             }
-        });
+            // facet 计数先算进局部表、选中集克隆：count/selected 持局部借用，
+            // on_toggle 才能拿到 &mut self.filter（借位互不交叠）。
+            let nations_all = [
+                Nation::Germany,
+                Nation::UnitedKingdom,
+                Nation::Japan,
+                Nation::SovietUnion,
+                Nation::UnitedStates,
+                Nation::France,
+                Nation::Italy,
+                Nation::Poland,
+                Nation::Finland,
+                Nation::Anzac,
+                Nation::Neutral,
+            ];
+            let counts: std::collections::HashMap<Nation, usize> = nations_all
+                .iter()
+                .map(|&n| {
+                    (
+                        n,
+                        self.facet_count(entries, Dim::Nation, |e| e.nation() == n),
+                    )
+                })
+                .collect();
+            let selected = self.filter.nations.clone();
+            NationGrid {
+                rows: vec![
+                    NationRow {
+                        nations: nations_all[..5].to_vec(),
+                        wide: false,
+                    },
+                    NationRow {
+                        nations: nations_all[5..10].to_vec(),
+                        wide: false,
+                    },
+                    NationRow {
+                        nations: vec![Nation::Neutral],
+                        wide: true,
+                    },
+                ],
+                selected: &selected,
+                count: &|n| counts.get(&n).copied().unwrap_or(0),
+                tag: &|_| None,
+            }
+            .show(ui, media, icon_dir, &mut |n| {
+                if self.filter.nations.contains(&n) {
+                    self.filter.nations.remove(&n);
+                } else {
+                    self.filter.nations.insert(n);
+                }
+            });
+            group_rule(ui);
+        } // end skip<6
 
         // 稀有度（需求方 2026-12-10）：2 行 2 列——第一列 金卡 / 银卡，第二列 铜卡 / 铁卡。
-        if section(ui, "稀有度", !self.filter.rarities.is_empty()) {
-            self.filter.rarities.clear();
+        if skip < 7 {
+            if section(ui, "稀有度", !self.filter.rarities.is_empty()) {
+                self.filter.rarities.clear();
+            }
+            // T96 返工：样式换套装行模样（无框行 + 色点 + 计数右贴；需求方拍板），列序保持今早 2 列。
+            let rarities = [Rarity::Gold, Rarity::Iron, Rarity::Silver, Rarity::Bronze];
+            let rarity_cell_w = (ui.available_width() - 8.0) / 2.0;
+            egui::Grid::new("kz_rarity")
+                .num_columns(2)
+                .spacing([8.0, 2.0])
+                .show(ui, |ui| {
+                    for (i, r) in rarities.into_iter().enumerate() {
+                        let n = self.facet_count(entries, Dim::Rarity, |e| e.rarity() == r);
+                        let selected = self.filter.rarities.contains(&r);
+                        if series_row(
+                            ui,
+                            Id::unique(("pill", "rarity", rarity_label(r))),
+                            rarity_cell_w,
+                            rarity_label(r),
+                            n,
+                            selected,
+                            rarity_dot(r),
+                            false,
+                        )
+                        .clicked()
+                        {
+                            if selected {
+                                self.filter.rarities.remove(&r);
+                            } else {
+                                self.filter.rarities.insert(r);
+                            }
+                        }
+                        if i % 2 == 1 {
+                            ui.end_row();
+                        }
+                    }
+                });
+            group_rule(ui);
+        } // end skip<7
+
+        // 套装（需求方 2026-12-10）：2 列排布、正式系列按推出时间新 → 旧。
+        if skip < 8 {
+            // 样机口径（需求方拍板按图）：衍生物 / 中立不进套装组——它们在关系 / 国家组仍可筛。
+            if section(ui, "套装", !self.filter.series.is_empty()) {
+                self.filter.series.clear();
+            }
+            let mut opts = self.series_opts.clone();
+            sort_series_newest_first(&mut opts);
+            opts.retain(|s| s != "衍生物" && s != "中立");
+            let cell_w = (ui.available_width() - 8.0) / 2.0; // setlist 列距 8
+            egui::Grid::new("kz_series")
+                .num_columns(2)
+                .spacing([8.0, 2.0]) // 样机 `.kz-setlist { gap: 2px 8px }`
+                .show(ui, |ui| {
+                    for (i, s) in opts.iter().enumerate() {
+                        let n =
+                            self.facet_count(entries, Dim::Series, |e| e.series() == s.as_str());
+                        let selected = self.filter.series.contains(s);
+                        if series_row(
+                            ui,
+                            Id::unique(("pill", "series", s)),
+                            cell_w,
+                            s,
+                            n,
+                            selected,
+                            None,
+                            i == 0, // 推出时间最新（排序首位）→「最新」标
+                        )
+                        .clicked()
+                        {
+                            if selected {
+                                self.filter.series.remove(s);
+                            } else {
+                                self.filter.series.insert(s.clone());
+                            }
+                        }
+                        if i % 2 == 1 {
+                            ui.end_row();
+                        }
+                    }
+                });
+            group_rule(ui);
+        } // end skip<8
+
+        // 现役状态（决策 #33：活跃/预备均可构筑，仅作筛选项）。组名 / 语义 / 多选逻辑不动；
+        // 皮 = 样机分段钮（kz-tg，无计数——样机口径）。
+        if skip < 9 {
+            if section(ui, "现役状态", !self.filter.status.is_empty()) {
+                self.filter.status.clear();
+            }
+            ui.horizontal_wrapped(|ui| {
+                for key in ["活跃", "预备"] {
+                    let selected = self.filter.status.contains(key);
+                    if seg_btn(ui, Id::unique(("pill", "status", key)), key, selected).clicked() {
+                        if selected {
+                            self.filter.status.remove(key);
+                        } else {
+                            self.filter.status.insert(key.to_owned());
+                        }
+                    }
+                }
+            });
+            group_rule(ui);
+        } // end skip<9
+
+        // 卡池。同上：结构不动，皮 = 分段钮。
+        if skip < 10 {
+            if section(ui, "卡池", !self.filter.pools.is_empty()) {
+                self.filter.pools.clear();
+            }
+            ui.horizontal_wrapped(|ui| {
+                for key in ["可构筑", "老兵", "衍生物"] {
+                    let selected = self.filter.pools.contains(key);
+                    if seg_btn(ui, Id::unique(("pill", "pool", key)), key, selected).clicked() {
+                        if selected {
+                            self.filter.pools.remove(key);
+                        } else {
+                            self.filter.pools.insert(key.to_owned());
+                        }
+                    }
+                }
+            });
+            group_rule(ui);
+        } // end skip<10
+
+        // 关系（C10：从属 / 老兵 / 衍生物——mirror 旧库 RELATION_ORDER，T16 步骤 6）。
+        // 皮 = 套装行模样（T96 返工：需求方拍板「做 A2 模样的替换」= 左侧栏第 2 条的套装模样）。
+        if section(ui, "关系", !self.filter.relations.is_empty()) {
+            self.filter.relations.clear();
         }
-        let rarities = [Rarity::Gold, Rarity::Iron, Rarity::Silver, Rarity::Bronze];
-        egui::Grid::new("kz_rarity")
+        let rel_cell_w = (ui.available_width() - 8.0) / 2.0;
+        egui::Grid::new("kz_relation")
             .num_columns(2)
-            .spacing([6.0, style::ROW_GAP])
+            .spacing([8.0, 2.0])
             .show(ui, |ui| {
-                for (i, r) in rarities.into_iter().enumerate() {
-                    let n = self.facet_count(entries, Dim::Rarity, |e| e.rarity() == r);
-                    let selected = self.filter.rarities.contains(&r);
-                    if pill(
+                for (i, label) in RELATION_LABELS.into_iter().enumerate() {
+                    let n = self.facet_count(entries, Dim::Relation, |e| match e {
+                        CardEntry::Official(c) => has_relation_flag(c, label),
+                        CardEntry::Diy(_) => false,
+                    });
+                    let selected = self.filter.relations.contains(label);
+                    if series_row(
                         ui,
-                        Id::unique(("pill", "rarity", rarity_label(r))),
-                        rarity_label(r),
-                        Some(n),
+                        Id::unique(("pill", "rel", label)),
+                        rel_cell_w,
+                        label,
+                        n,
                         selected,
+                        None,
+                        false,
                     )
                     .clicked()
                     {
                         if selected {
-                            self.filter.rarities.remove(&r);
+                            self.filter.relations.remove(label);
                         } else {
-                            self.filter.rarities.insert(r);
+                            self.filter.relations.insert((*label).to_owned());
                         }
                     }
+                    // 与兵种/稀有度/套装同款：偶数序换行（尾行由 Grid 收尾——不写 end_row
+                    // 时所有格子挤进第 1 行、超出 num_columns 的格子不可见，bottom2 实拍抓到）。
                     if i % 2 == 1 {
                         ui.end_row();
                     }
                 }
             });
-
-        // 套装（需求方 2026-12-10）：2 列排布、正式系列按推出时间新 → 旧（衍生物 / 中立垫底）。
-        if section(ui, "套装", !self.filter.series.is_empty()) {
-            self.filter.series.clear();
-        }
-        let mut opts = self.series_opts.clone();
-        sort_series_newest_first(&mut opts);
-        egui::Grid::new("kz_series")
-            .num_columns(2)
-            .spacing([6.0, style::ROW_GAP])
-            .show(ui, |ui| {
-                for (i, s) in opts.iter().enumerate() {
-                    let n = self.facet_count(entries, Dim::Series, |e| e.series() == s.as_str());
-                    let selected = self.filter.series.contains(s);
-                    if pill(ui, Id::unique(("pill", "series", s)), s, Some(n), selected).clicked() {
-                        if selected {
-                            self.filter.series.remove(s);
-                        } else {
-                            self.filter.series.insert(s.clone());
-                        }
-                    }
-                    if i % 2 == 1 {
-                        ui.end_row();
-                    }
-                }
-            });
-
-        // 现役状态（决策 #33：活跃/预备均可构筑，仅作筛选项）
-        if section(ui, "现役状态", !self.filter.status.is_empty()) {
-            self.filter.status.clear();
-        }
-        ui.horizontal_wrapped(|ui| {
-            for key in ["活跃", "预备"] {
-                let n = self.facet_count(entries, Dim::Status, |e| e.status_key() == key);
-                let selected = self.filter.status.contains(key);
-                if pill(
-                    ui,
-                    Id::unique(("pill", "status", key)),
-                    key,
-                    Some(n),
-                    selected,
-                )
-                .clicked()
-                {
-                    if selected {
-                        self.filter.status.remove(key);
-                    } else {
-                        self.filter.status.insert(key.to_owned());
-                    }
-                }
-            }
-        });
-
-        // 卡池
-        if section(ui, "卡池", !self.filter.pools.is_empty()) {
-            self.filter.pools.clear();
-        }
-        ui.horizontal_wrapped(|ui| {
-            for key in ["可构筑", "老兵", "衍生物"] {
-                let n = self.facet_count(entries, Dim::Pool, |e| e.pool_key() == key);
-                let selected = self.filter.pools.contains(key);
-                if pill(
-                    ui,
-                    Id::unique(("pill", "pool", key)),
-                    key,
-                    Some(n),
-                    selected,
-                )
-                .clicked()
-                {
-                    if selected {
-                        self.filter.pools.remove(key);
-                    } else {
-                        self.filter.pools.insert(key.to_owned());
-                    }
-                }
-            }
-        });
-
-        // 关系（C10：从属 / 老兵 / 衍生物——mirror 旧库 RELATION_ORDER，T16 步骤 6）
-        if section(ui, "关系", !self.filter.relations.is_empty()) {
-            self.filter.relations.clear();
-        }
-        ui.horizontal_wrapped(|ui| {
-            for label in RELATION_LABELS {
-                let n = self.facet_count(entries, Dim::Relation, |e| match e {
-                    CardEntry::Official(c) => has_relation_flag(c, label),
-                    CardEntry::Diy(_) => false,
-                });
-                let selected = self.filter.relations.contains(label);
-                if pill(
-                    ui,
-                    Id::unique(("pill", "rel", label)),
-                    label,
-                    Some(n),
-                    selected,
-                )
-                .clicked()
-                {
-                    if selected {
-                        self.filter.relations.remove(label);
-                    } else {
-                        self.filter.relations.insert((*label).to_owned());
-                    }
-                }
-            }
-        });
+        group_rule(ui);
     }
 
     fn histogram(&mut self, ui: &mut egui::Ui, entries: &[CardEntry<'_>], opts: &[u8]) {
@@ -946,7 +1022,9 @@ impl CardsPage {
             .collect();
         let max = counts.iter().map(|(_, n)| *n).max().unwrap_or(1).max(1);
         const COL_W: f32 = 26.0;
-        const BAR_AREA: f32 = 44.0;
+        const BAR_AREA: f32 = 24.0;
+        /// 柱色 rgba(0,0,0,.2)（样机 `.kz-fbar i`）。
+        const BAR_COLOR: egui::Color32 = egui::Color32::from_black_alpha(51);
         // 需求方 2026-12-10：费用 = 2 行 6 列（现数据 12 桶正好；未来新桶自动落到第 3 行）。
         // 不用 Grid：其列宽吃 interact_size.x（默认 40）下限，6 列超出侧栏会裁掉末列——
         // 用 horizontal 行 + chunks(6)，间距改在行闭包内不外泄。
@@ -958,34 +1036,40 @@ impl CardsPage {
                     let (rect, resp) =
                         ui.allocate_exact_size(Vec2::new(COL_W, BAR_AREA + 32.0), Sense::click());
                     let painter = ui.painter_at(rect);
-                    // 柱：底对齐，高度∝计数；选中 = ink，常态 = line。
+                    // 柱（样机 `.kz-fbar`）：宽 18、底对齐、高度∝计数；选中 = ink。
                     let bar_h = if *n > 0 {
                         3.0 + (BAR_AREA - 3.0) * (*n as f32 / max as f32)
                     } else {
                         0.0
                     };
                     let bar = egui::Rect::from_min_size(
-                        egui::pos2(rect.center().x - 11.0, rect.top() + BAR_AREA - bar_h),
-                        Vec2::new(22.0, bar_h),
+                        egui::pos2(rect.center().x - 9.0, rect.top() + BAR_AREA - bar_h),
+                        Vec2::new(18.0, bar_h),
                     );
-                    painter.rect_filled(bar, 0.0, if selected { style::INK } else { style::LINE });
+                    painter.rect_filled(bar, 0.0, if selected { style::INK } else { BAR_COLOR });
+                    // 标注顺序 = 需求方 2026-12-10 拍板「按图」：费用在上（选中加粗 ink）、
+                    // 张数在下（10px 小字）——样机 `.kz-fbar` 的 `<b>费用</b><small>张数</small>`。
                     painter.text(
                         egui::pos2(rect.center().x, rect.top() + BAR_AREA + 8.0),
-                        Align2::CENTER_CENTER,
-                        n.to_string(),
-                        style::label(),
-                        if selected { style::INK } else { style::MUTED },
-                    );
-                    painter.text(
-                        egui::pos2(rect.center().x, rect.top() + BAR_AREA + 24.0),
                         Align2::CENTER_CENTER,
                         if *cost == kz_core::COST_BUCKET_MAX {
                             "12+".to_owned()
                         } else {
                             cost.to_string()
                         },
-                        style::label(),
-                        style::MUTED2,
+                        if selected {
+                            style::side_font_strong()
+                        } else {
+                            style::side_font()
+                        },
+                        if selected { style::INK } else { style::DIM },
+                    );
+                    painter.text(
+                        egui::pos2(rect.center().x, rect.top() + BAR_AREA + 24.0),
+                        Align2::CENTER_CENTER,
+                        n.to_string(),
+                        style::label_xs(),
+                        style::DIM,
                     );
                     if resp.clicked() {
                         if selected {
@@ -1345,17 +1429,14 @@ impl CardsPage {
         egui::ScrollArea::vertical()
             .auto_shrink(false)
             .show(ui, |ui| {
-                // 卡图（半尺寸纹理 208×293 原尺寸 1:1 显示；灰框 = 图本尺寸，无灰边——需求方
-                // 2026-12-10「缩小边框到卡牌图合适填充背景」；未加载 = 灰底占位）。
-                // 卡图 = 半尺寸纹理原生 208px 1:1、居中四周留白（样机 03 口径——面板 340 而图
-                // 不满框；极窄窗口按可用宽收，防溢出）。
-                let img_w = style::DETAIL_IMG_W
-                    .min(ui.available_width() - 32.0)
-                    .max(120.0);
-                let img_h = img_w * IMG_RATIO;
+                // 卡图（T96 返工：右栏收窄到 253 后图框撑满面板——需求方「放大卡图比例」）：
+                // 宽 = 面板宽 − 左右留白 12×2，高按卡图比例反推（≈229×322），图 contain 不裁切；
+                // 极窄窗口按可用宽收容器宽防溢出；未加载 = 灰底占位。
+                let box_w = (style::SIDE_DETAIL_W - 24.0).min(ui.available_width());
+                let box_h = box_w / IMG_RATIO;
                 let rect = ui
                     .vertical_centered(|ui| {
-                        ui.allocate_exact_size(Vec2::new(img_w, img_h), Sense::hover())
+                        ui.allocate_exact_size(Vec2::new(box_w, box_h), Sense::hover())
                             .0
                     })
                     .inner;
@@ -1363,7 +1444,7 @@ impl CardsPage {
                 painter.rect_filled(rect, 0.0, style::SURFACE2);
                 if let Some(tex) = media.grid_texture(&id, &card.image_rel) {
                     let tex_size = tex.resolution_vec2();
-                    let scale = (img_w / tex_size.x).min(1.0);
+                    let scale = (rect.width() / tex_size.x).min(rect.height() / tex_size.y);
                     let draw = tex_size * scale;
                     let pos = rect.center() - draw * 0.5;
                     painter.image(
@@ -1410,16 +1491,26 @@ impl CardsPage {
                             card.series,
                             rarity_label(card.rarity)
                         ))
-                        .color(style::MUTED),
+                        .color(style::DIM),
                     );
-                    ui.label(egui::RichText::new(&card.name).font(style::label_strong()));
+                    // 卡名 16px 粗（样机 `.kz-detail h2`）。
+                    ui.label(egui::RichText::new(&card.name).font(style::detail_name_font()));
                     // 英文名（C18 / 验收 24：中英文名齐全）。
                     ui.label(
                         egui::RichText::new(&card.english)
                             .font(style::label_small())
                             .color(style::MUTED2),
                     );
-                    ui.label(egui::RichText::new(&card.text_flat).color(style::INK2));
+                    // 正文（样机 `.kz-text`：居中、max-width 232）。
+                    let text_galley = ui.painter().layout(
+                        card.text_flat.clone(),
+                        style::label(),
+                        style::INK2,
+                        232.0,
+                    );
+                    let (trect, _) = ui.allocate_exact_size(text_galley.size(), Sense::hover());
+                    ui.painter()
+                        .galley(trect.left_top(), text_galley, style::INK2);
                 });
                 // 关键词行（任务卡 T20 步骤 2）。
                 if !card.keywords.is_empty() {
@@ -1452,15 +1543,18 @@ impl CardsPage {
                 // 手写两列（样机 02：标签左对齐 + 值贴列右缘，行底 1px 细线）。
                 // 不用 Grid：列宽吃 interact_size 下限、且旧「horizontal 嵌 RTL」写法
                 // 实测值叠回长标签（「导入码 9s」重叠，R4 放大复核发现——坑 #22 同族）。
-                let pair_w = (ui.available_width() - style::GROUP_GAP) / 2.0;
-                for (l1, v1, l2, v2) in &attrs {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = style::GROUP_GAP;
-                        attr_pair(ui, pair_w, l1, v1);
-                        attr_pair(ui, pair_w, l2, v2);
-                    });
-                    ui.add_space(8.0); // 行距（原 Grid spacing y 同值）
-                }
+                // 列距 20 / 行高 28 紧排（样机 `.kz-stats` gap 0 20、行高 28）。
+                let pair_w = (ui.available_width() - style::ATTR_GAP) / 2.0;
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for (l1, v1, l2, v2) in &attrs {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = style::ATTR_GAP;
+                            attr_pair(ui, pair_w, l1, v1);
+                            attr_pair(ui, pair_w, l2, v2);
+                        });
+                    }
+                });
                 // 复制导入码（任务卡 T20 步骤 4 / 验收 26）：egui 自带剪贴板。
                 if let Some(code) = &card.import_code {
                     ui.vertical_centered(|ui| {
@@ -1504,13 +1598,59 @@ impl CardsPage {
                     ui.label(egui::RichText::new("关联卡").font(style::label_strong()));
                     for (rid, tag) in &related {
                         if let Some(rc) = data.card(rid) {
-                            let btn = egui::Button::new(
-                                egui::RichText::new(format!("{tag} · {}", rc.official_name))
-                                    .color(style::INK)
-                                    .font(style::label()),
-                            )
-                            .frame(false);
-                            if ui.add(btn).clicked() {
+                            // relrow（样机 `.kz-relrow`）：行高 36、缩略图 28 高 contain、名称居左
+                            // 角色灰字右贴、行底 hair 线、hover 灰底。整行可点跳转 + 滚动定位。
+                            let (rect, resp) = ui.allocate_exact_size(
+                                vec2(ui.available_width(), 36.0),
+                                egui::Sense::click(),
+                            );
+                            let p = ui.painter_at(rect);
+                            if resp.hovered() {
+                                p.rect_filled(rect, 0.0, style::SURFACE2);
+                            }
+                            p.line_segment(
+                                [rect.left_bottom(), rect.right_bottom()],
+                                Stroke::new(1.0, style::HAIR),
+                            );
+                            let cy = rect.center().y;
+                            const REL_IMG_H: f32 = 28.0;
+                            if let Some(tex) = media.grid_texture(rid, &rc.image_rel) {
+                                let ts = tex.resolution_vec2();
+                                let scale = (REL_IMG_H / ts.y).min(1.0);
+                                let draw = ts * scale;
+                                let pos = pos2(rect.left() + 2.0 + draw.x * 0.5, cy) - draw * 0.5;
+                                p.image(
+                                    tex.id(),
+                                    egui::Rect::from_min_size(pos, draw),
+                                    egui::Rect::from_min_max(
+                                        egui::pos2(0.0, 0.0),
+                                        egui::pos2(1.0, 1.0),
+                                    ),
+                                    style::BG,
+                                );
+                            } else {
+                                let r = egui::Rect::from_center_size(
+                                    pos2(rect.left() + 2.0 + REL_IMG_H * IMG_RATIO * 0.5, cy),
+                                    vec2(REL_IMG_H * IMG_RATIO, REL_IMG_H),
+                                );
+                                p.rect_filled(r, 0.0, style::SURFACE2);
+                            }
+                            // 名称超长由 painter_at 裁剪兜底（不越行；卡名实测均远短于可用宽）。
+                            p.text(
+                                pos2(rect.left() + 32.0, cy),
+                                Align2::LEFT_CENTER,
+                                &rc.official_name,
+                                style::label(),
+                                style::INK,
+                            );
+                            p.text(
+                                pos2(rect.right() - 2.0, cy),
+                                Align2::RIGHT_CENTER,
+                                tag,
+                                style::label(),
+                                style::DIM,
+                            );
+                            if resp.clicked() {
                                 self.selected = Some((*rid).to_owned());
                                 self.scroll_to_id = Some((*rid).to_owned());
                             }
@@ -1525,7 +1665,7 @@ impl CardsPage {
                 )
                 .fill(style::INK);
                 if ui
-                    .add_sized(Vec2::new(ui.available_width(), 30.0), join)
+                    .add_sized(Vec2::new(ui.available_width(), 28.0), join)
                     .clicked()
                 {
                     self.notice = Some((
@@ -1533,24 +1673,23 @@ impl CardsPage {
                         "加入卡组——后续里程碑接入".to_owned(),
                     ));
                 }
-                ui.vertical_centered(|ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                egui::RichText::new("送入白板")
-                                    .color(style::MUTED)
-                                    .font(style::label()),
-                            )
-                            .frame(false),
-                        )
-                        .clicked()
-                    {
-                        self.notice = Some((
-                            crate::widgets::toast::Kind::Warn,
-                            "送入白板——后续里程碑接入".to_owned(),
-                        ));
-                    }
-                });
+                // 送入白板（1px ink 描边钮；T96 返工：宽度整宽对齐「加入卡组」——需求方）。
+                let send = egui::Button::new(
+                    egui::RichText::new("送入白板")
+                        .color(style::INK)
+                        .font(style::label()),
+                )
+                .fill(style::BG)
+                .stroke(Stroke::new(1.0, style::INK));
+                if ui
+                    .add_sized(Vec2::new(ui.available_width(), 28.0), send)
+                    .clicked()
+                {
+                    self.notice = Some((
+                        crate::widgets::toast::Kind::Warn,
+                        "送入白板——后续里程碑接入".to_owned(),
+                    ));
+                }
             });
 
         close
@@ -1559,66 +1698,163 @@ impl CardsPage {
 
 // ---------- 组件 ----------
 
+/// 筛选组题（样机 `.kz-fg h4`）：粗题 + 「清除」**恒显**（灰字 hover 下划线；未激活时点了
+/// 是空操作）。组块结构 = 本函数（上留白 + 题行 + 题下距）→ 组内容 → `group_rule()`（组底线）。
 fn section(ui: &mut egui::Ui, title: &str, active: bool) -> bool {
     let mut cleared = false;
-    // 组间距 12px（A.css `.filter-groups { gap: 12px }`，决策 #49）——统一在组题前加，
-    // 不逐组手写；组内行距由 sidebar 滚动区的 item_spacing.y = ROW_GAP 承担。
-    ui.add_space(style::GROUP_GAP);
+    ui.add_space(style::GROUP_PAD_V);
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(title).font(style::label_strong()));
-        if active {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add(
-                        egui::Button::new(egui::RichText::new("清除").color(style::MUTED))
-                            .frame(false),
-                    )
-                    .clicked()
-                {
-                    cleared = true;
-                }
-            });
-        }
+        ui.label(egui::RichText::new(title).font(style::side_font_strong()));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let clear = ui.add(
+                egui::Button::new(
+                    egui::RichText::new("清除")
+                        .color(style::DIM)
+                        .font(style::side_font()),
+                )
+                .frame(false),
+            );
+            if clear.hovered() {
+                underline(ui, &clear, style::INK);
+            }
+            if clear.clicked() && active {
+                cleared = true;
+            }
+        });
     });
-    ui.add_space(2.0);
+    ui.add_space(style::GROUP_TITLE_GAP);
     cleared
 }
 
-/// pill 按钮：选中 = 黑底白字，常态 = 白底 1px line 描边；切换带微档过渡
-/// （M-04：120ms 线性，只过渡底色 / 字色 / 描边透明度，不位移不缩放——决策 #48 免连续帧）。
-/// `id` 必须逐颗稳定（Id::unique 元组源，组前缀区分——pool:老兵 与 rel:老兵 是两颗 pill）。
-fn pill(
-    ui: &mut egui::Ui,
-    id: Id,
-    label: &str,
-    count: Option<usize>,
-    selected: bool,
-) -> egui::Response {
-    let text = match count {
-        Some(n) => format!("{label} {}", n),
-        None => label.to_owned(),
-    };
-    let t = anim::toggle(ui.ctx(), id, selected, style::MOTION_MICRO);
-    let fill = style::BG.lerp_to_gamma(style::INK, t);
-    let text_color = style::INK.lerp_to_gamma(style::ON_INK, t);
-    let stroke = Stroke::new(1.0, anim::fade(style::LINE, 1.0 - t));
-    let btn = egui::Button::new(
-        egui::RichText::new(text)
-            .color(text_color)
-            .font(style::pill_font()),
-    )
-    .fill(fill)
-    .stroke(stroke);
-    // 小 chip 尺寸（决策 #49：components.css `.pill` = 9.5px 字 + padding 1×6，高 ≈17px）——
-    // egui Button 无 per-button padding，局部覆写 spacing、不外泄到调用方 Ui。
-    ui.scope(|ui| {
-        ui.spacing_mut().button_padding = style::PILL_PAD;
-        ui.add(btn)
-    })
-    .inner
+/// 组底 1px hair 分隔线（样机 `.kz-fg { border-bottom: 1px solid var(--hair) }`）。
+/// 每组内容渲染完后调用一次（命中数块同样收线）。
+fn group_rule(ui: &mut egui::Ui) {
+    ui.add_space(6.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, style::HAIR);
 }
 
-/// 筛选 chip：「组 值 ×」，点击整颗移除（小 chip 尺寸随 pill，决策 #49）。
+/// 分段钮（样机 `.kz-tg`）：22px 高（T96 返工压密）、无边框、hover 内底线、选中黑底白字。
+/// 视图 / 模式 / 类别 / 现役状态 / 卡池 / 反选 / 列表形式 / 页面行数 / 页面列数用。
+fn seg_btn(ui: &mut egui::Ui, id: Id, label: &str, selected: bool) -> egui::Response {
+    let t = anim::toggle(ui.ctx(), id, selected, style::MOTION_MICRO);
+    let font = style::side_font();
+    let text_color = style::INK.lerp_to_gamma(style::ON_INK, t);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), text_color);
+    let w = galley.size().x + 24.0; // padding 0 12（样机 .kz-tg）
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, style::CHIP_H), egui::Sense::click());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 0.0, style::BG.lerp_to_gamma(style::INK, t));
+    if resp.hovered() && t < 1.0 {
+        // hover = 内底 1px ink 线（样机 `box-shadow: inset 0 -1px 0 var(--ink)`）。
+        let y = rect.bottom() - 1.0;
+        p.line_segment(
+            [pos2(rect.left() + 6.0, y), pos2(rect.right() - 6.0, y)],
+            Stroke::new(1.0, anim::fade(style::INK, 1.0 - t)),
+        );
+    }
+    p.galley(
+        pos2(
+            rect.center().x - galley.size().x * 0.5,
+            rect.center().y - galley.size().y * 0.5,
+        ),
+        galley,
+        text_color,
+    );
+    resp
+}
+
+/// 套装行（样机 `.kz-srow` + `.kz-setlist` 2 列网格）：无边框文本行、[色点] 名称左 +
+/// 「最新」黑底小标（首行）+ 计数右贴 dim；hover 1px ink 框；选中黑底白字（标反白）。
+/// T96 返工：兵种 / 稀有度 / 关系统一换此模样（需求方拍板「做 A2 模样的替换」）；
+/// 稀有度色点随行（`.kz-dot` 9×9 四档黑白灰）。
+#[allow(clippy::too_many_arguments)]
+fn series_row(
+    ui: &mut egui::Ui,
+    id: Id,
+    cell_w: f32,
+    label: &str,
+    count: usize,
+    selected: bool,
+    dot: Option<(Color32, Option<Color32>)>,
+    is_new: bool,
+) -> egui::Response {
+    let t = anim::toggle(ui.ctx(), id, selected, style::MOTION_MICRO);
+    let name_color = style::INK.lerp_to_gamma(style::ON_INK, t);
+    let count_color = style::DIM.lerp_to_gamma(style::DIMW, t);
+    let name_g = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), style::side_font(), name_color);
+    let count_g = ui
+        .painter()
+        .layout_no_wrap(count.to_string(), style::label_xs(), count_color);
+    let (rect, resp) = ui.allocate_exact_size(vec2(cell_w, style::CHIP_H), egui::Sense::click());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 0.0, style::BG.lerp_to_gamma(style::INK, t));
+    if resp.hovered() && t < 1.0 {
+        p.rect_stroke(
+            rect,
+            0.0,
+            Stroke::new(1.0, style::INK),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let cy = rect.center().y;
+    let mut name_x = rect.left() + 8.0;
+    if let Some((fill, ring)) = dot {
+        let c = pos2(name_x + 4.5, cy);
+        p.circle_filled(c, 4.5, fill);
+        if let Some(ring) = ring {
+            p.circle_stroke(c, 4.5, Stroke::new(1.0, ring));
+        }
+        name_x += 9.0 + 5.0;
+    }
+    p.galley(
+        pos2(name_x, rect.top() + (style::CHIP_H - name_g.size().y) * 0.5),
+        name_g.clone(),
+        name_color,
+    );
+    let x = name_x + name_g.size().x + 5.0;
+    if is_new {
+        // 「最新」标（样机 `.kz-srow em`：10px 黑底白字 padding 1px 4px；选中行反白——
+        // 底 INK→BG、字 BG→INK，两处 lerp 方向相反，T96 实拍曾写同向致黑底黑字不可见）。
+        let tag_g = ui.painter().layout_no_wrap(
+            "最新".to_owned(),
+            style::label_xs(),
+            style::BG.lerp_to_gamma(style::INK, t),
+        );
+        let tag_rect = Rect::from_min_size(pos2(x, cy - 8.0), vec2(tag_g.size().x + 8.0, 16.0));
+        p.rect_filled(tag_rect, 0.0, style::INK.lerp_to_gamma(style::BG, t));
+        p.galley(
+            pos2(tag_rect.left() + 4.0, cy - tag_g.size().y * 0.5),
+            tag_g,
+            style::BG,
+        );
+    }
+    p.galley(
+        pos2(
+            rect.right() - 8.0 - count_g.size().x,
+            rect.top() + (style::CHIP_H - count_g.size().y) * 0.5,
+        ),
+        count_g,
+        count_color,
+    );
+    resp
+}
+
+/// 稀有度点（样机 `.kz-dot` 四档黑白灰：铁=黑 / 铜=黑 62% / 银=黑 34% / 金=白底黑圈）。
+fn rarity_dot(r: Rarity) -> Option<(Color32, Option<Color32>)> {
+    match r {
+        Rarity::Iron => Some((style::INK, None)),
+        Rarity::Bronze => Some((Color32::from_black_alpha(158), None)),
+        Rarity::Silver => Some((Color32::from_black_alpha(87), None)),
+        Rarity::Gold => Some((style::BG, Some(style::INK))),
+    }
+}
+
+/// 筛选 chip：「组 值 ×」，点击整颗移除（小 chip 尺寸随 live 版 .pill 规格，仅此处保留）。
 fn chip(ui: &mut egui::Ui, label: &str) -> egui::Response {
     let btn = egui::Button::new(
         egui::RichText::new(format!("{label} ✕"))
@@ -1994,18 +2230,18 @@ fn attr_pair(ui: &mut egui::Ui, w: f32, label: &str, value: &str) {
         egui::Align2::LEFT_CENTER,
         label,
         style::label(),
-        style::MUTED,
+        style::DIM,
     );
     ui.painter().text(
         egui::pos2(rect.right(), cy),
         egui::Align2::RIGHT_CENTER,
         value,
-        style::label_strong(),
+        style::label(),
         style::INK,
     );
     ui.painter().line_segment(
         [rect.left_bottom(), rect.right_bottom()],
-        Stroke::new(1.0, style::LINE_SOFT),
+        Stroke::new(1.0, style::HAIR),
     );
 }
 

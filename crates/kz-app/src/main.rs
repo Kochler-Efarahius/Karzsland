@@ -327,10 +327,20 @@ impl eframe::App for App {
                 ctx.request_repaint();
                 // select:<名>：第 40 帧先选中网格第一张卡（详情面板 M-05 淡入 320ms ≈
                 // 20 帧），第 70 帧才拍——交互后状态全程零键盘取证。
+                // bottom:<名>：侧栏跳过前 5 组再拍（国家→卡池）；
+                // bottom2:<名>：跳过前 8 组再拍（现役/卡池/关系）。
+                // ——T96 折叠线下组块取证；egui 0.38 滚动通道实测到不了底（坑 #29），
+                // 取证期临时绕过（需求方知情），正式运行零影响。
                 if self.dev_shot_frame == 40 {
                     if let Some(tag) = self.dev_shot_pending.clone() {
                         if let Some(name) = tag.strip_prefix("select:") {
                             self.cards.debug_select_first(&self.data, &self.diy);
+                            self.dev_shot_pending = Some(name.to_owned());
+                        } else if let Some(name) = tag.strip_prefix("bottom:") {
+                            self.cards.debug_skip_sidebar_blocks(5);
+                            self.dev_shot_pending = Some(name.to_owned());
+                        } else if let Some(name) = tag.strip_prefix("bottom2:") {
+                            self.cards.debug_skip_sidebar_blocks(8);
                             self.dev_shot_pending = Some(name.to_owned());
                         }
                     }

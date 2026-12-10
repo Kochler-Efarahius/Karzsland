@@ -10,9 +10,9 @@ use kz_media::CardMedia;
 
 use crate::{pages::Route, style, widgets::anim};
 
-/// 展开态高度 / 收起态一行高度（px）。
-pub const BAR_H_EXPANDED: f32 = 44.0;
-pub const BAR_H_COLLAPSED: f32 = 30.0;
+/// 展开态高度 / 收起态一行高度（px）——T96 返工：需求方「尽可能使顶栏占比小」。
+pub const BAR_H_EXPANDED: f32 = 32.0;
+pub const BAR_H_COLLAPSED: f32 = 24.0;
 /// 搜索框宽。
 const SEARCH_W: f32 = 200.0;
 /// 结果下拉最多条数（决策 #45）。
@@ -118,16 +118,30 @@ impl TopBar {
             .show(ui, |ui| {
                 let rect = ui.clip_rect();
                 // 交叉淡：展开行在 t>0.5 侧淡入（(t-0.5)*2），收起行在 t<0.5 侧淡入（1-t*2）。
+                // 行中线记下来画品牌——品牌此前画在整面板中线，而内容行从顶部起排，两条
+                // 中线差 ~6px = 需求方「文字高度不齐」根因（T96 返工实证）。
+                let row_center_y;
                 if t > 0.5 {
                     ui.set_opacity((t - 0.5) * 2.0);
-                    out.page = self.expanded_row(ui, route, data, media, hotkey_hint);
+                    let resp = self.expanded_row(ui, route, data, media, hotkey_hint);
+                    row_center_y = resp.response.rect.center().y;
+                    out.page = resp.inner;
                 } else {
                     ui.set_opacity(1.0 - t * 2.0);
-                    self.collapsed_row(ui, route, hit_count, hit_label, data, media, hotkey_hint);
+                    let resp = self.collapsed_row(
+                        ui,
+                        route,
+                        hit_count,
+                        hit_label,
+                        data,
+                        media,
+                        hotkey_hint,
+                    );
+                    row_center_y = resp.response.rect.center().y;
                 }
-                // 品牌：绝对居中画在可视面板中线（X2 已有；0.38 Panel 闭包内用 clip_rect，坑 #15）。
+                // 品牌：水平绝对居中（X2）+ 垂直对齐内容行中线（同上根因修正）。
                 ui.painter().text(
-                    egui::pos2(rect.center().x, rect.center().y),
+                    egui::pos2(rect.center().x, row_center_y),
                     Align2::CENTER_CENTER,
                     "KARZSLAND  卡兹大陆",
                     style::brand(),
@@ -143,7 +157,7 @@ impl TopBar {
         out
     }
 
-    /// 展开行：6 导航（X1）｜弹性空间｜搜索框｜收起 ▴（X3）。
+    /// 展开行：6 导航（X1，无框文字钮）｜弹性空间｜搜索框｜收起 ▴（X3）。
     #[allow(clippy::too_many_arguments)]
     fn expanded_row(
         &mut self,
@@ -152,9 +166,9 @@ impl TopBar {
         data: &OfficialData,
         media: &mut CardMedia,
         hotkey_hint: &str,
-    ) -> Option<crate::pages::Page> {
+    ) -> egui::InnerResponse<Option<crate::pages::Page>> {
         let mut clicked = None;
-        ui.horizontal(|ui| {
+        let resp = ui.horizontal(|ui| {
             ui.add_space(12.0);
             for page in crate::pages::Page::ALL {
                 let selected = route.current == page;
@@ -165,7 +179,8 @@ impl TopBar {
                         .font(style::label())
                         .color(style::MUTED)
                 };
-                let resp = ui.add(egui::Button::new(text));
+                // 无框文字钮（样机 X1：文字导航、选中加粗 + 底线；框体徒增顶栏高度）。
+                let resp = ui.add(egui::Button::new(text).frame(false));
                 if resp.clicked() {
                     clicked = Some(page);
                 }
@@ -189,17 +204,23 @@ impl TopBar {
             }
             ui.add_space(8.0);
             if ui
-                .button(
-                    egui::RichText::new("收起 ▴")
-                        .font(style::label())
-                        .color(style::MUTED),
+                .add(
+                    egui::Button::new(
+                        egui::RichText::new("收起 ▴")
+                            .font(style::label())
+                            .color(style::MUTED),
+                    )
+                    .frame(false),
                 )
                 .clicked()
             {
                 self.expanded = false;
             }
         });
-        clicked
+        egui::InnerResponse {
+            inner: clicked,
+            response: resp.response,
+        }
     }
 
     /// 收起态一行（X4，搜索框保留 #45）：品牌｜当前页｜计数｜弹性｜搜索框｜展开顶栏 ▾。
@@ -213,7 +234,7 @@ impl TopBar {
         data: &OfficialData,
         media: &mut CardMedia,
         hotkey_hint: &str,
-    ) {
+    ) -> egui::InnerResponse<()> {
         ui.horizontal(|ui| {
             ui.add_space(12.0);
             ui.label(egui::RichText::new(route.current.label()).font(style::label_strong()));
@@ -234,16 +255,19 @@ impl TopBar {
             }
             ui.add_space(8.0);
             if ui
-                .button(
-                    egui::RichText::new("展开顶栏 ▾")
-                        .font(style::label())
-                        .color(style::MUTED),
+                .add(
+                    egui::Button::new(
+                        egui::RichText::new("展开顶栏 ▾")
+                            .font(style::label())
+                            .color(style::MUTED),
+                    )
+                    .frame(false),
                 )
                 .clicked()
             {
                 self.expanded = true;
             }
-        });
+        })
     }
 
     /// 搜索框（T91）：框内左端黑底模式钮「卡牌 / 卡组」+ 下划线输入框 + 右端快捷键淡字；
