@@ -28,7 +28,7 @@ KARDS 卡牌的本地全中文工作台与数据库：卡牌检索、卡组构�
 | `crates/kz-api/` | 可选 HTTP 适配器（`/api/v1` + OpenAPI，**默认不启动**） |
 | `crates/kz-app/` | egui GUI（bin: `karzsland`；默认模式 / `serve` 无头模式） |
 | `crates/kz-ffi/` + `客户端_clients/` | 移动端预留（UniFFI 桥 + 安卓/苹果壳占位） |
-| `data/` | 纯官方只读数据（来源映射见 [data/README.md](data/README.md)） |
+| `data/` | 纯官方只读数据（文本入库；卡图 1763 张仅本地不入库——决策 #52，来源映射见 [data/README.md](data/README.md)） |
 | `用户数据_user/` | 程序唯一可写区：用户库/备份/缓存/日志（运行时生成，不入库） |
 | `docs/` | 文档体系（总索引与写入路由 [docs/README.md](docs/README.md)；AI 入口 current-state.md） |
 | `脚本_scripts/` | 本机工具脚本（工作流 / 取证分类；入口 [脚本_scripts/README.md](脚本_scripts/README.md)） |

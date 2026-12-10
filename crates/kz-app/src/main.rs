@@ -327,20 +327,20 @@ impl eframe::App for App {
                 ctx.request_repaint();
                 // select:<名>：第 40 帧先选中网格第一张卡（详情面板 M-05 淡入 320ms ≈
                 // 20 帧），第 70 帧才拍——交互后状态全程零键盘取证。
-                // bottom:<名>：侧栏跳过前 5 组再拍（国家→卡池）；
-                // bottom2:<名>：跳过前 8 组再拍（现役/卡池/关系）。
-                // ——T96 折叠线下组块取证；egui 0.38 滚动通道实测到不了底（坑 #29），
-                // 取证期临时绕过（需求方知情），正式运行零影响。
+                // bottom:<名>：左栏滚动钳到底再拍（T96：国家格 / 稀有度 / 套装等折叠线下
+                // 组块取证；自绘滚动后为确定性两帧收敛）。
                 if self.dev_shot_frame == 40 {
                     if let Some(tag) = self.dev_shot_pending.clone() {
                         if let Some(name) = tag.strip_prefix("select:") {
                             self.cards.debug_select_first(&self.data, &self.diy);
                             self.dev_shot_pending = Some(name.to_owned());
                         } else if let Some(name) = tag.strip_prefix("bottom:") {
-                            self.cards.debug_skip_sidebar_blocks(5);
-                            self.dev_shot_pending = Some(name.to_owned());
-                        } else if let Some(name) = tag.strip_prefix("bottom2:") {
-                            self.cards.debug_skip_sidebar_blocks(8);
+                            self.cards.debug_pin_sidebar_bottom();
+                            // 窗口归位左上：本机屏高（864 逻辑）< 窗口高（900），不归位时
+                            // 内容底缘出屏、CopyFromScreen 拍不到（T96 返工二实拍定位）。
+                            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(
+                                egui::pos2(0.0, 0.0),
+                            ));
                             self.dev_shot_pending = Some(name.to_owned());
                         }
                     }
