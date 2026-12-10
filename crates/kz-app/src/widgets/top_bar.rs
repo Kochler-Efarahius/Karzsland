@@ -157,7 +157,7 @@ impl TopBar {
         out
     }
 
-    /// 展开行：6 导航（X1，无框文字钮）｜弹性空间｜搜索框｜收起 ▴（X3）。
+    /// 展开行：6 导航（X1，无框文字钮）｜弹性空间｜搜索框｜收起（painter ∧，X3）。
     #[allow(clippy::too_many_arguments)]
     fn expanded_row(
         &mut self,
@@ -203,17 +203,7 @@ impl TopBar {
                 self.pending_pick = Some(pick);
             }
             ui.add_space(8.0);
-            if ui
-                .add(
-                    egui::Button::new(
-                        egui::RichText::new("收起 ▴")
-                            .font(style::label())
-                            .color(style::MUTED),
-                    )
-                    .frame(false),
-                )
-                .clicked()
-            {
+            if Self::tri_button(ui, "收起", true) {
                 self.expanded = false;
             }
         });
@@ -223,7 +213,52 @@ impl TopBar {
         }
     }
 
-    /// 收起态一行（X4，搜索框保留 #45）：品牌｜当前页｜计数｜弹性｜搜索框｜展开顶栏 ▾。
+    /// 文本 + painter 小三角按钮（X3/X4 的收起/展开）：▴/▾ 字形不在思源黑体与 egui 回退链
+    /// （坑 #34——T15 顶栏此前靠 eframe system_fonts 兜底，#54 裁 feature 后变豆腐块），
+    /// 按 T14 ✓ 角标先例改 painter 画线，不依赖任何字体字形。hover = 文字与三角转 INK。
+    fn tri_button(ui: &mut egui::Ui, text: &str, up: bool) -> bool {
+        let gal_muted =
+            ui.painter()
+                .layout_no_wrap(text.to_owned(), style::label().clone(), style::MUTED);
+        let tri_w = 9.0;
+        let size = egui::vec2(gal_muted.size().x + tri_w, gal_muted.size().y.max(16.0));
+        let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let color = if resp.hovered() {
+            style::INK
+        } else {
+            style::MUTED
+        };
+        let gal = if resp.hovered() {
+            ui.painter()
+                .layout_no_wrap(text.to_owned(), style::label().clone(), color)
+        } else {
+            gal_muted
+        };
+        ui.painter().galley(rect.left_top(), gal, color);
+        // 小三角：∧（收起，上指）/ ∨（展开顶栏，下指），黑白灰 1.2px 线。
+        let cx = rect.right() - tri_w * 0.5;
+        let cy = rect.center().y;
+        let (base_y, apex_y) = if up {
+            (cy + 1.8, cy - 1.8)
+        } else {
+            (cy - 1.8, cy + 1.8)
+        };
+        let stroke = egui::Stroke::new(1.2, color);
+        ui.painter().line_segment(
+            [egui::pos2(cx - 3.2, base_y), egui::pos2(cx, apex_y)],
+            stroke,
+        );
+        ui.painter().line_segment(
+            [egui::pos2(cx, apex_y), egui::pos2(cx + 3.2, base_y)],
+            stroke,
+        );
+        resp.clicked()
+    }
+
+    /// 收起态一行（X4，搜索框保留 #45）：品牌｜当前页｜计数｜弹性｜搜索框｜展开顶栏（painter ∨）。
     #[allow(clippy::too_many_arguments)]
     fn collapsed_row(
         &mut self,
@@ -254,17 +289,7 @@ impl TopBar {
                 self.pending_pick = Some(pick);
             }
             ui.add_space(8.0);
-            if ui
-                .add(
-                    egui::Button::new(
-                        egui::RichText::new("展开顶栏 ▾")
-                            .font(style::label())
-                            .color(style::MUTED),
-                    )
-                    .frame(false),
-                )
-                .clicked()
-            {
+            if Self::tri_button(ui, "展开顶栏", false) {
                 self.expanded = true;
             }
         })
