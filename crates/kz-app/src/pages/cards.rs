@@ -48,16 +48,18 @@ const LIST_TILED_COLS_MAX: usize = 4;
 const COMPACT_CELL_MIN_W: f32 = 140.0;
 
 /// 视图（C1：「卡片」「列表」两枚按钮，选中黑底）。内存态（任务卡：本次运行内记住），持久化随 T26。
+/// pub（T95）：kittest 快照测试经 set_view 驱动同一枚举值，基线绑定 UI 真实状态。
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-enum CardView {
+pub enum CardView {
     #[default]
     Grid,
     List,
 }
 
 /// 模式三态（C2 / T18）：官方 / 混合 / DIY。DIY 列表 M9 前为空（产品文档 14：空态 + 入口）。
+/// pub（T95）：kittest 快照测试经 set_mode 驱动同一枚举值，基线绑定 UI 真实状态。
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-enum CardMode {
+pub enum CardMode {
     #[default]
     Official,
     Mixed,
@@ -284,6 +286,17 @@ impl CardsPage {
             .iter()
             .filter(|e| self.filter.matches_entry(e))
             .count()
+    }
+
+    /// 模式切换（T95 测试驱动入口）：直赋值不记 content_switched_at——语义 =
+    /// 「已在该模式很久」，M-08 淡入不进快照（快照要的是布局基线不是动画中间帧）。
+    pub fn set_mode(&mut self, mode: CardMode) {
+        self.mode = mode;
+    }
+
+    /// 视图切换（T95 测试驱动入口，语义同 set_mode）。
+    pub fn set_view(&mut self, view: CardView) {
+        self.view = view;
     }
 
     /// 顶栏收起态计数后缀（X4「N 张 · 官方」），跟随当前模式。

@@ -7,6 +7,10 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
+[lib]
+name = "kz_app"
+path = "src/lib.rs"
+
 [[bin]]
 name = "karzsland"
 path = "src/main.rs"
@@ -30,3 +34,7 @@ dev-shot = ["dep:image", "dep:raw-window-handle"]
 [dev-dependencies]
 # 测试合成 DiyCard 用（layout 字段 = serde_json::Value）；仅测试构建，不进产物。
 serde_json = "1"
+# T95 kittest 快照（决策 #50 通道 A）：egui 官方测试框架，跟 egui 版本走（0.38 配对已核
+# 2026-12-10）；snapshot+wgpu 仅测试构建——主渲染器仍是 glow（#54），wgpu 不进产物。
+# 黄金文件入库 = 测试资产（决策 #55②），diff/new 临时产物 gitignore。
+egui_kittest = { version = "0.38", features = ["snapshot", "wgpu", "eframe"] }

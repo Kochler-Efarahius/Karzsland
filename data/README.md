@@ -25,6 +25,6 @@
 
 1. 旧库跑流水线（parse→ingest→…→export）
 2. 拷贝更新物：`官方导出_official/` 五个文件、对应新增卡图到 `卡牌图片_images/`、更新 `卡牌数据库_cards-md/` 与 `AI索引_ai-index/`
-3. **重跑字体子集脚本**（新卡可能带来新字符，见 docs/03-技术/技术设计 §4 字体项）
+3. **重跑字体子集脚本** `python 脚本_scripts/subset-fonts.py`（新卡可能带来新字符；脚本自动断言 cmap 覆盖与 ≤4MB/字重，产出内嵌子集到 `crates/kz-app/assets/fonts/`，跑完需重编译生效——T08/决策 #18）
 4. **删除缩略图缓存 `用户数据_user/cache/thumbs.zip`**（程序启动会按新数据重建；不删则显示旧图——known-pitfalls #12 字体子集同款约定）
 5. 重启程序生效；跑 `cargo nextest run` 确认基线断言（1745 等计数按新基线更新）
