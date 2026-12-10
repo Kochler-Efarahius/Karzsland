@@ -36,7 +36,7 @@
   2. 同步闸门：参考旧库 `sync_github.ps1` 的四道闸（禁用路径、个人数据、单文件 50MB、密钥），写本仓的版本；跑 DryRun 确认 `用户数据_user/` 被拦住。
   3. README、版权声明按全量范围更新（含 DIY 素材许可）。
   4. 首推到 Kochler-Efarahius/Karzsland（决策 #24）。
-- 涉及：`.github/workflows/`、`脚本_scripts/`、`README.md`、`版权声明_copyright.md`
+- 涉及：`.github/workflows/`、`脚本_scripts/`、`README.md`、`docs/90-参考/版权声明_copyright.md`
 - 验收：CI 全绿；闸门 DryRun 的输出贴进进度记录；首推后 `git ls-remote` 能看到。
 - 规模：中
 
