@@ -26,6 +26,10 @@ anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 kz-core = { path = "../kz-core" }
+kz-api = { path = "../kz-api", optional = true }
+winit = { version = "0.30", optional = true }
+egui-winit = { version = "0.38", optional = true, default-features = false }
+softbuffer = { version = "0.4", optional = true }
 kz-media = { path = "../kz-media" }
 # T94 取证钩子专用（dev-shot feature，默认关）：image 编 PNG（版本基线 #20）；
 # raw-window-handle 取自身 HWND（eframe 0.38 树内已有，随其版本）。release 依赖图零新增。
@@ -34,6 +38,12 @@ raw-window-handle = { version = "0.6", optional = true }
 
 [features]
 dev-shot = ["dep:image", "dep:raw-window-handle"]
+# T06（决策 #58①）：serve 显式构建才含 HTTP 栈（kz-api→axum/utoipa/tokio），
+# 默认 GUI 产物零增量（决策 #21：默认不监听任何端口）。
+serve = ["dep:kz-api"]
+# S0 软渲染 spike（T23 内存方案 A 路线）：winit + egui-winit + softbuffer(GDI)，
+# 光栅化器自写（sw.rs）。与 glow 后端互不触碰，验收后二选一。
+sw = ["dep:winit", "dep:egui-winit", "dep:softbuffer"]
 
 [dev-dependencies]
 # 测试合成 DiyCard 用（layout 字段 = serde_json::Value）。

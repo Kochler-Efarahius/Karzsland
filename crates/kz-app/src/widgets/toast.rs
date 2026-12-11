@@ -18,7 +18,7 @@ impl Kind {
         match self {
             Self::Success => "✓",
             Self::Warn => "！",
-            Self::Error => "✕",
+            Self::Error => "×", // × 非 ✕：思源黑体无 U+2715 字形（T22-④ 子集扫描实证）
         }
     }
 }

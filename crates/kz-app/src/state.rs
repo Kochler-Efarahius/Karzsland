@@ -96,9 +96,11 @@ mod tests {
     /// 往返：save → load 字段无损。
     #[test]
     fn roundtrip() {
-        let mut s = AppState::default();
-        s.last_page = Some("cards".into());
-        s.last_function_page = Some("cards".into());
+        let mut s = AppState {
+            last_page: Some("cards".into()),
+            last_function_page: Some("cards".into()),
+            ..AppState::default()
+        };
         s.positions.insert("home".into(), 2.0);
         s.recents.insert(
             "cards".into(),

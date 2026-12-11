@@ -18,7 +18,8 @@ use image::ImageEncoder;
 use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
 /// 内存 FIFO 缓存上限。
-const CACHE_MAX: usize = 160;
+/// grid 瓦片池上界（T23 内存拆账口径：160 × 瓦片纹理 ~244KB ≈ 39MB 上界）。
+pub const CACHE_MAX: usize = 160;
 
 /// blurw:* 高斯模糊 sigma（首页卡牌墙模糊层，#60；半尺寸像素）。
 const BLUR_SIGMA: f32 = 2.5;
@@ -166,8 +167,11 @@ impl CardMedia {
             .cloned()
             .collect();
         for k in old {
+            // 评审 M-1：逐出同样判死（否则旧 key 在途 job 完成后回插常驻残留）。
             self.icons.remove(&k);
+            self.icons_failed.insert(k);
         }
+        self.icons_pending.retain(|k| !(k.starts_with("full:") && k.as_str() != key));
         self.icons_failed.remove(&key); // 换卡重试同一张也不受阻——单槽语义
         if let Some(t) = self.icons.get(&key) {
             return Some(t);
@@ -229,6 +233,9 @@ impl CardMedia {
         }
         while let Ok((key, tex)) = self.rx_icons.try_recv() {
             self.icons_pending.remove(&key);
+            if self.icons_failed.contains(&key) {
+                continue; // 已驱逐/已判死：本轮会话不再进缓存（重启后 failed 清零自然重载）
+            }
             match tex {
                 Some(t) => {
                     self.icons.insert(key, t);
@@ -239,6 +246,42 @@ impl CardMedia {
                 }
             }
         }
+    }
+
+    /// 按 key 前缀驱逐 icons 通道纹理（TextureHandle 全部引用消失时 egui/glow 回收显存）。
+    /// 语义 =「本轮会话不再进缓存」：命中项同时入 icons_failed——in-flight job 完成后被
+    /// poll 的 guard 丢弃。带冒号前缀调用（如 "home:" / "homeg:" = 首页轮播 6 图）与其他
+    /// key（国家图标 `{stem}{variant}` 等）天然隔离；卡牌库图片在 grid 池不受影响。
+    /// 重启后 failed 集清零，重新进入首页自然重载。
+    pub fn evict_icons_prefixed(&mut self, prefix: &str) {
+        let keys: Vec<String> = self
+            .icons
+            .keys()
+            .filter(|k| k.starts_with(prefix))
+            .cloned()
+            .collect();
+        for k in keys {
+            self.icons.remove(&k);
+            self.icons_failed.insert(k);
+        }
+        // pending 里的在途 key 同样判死（否则 worker 完成后 poll 回插——首测实证残留 1）。
+        for k in self.icons_pending.iter().filter(|k| k.starts_with(prefix)) {
+            self.icons_failed.insert(k.clone());
+        }
+        self.icons_pending.retain(|k| !k.starts_with(prefix));
+    }
+
+    /// 池占用查询（T23 内存拆账打印用）。
+    pub fn grid_len(&self) -> usize { self.grid.len() }
+    pub fn icon_len(&self) -> usize { self.icons.len() }
+
+    /// icons 通道中命中前缀的残留 key 数（含缓存与 pending；测试断言驱逐干净用）。
+    pub fn icon_keys_with_prefix(&self, prefix: &str) -> usize {
+        self.icons
+            .keys()
+            .chain(self.icons_pending.iter())
+            .filter(|k| k.starts_with(prefix))
+            .count()
     }
 
     /// 全量预热：启动时把全部卡图解码入 zip 缓存（worker 并行解码、串行流式落包）。

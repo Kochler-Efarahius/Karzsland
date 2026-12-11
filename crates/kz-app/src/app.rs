@@ -170,6 +170,14 @@ pub struct App {
     pub preheat_total: usize,
     pub start: Instant,
     pub first_frame: bool,
+    /// T23 性能取证（KARZS_PERF=1 启用，构造读一次）：帧计数 + 每 5s 打印一次
+    /// ——静止零重绘（Δ帧数=0）与动效帧间隔（连开浮层看节奏）的 release 测量通道。
+    pub perf_log: bool,
+    pub perf_frame_count: u64,
+    pub perf_last_report: Instant,
+    /// T23 内存方案（需求方拍板）：离开首页即驱逐轮播 6 图纹理（icons "home:"/"homeg:"
+    /// 前缀）。一次制——首页只出不进（#56），驱逐后本轮不会再现；启动直落功能页 = 空驱逐。
+    pub home_evicted: bool,
     /// T94 自动快照通道（仅 debug+dev-shot 读取，release 恒 None）：KARZS_DEV_SHOT
     /// 设定时主界面稳定后拍一张即退——模拟键盘会被用户前台活动抢断（坑 #21 本轮实证）。
     pub dev_shot_pending: Option<String>,
@@ -284,6 +292,10 @@ pub fn build_app_with(
         preheat_total,
         start: Instant::now(),
         first_frame: true,
+        perf_log: std::env::var_os("KARZS_PERF").is_some(),
+        perf_frame_count: 0,
+        perf_last_report: Instant::now(),
+        home_evicted: false,
         // T94：KARZS_DEV_SHOT 设定名称 → 主界面稳定后自动快照一张即退（agent 无头取证）。
         dev_shot_pending: dev_shot_env(),
         dev_shot_frame: 0,
@@ -298,6 +310,53 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // T23 性能取证：帧计数；KARZS_PERF=1 时每 5s 报一次（静止时 Δ=0 = 零重绘证据）。
+        // 测账模式每帧自唤醒（首帧就要请求——否则静止后 perf 块永无执行机会）；
+        // 正常模式零成本不受影响。
+        self.perf_frame_count += 1;
+        if self.perf_log {
+            if self.perf_last_report.elapsed().as_secs() >= 5 {
+                println!(
+                    "[perf] 5s 帧数 = {} | Rust堆 {:.0}MB | 纹理池 grid={} icons={} (grid上限 {})",
+                    self.perf_frame_count,
+                    crate::heap_live_bytes() as f32 / 1048576.0,
+                    self.media.grid_len(),
+                self.media.icon_len(),
+                kz_media::CACHE_MAX
+            );
+            // GPU 纹理账目：egui 纹理表全遍历（atlas 字体 + 页面位图），像素×4B ≈ 显存字节。
+            let tm = ui.ctx().tex_manager();
+            let tm = tm.read();
+            let (mut n, mut total, mut biggest) = (0usize, 0u64, (0u32, 0u32));
+            for (_id, m) in tm.allocated() {
+                n += 1;
+                let [w, h] = m.resolution;
+                total += (w as u64) * (h as u64) * m.bytes_per_pixel as u64;
+                if (w * h) as u64 * m.bytes_per_pixel as u64 > (biggest.0 * biggest.1) as u64 {
+                    biggest = (w as u32, h as u32);
+                }
+            }
+            println!(
+                "[perf] egui纹理 n={} 总量 {:.0}MB 最大 {}×{}",
+                n,
+                total as f64 / 1048576.0,
+                biggest.0,
+                biggest.1
+            );
+                self.perf_last_report = Instant::now();
+                self.perf_frame_count = 0;
+            }
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs(5));
+        }
+        // 离开首页 → 驱逐轮播 6 图纹理（精确限定 "home:"/"homeg:" 前缀——卡牌库图片走
+        // grid 池 / 国家图标 key 无此前缀，均不受影响，需求方批注口径）。poll 的
+        // failed-guard 挡住 in-flight job 回插；重启后自然重载。
+        if !self.home_evicted && self.route.current != pages::Page::Home {
+            self.media.evict_icons_prefixed("home:");
+            self.media.evict_icons_prefixed("homeg:");
+            self.home_evicted = true;
+        }
         if self.first_frame {
             self.first_frame = false;
             println!("首帧（含渲染器初始化）：{:?}", self.start.elapsed());

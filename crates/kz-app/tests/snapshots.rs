@@ -199,6 +199,61 @@ fn home_footer() {
     h.snapshot_options("home_footer", &opts());
 }
 
+/// T23 内存方案点验（需求方拍板）：离开首页 → 轮播纹理驱逐干净（icons 通道
+/// home/homeg 前缀零残留）+ 一次制标记置位。纹理净占实测口径见 T23 验收文档。
+#[test]
+fn home_evict_carousel_on_leave() {
+    let data = load_official().expect("测试加载官方数据失败");
+    let state = AppState { last_page: Some("home".into()), ..AppState::default() };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1440.0, 900.0))
+        .build_eframe(move |cc| {
+            build_app_with(cc, data, false, None, state) // 真图目录 = 轮播真加载
+        });
+    h.state_mut().home.scroll = 792.0; // 第二屏：轮播画到即请求加载
+    h.run();
+    h.state_mut().route.switch_to(kz_app::pages::Page::Cards, 1.0);
+    h.run();
+    assert!(h.state().home_evicted, "离页驱逐标记未置位");
+    assert_eq!(
+        h.state().media.icon_keys_with_prefix("home"),
+        0,
+        "轮播纹理驱逐后有残留"
+    );
+    // 卡牌库通道不受影响：grid 池照常（瓦片非零即未误伤——media 完好可用）。
+}
+
+/// product-spec 9 点验（T22-④）：第三屏点今日一卡 = 「查看」跳卡牌库并选中该卡。
+#[test]
+fn home_today_card_view_jumps_to_cards() {
+    let data = load_official().expect("测试加载官方数据失败");
+    let today = data.cards[0].id.clone();
+    let state = AppState { last_page: Some("home".into()), ..AppState::default() };
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1440.0, 900.0))
+        .build_eframe(move |cc| {
+            build_app_with(cc, data, false, Some(PathBuf::from(".kittest-no-media")), state)
+        });
+    h.state_mut().home.scroll = 1584.0;
+    h.state_mut().today_card = Some(today.clone());
+    h.state_mut().shots_dir = PathBuf::from(".kittest-no-shots");
+    h.run();
+    // 卡底中心 = 顶栏 32 + TODAY_TOP 84 + 卡高 364÷2 = 298（水平居中 720）。
+    // kittest 0.38 无裸坐标点击（Node::click 走无障碍树，卡底是自绘无标注）→
+    // 注入 PointerButton 按下/抬起两帧（T95 事件注入同通道）。
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: egui::pos2(720.0, 298.0),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        });
+        h.run();
+    }
+    assert_eq!(h.state().route.current, kz_app::pages::Page::Cards);
+    assert_eq!(h.state().cards.selected_id(), Some(today.as_str()));
+}
+
 /// T97 顶栏优先级隐藏：逐级缩窗三档（卡牌库展开态）——900 = 藏品牌+搜索（T6/T3）、
 /// 720 = 再藏导航（T2）、560 = 只剩收起钮（T1 恒在）。快照即逐级缩窗验收证据。
 #[test]

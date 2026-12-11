@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import argparse
-import re
 import sys
 from pathlib import Path
 
@@ -32,7 +31,6 @@ BASE_CHARS = (
     + "，。：；！？、·—…「」『』（）［］【】〜～￥％°×÷±↑↓←→▴▾▪◦●○◎□■◇◆†‡"
     + "\u3000"  # 全角空格
 )
-CJK_RE = re.compile(r"[\u3000-\u9fff\uf900-\ufaff\ufe30-\ufe4f\uff00-\uffef]")
 
 
 def collect_chars() -> set[str]:
@@ -41,9 +39,11 @@ def collect_chars() -> set[str]:
     for p in DATA_DIR.rglob("*"):
         if p.suffix.lower() in {".jsonl", ".json", ".md", ".txt"} and p.is_file():
             chars.update(p.read_text(encoding="utf-8", errors="ignore"))
-    # 2) kz-app 源码中的 CJK 字符串(界面文案)
+    # 2) kz-app 源码全部非 ASCII 字符(CJK 文案 + ✕ ✓ § ∈ 等界面符号)——T22-④
+    #    实证只收 CJK 会漏符号:✕ 不在子集,release 豆腐块、kittest 直接 panic。
+    #    注释里的杂字符(− ④ 等)一并收,代价仅几字节,换来整类 bug 绝根。
     for p in SRC_DIR.rglob("*.rs"):
-        chars.update(CJK_RE.findall(p.read_text(encoding="utf-8", errors="ignore")))
+        chars.update(c for c in p.read_text(encoding="utf-8", errors="ignore") if ord(c) > 0x7F)
     return chars
 
 

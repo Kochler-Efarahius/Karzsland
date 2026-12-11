@@ -472,7 +472,8 @@ impl CardsPage {
                 ui.painter_at(x_rect).text(
                     x_rect.center(),
                     Align2::CENTER_CENTER,
-                    "✕",
+                    // ×（U+00D7）非 ✕：思源黑体无 U+2715 字形（T22-④ 子集扫描实证）。
+                    "×",
                     style::label_strong(),
                     style::ON_INK,
                 );
@@ -1434,7 +1435,7 @@ impl CardsPage {
         };
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
             if ui
-                .add(egui::Button::new(egui::RichText::new("✕").color(style::MUTED)).frame(false))
+                .add(egui::Button::new(egui::RichText::new("×").color(style::MUTED)).frame(false)) // × 非 ✕：字体无 U+2715
                 .clicked()
             {
                 close = true;
@@ -1952,7 +1953,7 @@ fn rarity_dot(r: Rarity) -> Option<(Color32, Option<Color32>)> {
 /// 筛选 chip：「组 值 ×」，点击整颗移除（小 chip 尺寸随 live 版 .pill 规格，仅此处保留）。
 fn chip(ui: &mut egui::Ui, label: &str) -> egui::Response {
     let btn = egui::Button::new(
-        egui::RichText::new(format!("{label} ✕"))
+        egui::RichText::new(format!("{label} ×"))
             .color(style::INK)
             .font(style::pill_font()),
     )

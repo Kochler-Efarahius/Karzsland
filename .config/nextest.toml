@@ -1,0 +1,6 @@
+# 快照测试独占并行预算：wgpu 设备并行创建偶发 FAIL（单跑恒过，挂账见
+# docs/05-进度/2026-12/2026-12-11.md 补记二十三～二十九），占满 num-cpus
+# 即与其他测试互斥串行，其余测试照常并行。
+[[profile.default.overrides]]
+filter = "binary(snapshots)"
+threads-required = "num-cpus"

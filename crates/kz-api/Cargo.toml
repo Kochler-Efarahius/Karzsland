@@ -8,3 +8,17 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+kz-core = { path = "../kz-core" }
+# HTTP 可选适配层（决策 #21：不是骨架；#58① 由 kz-app「serve」feature 门控引入，
+# 默认 GUI 构建不编译本 crate、零增量）。版本基线 #20：axum 0.8 / utoipa 6。
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+utoipa = { version = "6", features = ["axum_extras"] }
+utoipa-swagger-ui = { version = "10", features = ["axum"] } # 配对 utoipa ^6.0（2026-12-11 crates.io 实查）
+thiserror = "2"
+
+[dev-dependencies]
+# 契约测试：Router::oneshot（tower util）。
+tower = { version = "0.5", features = ["util"] }

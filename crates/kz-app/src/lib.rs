@@ -11,3 +11,45 @@ pub mod widgets;
 // T94 取证快照（决策 #50 通道 B）：仅 debug + dev-shot feature 编译，release 依赖图零新增。
 #[cfg(all(debug_assertions, feature = "dev-shot"))]
 pub mod dev_shot;
+
+// S0 软渲染 spike（T23 内存方案 A）：feature 门控，glow 主路径零触碰。
+#[cfg(feature = "sw")]
+pub mod sw;
+
+// T23 内存拆账（KARZS_PERF=1 时随 5s perf 行打印）：计数分配器把「Rust 堆存活字节」
+// 从进程私有字节里单独拆出——差值即 GPU 纹理/驱动私有，优化方向据此定。
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+pub static HEAP_LIVE: AtomicUsize = AtomicUsize::new(0);
+
+struct CountingAlloc;
+
+unsafe impl GlobalAlloc for CountingAlloc {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        let p = System.alloc(l);
+        if !p.is_null() {
+            HEAP_LIVE.fetch_add(l.size(), Ordering::Relaxed);
+        }
+        p
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        HEAP_LIVE.fetch_sub(l.size(), Ordering::Relaxed);
+        System.dealloc(p, l)
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        let q = System.realloc(p, l, n);
+        if !q.is_null() {
+            HEAP_LIVE.fetch_add(n.saturating_sub(l.size()), Ordering::Relaxed);
+        }
+        q
+    }
+}
+
+#[global_allocator]
+static ALLOC: CountingAlloc = CountingAlloc;
+
+/// 当前 Rust 堆存活字节（近似——不追踪跨 realloc 的精确差量，量级可信）。
+pub fn heap_live_bytes() -> usize {
+    HEAP_LIVE.load(Ordering::Relaxed)
+}
