@@ -12,8 +12,7 @@ pub mod widgets;
 #[cfg(all(debug_assertions, feature = "dev-shot"))]
 pub mod dev_shot;
 
-// S0 软渲染 spike（T23 内存方案 A）：feature 门控，glow 主路径零触碰。
-#[cfg(feature = "sw")]
+// 软渲染主路径（决策 #66：唯一渲染后端——glow/eframe 已删）。
 pub mod sw;
 
 // T23 内存拆账（KARZS_PERF=1 时随 5s perf 行打印）：计数分配器把「Rust 堆存活字节」

@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use anyhow::Context;
-use eframe::egui;
+use egui;
 use kz_core::{
     load_hq_placeholders_from_reader, load_official_from_reader, load_relations_from_reader,
     random_buildable_card, random_buildable_sample, DiyCard, OfficialData, Rng,
@@ -183,23 +183,18 @@ pub struct App {
     pub dev_shot_pending: Option<String>,
     /// 同上：主界面起算的帧计数，攒够才拍（等 M-01 淡入完成）。
     pub dev_shot_frame: u32,
+    /// 后端窗口句柄（S1 解耦）：sw 后端每帧喂入，仅 dev-shot 取证用；
+    /// headless 测试恒 None。放 App 是因为 F11 / KARZS_DEV_SHOT 钩子在渲染路径内。
+    pub window_hwnd: Option<isize>,
 }
 
-/// bin 与 kittest harness 共用的构造入口（T95）。
-/// `with_preheat`：bin = true（启动屏全量预热）；测试 = false（headless 直接进主界面）。
-/// bin 侧读真实 state.json（T22 启动落点）；测试走 [`build_app_with`] 手造状态。
-pub fn build_app(cc: &eframe::CreationContext<'_>, data: OfficialData, with_preheat: bool) -> App {
-    let st = state::AppState::load(&state::AppState::state_path());
-    build_app_with(cc, data, with_preheat, None, st)
-}
-
-/// 构造入口带卡图目录替换（T95）：`media_img_dir = Some(空路径)` 时瓦片全灰底——
-/// 卡图纹理异步加载在 headless 下时序不定（worker 池不受 kittest 等待机制管辖），
-/// 快照基线会抖动；灰底 = kz-media failed 集既有机制（缺图不重试不崩溃），快照
-/// 由此定格为确定性布局骨架。bin 恒传 None（真卡图）。
-/// T22-① 起第 5 参 `state`：调用方加载好传入（bin 读盘 / 测试手造——测试不碰真档）。
-pub fn build_app_with(
-    cc: &eframe::CreationContext<'_>,
+/// 后端中立构造入口（S1 解耦；删 glow #66 后 = 唯一构造入口）：bin（sw 主路径）与
+/// kittest（with_context_setup）各自建好 Context 后都走这里，App 渲染路径只有一份。
+/// `media_img_dir = Some(空路径)` 时瓦片全灰底（T95 快照确定性，坑 #35 同款）；
+/// `with_preheat`：bin = true（启动屏全量预热）；测试 = false（headless 直接进主界面）；
+/// `state`：调用方加载好传入（bin 读盘 / 测试手造——测试不碰真档）。
+pub fn build_app_ctx(
+    ctx: &egui::Context,
     data: OfficialData,
     with_preheat: bool,
     media_img_dir: Option<PathBuf>,
@@ -216,8 +211,8 @@ pub fn build_app_with(
             .canonicalize()
             .unwrap_or_else(|_| data_root().join("../用户数据_user/cache/thumbs.zip")),
     };
-    style::install(&cc.egui_ctx, dev_fonts());
-    let media = CardMedia::new(cc.egui_ctx.clone(), img_dir.clone(), thumbs_zip.clone());
+    style::install(ctx, dev_fonts());
+    let media = CardMedia::new(ctx.clone(), img_dir.clone(), thumbs_zip.clone());
     let cards = pages::cards::CardsPage::new(&data);
     // 启动落点（决策 #56）：上次退出页；首次运行 / 键失效 → Home（新默认落点页）。
     let landing = state
@@ -299,17 +294,14 @@ pub fn build_app_with(
         // T94：KARZS_DEV_SHOT 设定名称 → 主界面稳定后自动快照一张即退（agent 无头取证）。
         dev_shot_pending: dev_shot_env(),
         dev_shot_frame: 0,
+        window_hwnd: None,
     }
 }
 
-impl eframe::App for App {
-    // 清屏色 = 方案 A 纸底（X5 白）。eframe 默认是深灰近黑（epi.rs 默认实现）——
-    // 渲染初始化空档与 M-01 淡入起点会露它；2026-12-10 需求方拍板不许露黑。
-    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        style::BG.to_normalized_gamma_f32()
-    }
-
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+/// 渲染主体（S1 解耦，原 eframe::App::ui）：sw 主路径 `run_ui` 传入 root Ui 调用，
+/// 与原 eframe 0.38 glow 集成传参语义一致（kittest build_ui_state 同款）。
+impl App {
+    pub fn ui(&mut self, ui: &mut egui::Ui) {
         // T23 性能取证：帧计数；KARZS_PERF=1 时每 5s 报一次（静止时 Δ=0 = 零重绘证据）。
         // 测账模式每帧自唤醒（首帧就要请求——否则静止后 perf 块永无执行机会）；
         // 正常模式零成本不受影响。
@@ -396,6 +388,9 @@ impl eframe::App for App {
             let d = ph.done.load(Ordering::Relaxed);
             let finished = ph.finished.load(Ordering::Relaxed);
             if !finished || d < self.preheat_total {
+                // 启动屏保活：预热期间无输入事件也要逐帧刷进度（S1 事件驱动下
+                // glow/sw 同口径——glow 路径此前靠 OS 事件碰巧救场，属潜在冻屏缺陷根治）。
+                ui.ctx().request_repaint();
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.vertical_centered(|ui| {
                         ui.add_space(220.0);
@@ -486,19 +481,29 @@ impl eframe::App for App {
         if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
             // T94 取证快照（决策 #50 通道 B）：进程内截屏 + meta.json 落
             // 用户数据_user/dev/shots/，替代外部 PowerShell 取证链（坑 #21/#24/IME/坐标手测）。
-            let route_dbg = format!("{:?}", self.route.current);
-            let meta = dev_shot::ShotMeta {
-                route: &route_dbg,
-                mode: count_label,
-                hit_count: count,
-            };
-            let out_dir = data_root().join("../用户数据_user/dev/shots");
-            match dev_shot::capture(_frame, out_dir, &meta) {
-                Ok(msg) => self.toast.show(&ctx, widgets::toast::Kind::Success, msg),
-                Err(e) => self.toast.show(
+            // 句柄由后端每帧喂入 window_hwnd（S1 解耦——glow/sw 双后端同钩）。
+            match self.window_hwnd {
+                Some(hwnd) => {
+                    let route_dbg = format!("{:?}", self.route.current);
+                    let meta = dev_shot::ShotMeta {
+                        route: &route_dbg,
+                        mode: count_label,
+                        hit_count: count,
+                    };
+                    let out_dir = data_root().join("../用户数据_user/dev/shots");
+                    match dev_shot::capture(hwnd, out_dir, &meta) {
+                        Ok(msg) => self.toast.show(&ctx, widgets::toast::Kind::Success, msg),
+                        Err(e) => self.toast.show(
+                            &ctx,
+                            widgets::toast::Kind::Error,
+                            format!("F11 快照失败：{e:#}"),
+                        ),
+                    }
+                }
+                None => self.toast.show(
                     &ctx,
                     widgets::toast::Kind::Error,
-                    format!("F11 快照失败：{e:#}"),
+                    "F11 快照失败：后端未提供窗口句柄".to_owned(),
                 ),
             }
         }
@@ -555,26 +560,31 @@ impl eframe::App for App {
                 }
                 if self.dev_shot_frame >= 70 {
                     let tag = self.dev_shot_pending.take().unwrap_or_default();
-                    let route_dbg = format!("{:?}", self.route.current);
-                    let meta = dev_shot::ShotMeta {
-                        route: &route_dbg,
-                        mode: count_label,
-                        hit_count: count,
-                    };
-                    let out_dir = data_root().join("../用户数据_user/dev/shots");
-                    match dev_shot::capture(_frame, out_dir, &meta) {
-                        Ok(msg) => {
-                            println!("[dev-shot] {tag}：{msg}");
-                            self.toast.show(&ctx, widgets::toast::Kind::Success, msg);
+                    match self.window_hwnd {
+                        Some(hwnd) => {
+                            let route_dbg = format!("{:?}", self.route.current);
+                            let meta = dev_shot::ShotMeta {
+                                route: &route_dbg,
+                                mode: count_label,
+                                hit_count: count,
+                            };
+                            let out_dir = data_root().join("../用户数据_user/dev/shots");
+                            match dev_shot::capture(hwnd, out_dir, &meta) {
+                                Ok(msg) => {
+                                    println!("[dev-shot] {tag}：{msg}");
+                                    self.toast.show(&ctx, widgets::toast::Kind::Success, msg);
+                                }
+                                Err(e) => {
+                                    println!("[dev-shot] {tag} 失败：{e:#}");
+                                    self.toast.show(
+                                        &ctx,
+                                        widgets::toast::Kind::Error,
+                                        format!("快照失败：{e:#}"),
+                                    );
+                                }
+                            }
                         }
-                        Err(e) => {
-                            println!("[dev-shot] {tag} 失败：{e:#}");
-                            self.toast.show(
-                                &ctx,
-                                widgets::toast::Kind::Error,
-                                format!("快照失败：{e:#}"),
-                            );
-                        }
+                        None => println!("[dev-shot] {tag} 失败：后端未提供窗口句柄"),
                     }
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
@@ -680,7 +690,8 @@ impl eframe::App for App {
 
     /// 退出落盘（T22-①，决策 #56⑤：上次退出页 / 各页最后位置 / 动态列对象名）。
     /// state.json 是体验加速器（state.rs 模块注释）：写失败只打日志，绝不阻断退出。
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+    /// sw 后端退出（CloseRequested / ViewportCommand::Close / exiting 兜底）时调用。
+    pub fn save_on_exit(&mut self) {
         self.state.last_page = Some(self.route.current.key().to_owned());
         // 第二屏轮播中图所属页（#56）= 上次会话最后所在的功能页；整会话未离开首页 → 维持旧值。
         if let Some(p) = pages::Page::ALL.iter().find(|p| **p == self.route.current) {

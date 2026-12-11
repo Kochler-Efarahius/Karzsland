@@ -19,7 +19,6 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context};
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 /// 本帧已知状态（main.rs 的 F11 钩子传入，避免 dev_shot 反向依赖页面层）。
 pub struct ShotMeta<'a> {
@@ -32,12 +31,9 @@ pub struct ShotMeta<'a> {
 }
 
 /// F11 入口：取句柄 → 拷屏存 PNG → 落 meta.json → 返回 toast 文本。
-pub fn capture(
-    frame: &eframe::Frame,
-    out_dir: PathBuf,
-    meta: &ShotMeta<'_>,
-) -> anyhow::Result<String> {
-    let hwnd = hwnd_of(frame).context("取窗口句柄失败（Frame 无 Win32 句柄）")?;
+/// `hwnd` 由调用方提供（S1 解耦：sw 主路径 winit Window，
+/// 双后端同一条 BitBlt 拷屏链）。
+pub fn capture(hwnd: isize, out_dir: PathBuf, meta: &ShotMeta<'_>) -> anyhow::Result<String> {
     std::fs::create_dir_all(&out_dir)
         .with_context(|| format!("建目录失败：{}", out_dir.display()))?;
 
@@ -54,15 +50,6 @@ pub fn capture(
         "F11 快照已存 {name}（{}×{} @{}dpi）",
         geo.shot_w, geo.shot_h, geo.dpi
     ))
-}
-
-/// Frame → Win32 HWND（raw-window-handle 0.6：hwnd 为 NonZeroIsize）。
-fn hwnd_of(frame: &eframe::Frame) -> Option<isize> {
-    let handle = frame.window_handle().ok()?;
-    match handle.as_raw() {
-        RawWindowHandle::Win32(w) => Some(w.hwnd.get()),
-        _ => None,
-    }
 }
 
 // --- Win32 声明与最小结构（只声明用到的，字段名按 Windows 文档） ---

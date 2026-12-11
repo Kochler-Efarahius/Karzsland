@@ -6,15 +6,22 @@
 //! - 黄金文件入库 = 测试资产（决策 #55②）；diff/new 临时产物 gitignore；
 //! - 改布局 → `UPDATE_SNAPSHOTS=true cargo nextest run -p kz-app` 重新生成后逐张过目。
 //!
-//! 渲染：kittest wgpu renderer（仅测试构建；主渲染器 = glow，#54——快照验的是
-//! 布局与内容骨架，不是 glow 产物色彩，两者一致性由 T94 实机取证通道互补核对）。
+//! 渲染：kittest wgpu renderer（仅测试构建）。harness 构造 = build_ui_state +
+//! with_context_setup（删 glow #66 后无 eframe）：State = 外部句柄
+//! [`HeldApp`]，App 在 harness 自建 ctx 上构造（from_builder 保证 setup 先于
+//! 首帧）——CardMedia / style::install 与 harness 共用同一 Context。
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use egui_kittest::{kittest::Queryable, Harness, SnapshotOptions};
-use kz_app::app::{build_app_with, load_official};
+use kz_app::app::{build_app_ctx, load_official, App};
+use kz_core::OfficialData;
 use kz_app::pages::cards::{CardMode, CardView};
 use kz_app::state::AppState;
+
+/// 测试侧 App 句柄：with_context_setup 构造、build_ui_state 闭包每帧取用。
+type HeldApp = Arc<Mutex<Option<App>>>;
 
 /// 快照落点锚死 crate 内（cwd 相对路径会被 workspace 根劫走）。
 fn opts() -> SnapshotOptions {
@@ -22,21 +29,49 @@ fn opts() -> SnapshotOptions {
         .output_path(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots"))
 }
 
+/// 无 eframe harness 构造：App 在 harness 自建 ctx 上构造（[App::ui] 与实机同源）。
+fn harness(
+    size: egui::Vec2,
+    data: OfficialData,
+    state: AppState,
+    img_dir: Option<PathBuf>,
+) -> Harness<'static, HeldApp> {
+    let holder: HeldApp = Default::default();
+    let setup_holder = holder.clone();
+    Harness::builder()
+        .with_size(size)
+        .with_context_setup(move |ctx| {
+            *setup_holder.lock().unwrap() =
+                Some(build_app_ctx(ctx, data, false, img_dir, state));
+        })
+        .build_ui_state(
+            |ui, app: &mut HeldApp| {
+                app.lock()
+                    .unwrap()
+                    .as_mut()
+                    .expect("with_context_setup 未构造 App")
+                    .ui(ui);
+            },
+            holder,
+        )
+}
+
 /// 1440×900 标准窗（T96 并排核验口径）+ 真数据 + 免预热 + 卡图指向空路径（瓦片全
 /// 灰底：headless 下卡图异步加载时序不定会让基线抖动，灰底 = 确定性布局骨架）。
 /// T22 起手造 AppState（last_page = cards 锁落点；测试不碰真实 state.json——
 /// bin 侧启动落点随用户上次退出页变化，快照必须确定性）。
-fn harness_1440() -> Harness<'static, kz_app::app::App> {
+fn harness_1440() -> Harness<'static, HeldApp> {
     let data = load_official().expect("测试加载官方数据失败");
     let state = AppState {
         last_page: Some("cards".into()),
         ..AppState::default()
     };
-    Harness::builder()
-        .with_size(egui::vec2(1440.0, 900.0))
-        .build_eframe(move |cc| {
-            build_app_with(cc, data, false, Some(PathBuf::from(".kittest-no-media")), state)
-        })
+    harness(
+        egui::vec2(1440.0, 900.0),
+        data,
+        state,
+        Some(PathBuf::from(".kittest-no-media")),
+    )
 }
 
 /// 卡牌库 · 官方网格（默认态）。
@@ -51,7 +86,13 @@ fn cards_grid_official() {
 #[test]
 fn cards_list_official() {
     let mut h = harness_1440();
-    h.state_mut().cards.set_view(CardView::List);
+    h.state_mut()
+        .lock()
+        .unwrap()
+        .as_mut()
+        .expect("app")
+        .cards
+        .set_view(CardView::List);
     h.run();
     h.snapshot_options("cards_list_official", &opts());
 }
@@ -60,7 +101,13 @@ fn cards_list_official() {
 #[test]
 fn cards_grid_mixed() {
     let mut h = harness_1440();
-    h.state_mut().cards.set_mode(CardMode::Mixed);
+    h.state_mut()
+        .lock()
+        .unwrap()
+        .as_mut()
+        .expect("app")
+        .cards
+        .set_mode(CardMode::Mixed);
     h.run();
     h.snapshot_options("cards_grid_mixed", &opts());
 }
@@ -69,7 +116,13 @@ fn cards_grid_mixed() {
 #[test]
 fn cards_grid_diy_empty() {
     let mut h = harness_1440();
-    h.state_mut().cards.set_mode(CardMode::Diy);
+    h.state_mut()
+        .lock()
+        .unwrap()
+        .as_mut()
+        .expect("app")
+        .cards
+        .set_mode(CardMode::Diy);
     h.run();
     h.snapshot_options("cards_grid_diy_empty", &opts());
 }
@@ -83,11 +136,12 @@ fn home_first_screen() {
         last_page: Some("home".into()),
         ..AppState::default()
     };
-    let mut h = Harness::builder()
-        .with_size(egui::vec2(1440.0, 900.0))
-        .build_eframe(move |cc| {
-            build_app_with(cc, data, false, Some(PathBuf::from(".kittest-no-media")), state)
-        });
+    let mut h = harness(
+        egui::vec2(1440.0, 900.0),
+        data,
+        state,
+        Some(PathBuf::from(".kittest-no-media")),
+    );
     h.run();
     h.snapshot_options("home_first_screen", &opts());
 }
@@ -102,19 +156,36 @@ fn home_ink_reveal() {
         last_page: Some("home".into()),
         ..AppState::default()
     };
-    // with_context_setup 截获 egui Context（Harness 不暴露）——取注入用当前时刻。
-    let holder: std::sync::Arc<std::sync::Mutex<Option<egui::Context>>> = Default::default();
-    let holder2 = holder.clone();
+    // with_context_setup 截获 egui Context（取注入用当前时刻）并在同一 ctx 上构造
+    // App（from_builder 保证 setup 先于首帧——CardMedia 与 harness 共用 Context）。
+    let ctx_holder: Arc<Mutex<Option<egui::Context>>> = Default::default();
+    let app_holder: HeldApp = Default::default();
+    let ch2 = ctx_holder.clone();
+    let ah2 = app_holder.clone();
     let mut h = Harness::builder()
         .with_size(egui::vec2(1440.0, 900.0))
         .with_context_setup(move |ctx| {
-            *holder2.lock().unwrap() = Some(ctx.clone());
+            *ch2.lock().unwrap() = Some(ctx.clone());
+            *ah2.lock().unwrap() = Some(build_app_ctx(
+                ctx,
+                data,
+                false,
+                Some(PathBuf::from(".kittest-no-media")),
+                state,
+            ));
         })
-        .build_eframe(move |cc| {
-            build_app_with(cc, data, false, Some(PathBuf::from(".kittest-no-media")), state)
-        });
+        .build_ui_state(
+            |ui, app: &mut HeldApp| {
+                app.lock()
+                    .unwrap()
+                    .as_mut()
+                    .expect("with_context_setup 未构造 App")
+                    .ui(ui);
+            },
+            app_holder,
+        );
     h.run();
-    let now = holder
+    let now = ctx_holder
         .lock()
         .unwrap()
         .as_ref()
@@ -124,6 +195,10 @@ fn home_ink_reveal() {
     // 中心（总宽 4×96+3×30 = 474，起点 720−237 = 483，字心 = 起点+48+i×126）。
     for x in [531.0, 657.0, 783.0, 909.0] {
         h.state_mut()
+            .lock()
+            .unwrap()
+            .as_mut()
+            .expect("app")
             .home
             .inject_ink_for_test(now - 0.5, egui::pos2(x, 302.0));
     }
@@ -142,15 +217,20 @@ fn home_second_screen() {
         last_page: Some("home".into()),
         ..AppState::default()
     };
-    let mut h = Harness::builder()
-        .with_size(egui::vec2(1440.0, 900.0))
-        .build_eframe(move |cc| {
-            build_app_with(cc, data, false, Some(PathBuf::from(".kittest-no-media")), state)
-        });
+    let mut h = harness(
+        egui::vec2(1440.0, 900.0),
+        data,
+        state,
+        Some(PathBuf::from(".kittest-no-media")),
+    );
     // 滚到第二屏（实际窗 824 = #55④ 屏高钳制 → 视口 824−顶栏 32 = 792）
     // + 图目录指空路径（恒占位）。
-    h.state_mut().home.scroll = 792.0;
-    h.state_mut().shots_dir = PathBuf::from(".kittest-no-shots");
+    {
+        let mut g = h.state_mut().lock().unwrap();
+        let a = g.as_mut().expect("app");
+        a.home.scroll = 792.0;
+        a.shots_dir = PathBuf::from(".kittest-no-shots");
+    }
     h.run();
     h.snapshot_options("home_second_screen", &opts());
 }
@@ -166,14 +246,19 @@ fn home_third_screen() {
         last_page: Some("home".into()),
         ..AppState::default()
     };
-    let mut h = Harness::builder()
-        .with_size(egui::vec2(1440.0, 900.0))
-        .build_eframe(move |cc| {
-            build_app_with(cc, data, false, Some(PathBuf::from(".kittest-no-media")), state)
-        });
-    h.state_mut().home.scroll = 1584.0; // 目标屏③（2×实际视口高 792）
-    h.state_mut().today_card = Some(today);
-    h.state_mut().shots_dir = PathBuf::from(".kittest-no-shots");
+    let mut h = harness(
+        egui::vec2(1440.0, 900.0),
+        data,
+        state,
+        Some(PathBuf::from(".kittest-no-media")),
+    );
+    {
+        let mut g = h.state_mut().lock().unwrap();
+        let a = g.as_mut().expect("app");
+        a.home.scroll = 1584.0; // 目标屏③（2×实际视口高 792）
+        a.today_card = Some(today);
+        a.shots_dir = PathBuf::from(".kittest-no-shots");
+    }
     h.run();
     h.snapshot_options("home_third_screen", &opts());
 }
@@ -187,14 +272,19 @@ fn home_footer() {
         last_page: Some("home".into()),
         ..AppState::default()
     };
-    let mut h = Harness::builder()
-        .with_size(egui::vec2(1440.0, 900.0))
-        .build_eframe(move |cc| {
-            build_app_with(cc, data, false, Some(PathBuf::from(".kittest-no-media")), state)
-        });
-    h.state_mut().home.scroll = 2376.0; // 目标屏④（3×实际视口高 792）
-    h.state_mut().today_card = Some(today);
-    h.state_mut().shots_dir = PathBuf::from(".kittest-no-shots");
+    let mut h = harness(
+        egui::vec2(1440.0, 900.0),
+        data,
+        state,
+        Some(PathBuf::from(".kittest-no-media")),
+    );
+    {
+        let mut g = h.state_mut().lock().unwrap();
+        let a = g.as_mut().expect("app");
+        a.home.scroll = 2376.0; // 目标屏④（3×实际视口高 792）
+        a.today_card = Some(today);
+        a.shots_dir = PathBuf::from(".kittest-no-shots");
+    }
     h.run();
     h.snapshot_options("home_footer", &opts());
 }
@@ -205,18 +295,31 @@ fn home_footer() {
 fn home_evict_carousel_on_leave() {
     let data = load_official().expect("测试加载官方数据失败");
     let state = AppState { last_page: Some("home".into()), ..AppState::default() };
-    let mut h = Harness::builder()
-        .with_size(egui::vec2(1440.0, 900.0))
-        .build_eframe(move |cc| {
-            build_app_with(cc, data, false, None, state) // 真图目录 = 轮播真加载
-        });
-    h.state_mut().home.scroll = 792.0; // 第二屏：轮播画到即请求加载
+    let mut h = harness(
+        egui::vec2(1440.0, 900.0),
+        data,
+        state,
+        None, // 真图目录 = 轮播真加载
+    );
+    h.state_mut()
+        .lock()
+        .unwrap()
+        .as_mut()
+        .expect("app")
+        .home
+        .scroll = 792.0; // 第二屏：轮播画到即请求加载
     h.run();
-    h.state_mut().route.switch_to(kz_app::pages::Page::Cards, 1.0);
+    {
+        let mut g = h.state_mut().lock().unwrap();
+        let a = g.as_mut().expect("app");
+        a.route.switch_to(kz_app::pages::Page::Cards, 1.0);
+    }
     h.run();
-    assert!(h.state().home_evicted, "离页驱逐标记未置位");
+    let app = h.state().lock().unwrap();
+    let app = app.as_ref().expect("app");
+    assert!(app.home_evicted, "离页驱逐标记未置位");
     assert_eq!(
-        h.state().media.icon_keys_with_prefix("home"),
+        app.media.icon_keys_with_prefix("home"),
         0,
         "轮播纹理驱逐后有残留"
     );
@@ -229,14 +332,19 @@ fn home_today_card_view_jumps_to_cards() {
     let data = load_official().expect("测试加载官方数据失败");
     let today = data.cards[0].id.clone();
     let state = AppState { last_page: Some("home".into()), ..AppState::default() };
-    let mut h = Harness::builder()
-        .with_size(egui::vec2(1440.0, 900.0))
-        .build_eframe(move |cc| {
-            build_app_with(cc, data, false, Some(PathBuf::from(".kittest-no-media")), state)
-        });
-    h.state_mut().home.scroll = 1584.0;
-    h.state_mut().today_card = Some(today.clone());
-    h.state_mut().shots_dir = PathBuf::from(".kittest-no-shots");
+    let mut h = harness(
+        egui::vec2(1440.0, 900.0),
+        data,
+        state,
+        Some(PathBuf::from(".kittest-no-media")),
+    );
+    {
+        let mut app = h.state_mut().lock().unwrap();
+        let app = app.as_mut().expect("app");
+        app.home.scroll = 1584.0;
+        app.today_card = Some(today.clone());
+        app.shots_dir = PathBuf::from(".kittest-no-shots");
+    }
     h.run();
     // 卡底中心 = 顶栏 32 + TODAY_TOP 84 + 卡高 364÷2 = 298（水平居中 720）。
     // kittest 0.38 无裸坐标点击（Node::click 走无障碍树，卡底是自绘无标注）→
@@ -250,8 +358,10 @@ fn home_today_card_view_jumps_to_cards() {
         });
         h.run();
     }
-    assert_eq!(h.state().route.current, kz_app::pages::Page::Cards);
-    assert_eq!(h.state().cards.selected_id(), Some(today.as_str()));
+    let app = h.state().lock().unwrap();
+    let app = app.as_ref().expect("app");
+    assert_eq!(app.route.current, kz_app::pages::Page::Cards);
+    assert_eq!(app.cards.selected_id(), Some(today.as_str()));
 }
 
 /// T97 顶栏优先级隐藏：逐级缩窗三档（卡牌库展开态）——900 = 藏品牌+搜索（T6/T3）、
@@ -260,11 +370,12 @@ fn home_today_card_view_jumps_to_cards() {
 fn topbar_t97_narrow_900() {
     let data = load_official().expect("测试加载官方数据失败");
     let state = AppState { last_page: Some("cards".into()), ..AppState::default() };
-    let mut h = Harness::builder()
-        .with_size(egui::vec2(900.0, 900.0))
-        .build_eframe(move |cc| {
-            build_app_with(cc, data, false, Some(PathBuf::from(".kittest-no-media")), state)
-        });
+    let mut h = harness(
+        egui::vec2(900.0, 900.0),
+        data,
+        state,
+        Some(PathBuf::from(".kittest-no-media")),
+    );
     h.run();
     h.snapshot_options("topbar_t97_narrow_900", &opts());
 }
@@ -273,11 +384,12 @@ fn topbar_t97_narrow_900() {
 fn topbar_t97_narrow_720() {
     let data = load_official().expect("测试加载官方数据失败");
     let state = AppState { last_page: Some("cards".into()), ..AppState::default() };
-    let mut h = Harness::builder()
-        .with_size(egui::vec2(720.0, 900.0))
-        .build_eframe(move |cc| {
-            build_app_with(cc, data, false, Some(PathBuf::from(".kittest-no-media")), state)
-        });
+    let mut h = harness(
+        egui::vec2(720.0, 900.0),
+        data,
+        state,
+        Some(PathBuf::from(".kittest-no-media")),
+    );
     h.run();
     h.snapshot_options("topbar_t97_narrow_720", &opts());
 }
@@ -286,11 +398,12 @@ fn topbar_t97_narrow_720() {
 fn topbar_t97_narrow_560() {
     let data = load_official().expect("测试加载官方数据失败");
     let state = AppState { last_page: Some("cards".into()), ..AppState::default() };
-    let mut h = Harness::builder()
-        .with_size(egui::vec2(560.0, 900.0))
-        .build_eframe(move |cc| {
-            build_app_with(cc, data, false, Some(PathBuf::from(".kittest-no-media")), state)
-        });
+    let mut h = harness(
+        egui::vec2(560.0, 900.0),
+        data,
+        state,
+        Some(PathBuf::from(".kittest-no-media")),
+    );
     h.run();
     h.snapshot_options("topbar_t97_narrow_560", &opts());
 }
