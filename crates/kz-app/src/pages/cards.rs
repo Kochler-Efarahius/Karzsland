@@ -860,6 +860,7 @@ impl CardsPage {
         let selected = self.filter.nations.clone();
         NationGrid {
             cell_h: crate::widgets::nation_grid::CELL_H,
+            show_count: true,
             rows: vec![
                 NationRow {
                     nations: nations_all[..5].to_vec(),

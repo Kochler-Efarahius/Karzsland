@@ -202,6 +202,8 @@ pub struct HomeDeps<'a> {
     pub today_card: Option<&'a str>,
     /// 数据条版本号（counts.json official_version，app.rs 启动读）。
     pub official_version: &'a str,
+    /// 数据条的卡组数（用户库里未删除的卡组，T33）。
+    pub deck_count: usize,
     /// 动态列数据源（state.recents；机制先行——decks/board/analysis/diy 随 M3+ 接入）。
     pub recents: &'a std::collections::BTreeMap<String, RecentEntry>,
     /// 卡牌墙随机卡 id 池（App 构造抽好固定序，WALL_POOL 张；墙格循环取用）。
@@ -223,6 +225,8 @@ pub struct HomePage {
     switch_dir: f32,
     /// 点中图 → 跳页请求（app.rs 取走 switch_to；cards.rs requested_page 同款通道）。
     pub requested_page: Option<Page>,
+    /// 上面的跳页请求来自动态列（T33：进卡组库时定位到上一次的卡组）。
+    pub requested_from_recent: bool,
     /// 功能列「新建卡组」点击（T28 三入口之三；app.rs 取走后开新建浮层）。
     pub requested_new_deck: bool,
     /// 点今日一卡 → 「查看」请求（product-spec 9：跳卡牌库并选中；app.rs 取走）。
@@ -984,11 +988,12 @@ impl HomePage {
         // ── 数据条 ──
         let buildable = deps.data.cards.iter().filter(|c| c.buildable()).count();
         let bar = format!(
-            "官方库版本 {} · {} 卡 · {} 关系 · {} 可构筑",
+            "官方库版本 {} · {} 卡 · {} 关系 · {} 可构筑 · {} 卡组",
             deps.official_version,
             crate::pages::cards::fmt_thousands(deps.data.cards.len()),
             crate::pages::cards::fmt_thousands(deps.data.relations.len()),
             crate::pages::cards::fmt_thousands(buildable),
+            crate::pages::cards::fmt_thousands(deps.deck_count),
         );
         p.text(
             Pos2::new(cx, screen.bottom() - DATABAR_BOTTOM - 7.0),
@@ -1012,6 +1017,8 @@ impl HomePage {
     ) {
         let id = ui.make_persistent_id(("home_item", rect.left() as i64, rect.top() as i64));
         let resp = ui.allocate_rect(rect, Sense::click());
+        // 条目文字是 painter 画的，不进无障碍树（坑 #36）——读屏与 kittest 都靠这个标签。
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, label));
         if resp.hovered() {
             ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
         }
@@ -1024,7 +1031,10 @@ impl HomePage {
             match action {
                 FooterAction::External(url) => self.open_url = Some(url.to_owned()),
                 FooterAction::Page(pg) => self.requested_page = Some(pg),
-                FooterAction::PageOpt(Some(pg)) => self.requested_page = Some(pg),
+                FooterAction::PageOpt(Some(pg)) => {
+                    self.requested_page = Some(pg);
+                    self.requested_from_recent = true;
+                }
                 FooterAction::PageOpt(None) => {}
                 FooterAction::NewDeck => self.requested_new_deck = true,
             }

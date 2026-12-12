@@ -199,6 +199,9 @@ pub struct App {
     pub dev_shot_pending: Option<String>,
     /// 同上：主界面起算的帧计数，攒够才拍（等 M-01 淡入完成）。
     pub dev_shot_frame: u32,
+    /// 连拍会话（决策 #72；仅 debug+dev-shot）：按住 Shift+F11 期间或连拍脚本运行时有值。
+    #[cfg(all(debug_assertions, feature = "dev-shot"))]
+    pub dev_burst: Option<dev_shot::Burst>,
     /// 后端窗口句柄（S1 解耦）：sw 后端每帧喂入，仅 dev-shot 取证用；
     /// headless 测试恒 None。放 App 是因为 F11 / KARZS_DEV_SHOT 钩子在渲染路径内。
     pub window_hwnd: Option<isize>,
@@ -334,6 +337,8 @@ pub fn build_app_ctx(
         // T94：KARZS_DEV_SHOT 设定名称 → 主界面稳定后自动快照一张即退（agent 无头取证）。
         dev_shot_pending: dev_shot_env(),
         dev_shot_frame: 0,
+        #[cfg(all(debug_assertions, feature = "dev-shot"))]
+        dev_burst: None,
         window_hwnd: None,
         decks_page: pages::decks::DecksPage::default(),
         deck_new: pages::deck_new::DeckNewPage::default(),
@@ -536,7 +541,7 @@ impl App {
             self.top_bar.debug_prime_search("T-34");
         }
         #[cfg(all(debug_assertions, feature = "dev-shot"))]
-        if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
+        if ctx.input(|i| i.key_pressed(egui::Key::F11) && !i.modifiers.shift) {
             // T94 取证快照（决策 #50 通道 B）：进程内截屏 + meta.json 落
             // 用户数据_user/dev/shots/，替代外部 PowerShell 取证链（坑 #21/#24/IME/坐标手测）。
             // 句柄由后端每帧喂入 window_hwnd（S1 解耦——glow/sw 双后端同钩）。
@@ -563,6 +568,31 @@ impl App {
                     widgets::toast::Kind::Error,
                     "F11 快照失败：后端未提供窗口句柄".to_owned(),
                 ),
+            }
+        }
+        #[cfg(all(debug_assertions, feature = "dev-shot"))]
+        {
+            // 连拍（决策 #72）：按住 Shift+F11 期间每帧一张，松开后统一编码落盘。
+            // 脚本通道（KARZS_DEV_SHOT=burst:<场景>）起拍后由脚本收拍，这里不因没按键而收。
+            let burst_held = ctx.input(|i| i.key_down(egui::Key::F11) && i.modifiers.shift);
+            if burst_held {
+                self.dev_burst.get_or_insert_with(dev_shot::Burst::default);
+            }
+            let mut burst_full = false;
+            if let Some(burst) = self.dev_burst.as_mut() {
+                // 保活重绘：静止时不重绘，就看不到松键那一帧、也就不会收拍。
+                ctx.request_repaint();
+                let hwnd = self.window_hwnd;
+                // 收不住 = 拷屏失败或到了内存上限，本次就收拍。
+                // 没有句柄 = 无头环境：拍不了也不收（否则按键开关逻辑没法在测试里验）。
+                burst_full = hwnd.is_some_and(|h| !matches!(burst.push(ctx.time(), h), Ok(true)));
+            }
+            let burst_scripted = self
+                .dev_shot_pending
+                .as_deref()
+                .is_some_and(|t| t.starts_with("burst:"));
+            if (burst_full || !(burst_held || burst_scripted)) && self.dev_burst.is_some() {
+                self.flush_dev_burst(&ctx, count_label, count);
             }
         }
         // T94 自动快照通道：KARZS_DEV_SHOT 设定时，主界面稳定（40 帧 ≈ M-01 淡入完成）
@@ -616,33 +646,79 @@ impl App {
                         }
                     }
                 }
+                // 连拍脚本（决策 #72；KARZS_DEV_SHOT=burst:<场景>）——无人值守出连续帧：
+                // 动作由程序触发，第 34 帧起拍、第 70 帧收拍即退（起拍再早，前几帧拍到的是
+                // 卡组封面还在加载）。场景：
+                // deck-new = 开新建浮层（M-06）/ deck-unlock = 浮层开着选主国，盟国格解锁（M-10）
+                // / deck-star = 切一次星标，重排淡入（M-11）。
+                if let Some(scenario) = self
+                    .dev_shot_pending
+                    .as_deref()
+                    .and_then(|t| t.strip_prefix("burst:"))
+                {
+                    let f = self.dev_shot_frame;
+                    if f == 10 {
+                        // 窗口归位左上（同 route: 先例）+ 进卡组库，等切页淡入走完再起拍。
+                        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
+                            0.0, 0.0,
+                        )));
+                        self.route.switch_to(pages::Page::Decks, ctx.time());
+                    }
+                    if f == 34 {
+                        self.dev_burst = Some(dev_shot::Burst::default());
+                        if scenario == "deck-unlock" {
+                            self.decks_page.requested_new = true;
+                        }
+                    }
+                    let act = if scenario == "deck-unlock" { 48 } else { 38 };
+                    if f == act {
+                        match scenario {
+                            "deck-new" => self.decks_page.requested_new = true,
+                            "deck-unlock" => {
+                                self.deck_new.main = Some(kz_core::Nation::SovietUnion)
+                            }
+                            "deck-star" => {
+                                self.decks_page.highlight_request =
+                                    self.decks.first().map(|d| (d.id.clone(), !d.highlighted))
+                            }
+                            _ => {}
+                        }
+                    }
+                }
                 if self.dev_shot_frame >= 70 {
                     let tag = self.dev_shot_pending.take().unwrap_or_default();
-                    match self.window_hwnd {
-                        Some(hwnd) => {
-                            let route_dbg = format!("{:?}", self.route.current);
-                            let meta = dev_shot::ShotMeta {
-                                route: &route_dbg,
-                                mode: count_label,
-                                hit_count: count,
-                            };
-                            let out_dir = user_root().join("dev/shots");
-                            match dev_shot::capture(hwnd, out_dir, &meta) {
-                                Ok(msg) => {
-                                    println!("[dev-shot] {tag}：{msg}");
-                                    self.toast.show(&ctx, widgets::toast::Kind::Success, msg);
-                                }
-                                Err(e) => {
-                                    println!("[dev-shot] {tag} 失败：{e:#}");
-                                    self.toast.show(
-                                        &ctx,
-                                        widgets::toast::Kind::Error,
-                                        format!("快照失败：{e:#}"),
-                                    );
+                    if tag.starts_with("burst:") {
+                        println!(
+                            "[dev-shot] {}",
+                            self.flush_dev_burst(&ctx, count_label, count)
+                        );
+                    } else {
+                        match self.window_hwnd {
+                            Some(hwnd) => {
+                                let route_dbg = format!("{:?}", self.route.current);
+                                let meta = dev_shot::ShotMeta {
+                                    route: &route_dbg,
+                                    mode: count_label,
+                                    hit_count: count,
+                                };
+                                let out_dir = user_root().join("dev/shots");
+                                match dev_shot::capture(hwnd, out_dir, &meta) {
+                                    Ok(msg) => {
+                                        println!("[dev-shot] {tag}：{msg}");
+                                        self.toast.show(&ctx, widgets::toast::Kind::Success, msg);
+                                    }
+                                    Err(e) => {
+                                        println!("[dev-shot] {tag} 失败：{e:#}");
+                                        self.toast.show(
+                                            &ctx,
+                                            widgets::toast::Kind::Error,
+                                            format!("快照失败：{e:#}"),
+                                        );
+                                    }
                                 }
                             }
+                            None => println!("[dev-shot] {tag} 失败：后端未提供窗口句柄"),
                         }
-                        None => println!("[dev-shot] {tag} 失败：后端未提供窗口句柄"),
                     }
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
@@ -756,6 +832,26 @@ impl App {
             } else if self.route.current == pages::Page::Decks {
                 self.decks_page
                     .show(ui, &self.decks, &self.data, &mut self.media);
+                // 动态列（T33）：卡组库「上一次打开的卡组」→ state.recents（同卡牌库那条的写法）。
+                let opened = self.decks_page.selected.as_deref().and_then(|id| {
+                    self.decks
+                        .iter()
+                        .find(|d| d.id == id)
+                        .map(|d| d.name.clone())
+                });
+                if let Some(name) = opened {
+                    let entry = self
+                        .state
+                        .recents
+                        .entry("decks".to_owned())
+                        .or_insert_with(|| state::RecentEntry {
+                            object: None,
+                            kind: "卡组".to_owned(),
+                        });
+                    if entry.object.as_deref() != Some(name.as_str()) {
+                        entry.object = Some(name);
+                    }
+                }
                 // 星标切换（T29）：写库 + 高亮优先重排 + M-11 重排淡入。
                 if let Some((id, on)) = self.decks_page.highlight_request.take() {
                     match self.store.as_mut() {
@@ -802,6 +898,7 @@ impl App {
                     data: &self.data,
                     today_card: self.today_card.as_deref(),
                     official_version: &self.official_version,
+                    deck_count: self.decks.len(),
                     recents: &self.state.recents,
                     wall_cards: &self.wall_cards,
                 };
@@ -809,6 +906,21 @@ impl App {
                 // 点中图/功能列 → 跳页（同 cards.rs requested_page 通道）。
                 if let Some(p) = self.home.requested_page.take() {
                     self.route.switch_to(p, ctx.time());
+                    // 动态列点进卡组库 = 定位到上一次的卡组（T33；M4 前没有编辑器，先回卡组库）。
+                    let from_recent = std::mem::take(&mut self.home.requested_from_recent)
+                        && p == pages::Page::Decks;
+                    if from_recent {
+                        let found = self
+                            .state
+                            .recents
+                            .get("decks")
+                            .and_then(|e| e.object.as_deref())
+                            .and_then(|n| self.decks.iter().find(|d| d.name == n))
+                            .map(|d| d.id.clone());
+                        if found.is_some() {
+                            self.decks_page.located = found;
+                        }
+                    }
                 }
                 // 功能列「新建卡组」（T28 三入口之三）→ 打开新建浮层。
                 if std::mem::take(&mut self.home.requested_new_deck) {
@@ -896,6 +1008,18 @@ impl App {
             Ok(()) => {
                 self.refresh_decks();
                 self.decks_page.selected = None;
+                // 动态列不留已删卡组（T33）：上一次的卡组名对不上任何现存卡组就清空。
+                let gone = self
+                    .state
+                    .recents
+                    .get("decks")
+                    .and_then(|e| e.object.as_deref())
+                    .is_some_and(|n| !self.decks.iter().any(|d| d.name == n));
+                if gone {
+                    if let Some(e) = self.state.recents.get_mut("decks") {
+                        e.object = None;
+                    }
+                }
                 // 定位描边同清（搜索跳转后立刻删，不留悬空 id）。
                 if self.decks_page.located.as_deref() == Some(id.as_str()) {
                     self.decks_page.located = None;
@@ -939,6 +1063,29 @@ impl App {
     /// 新建卡组入口统一走这里（虚线卡 / 快捷键 N / 首页功能列，T28 三入口）：
     /// 双筛 → 直接按筛选主盟国建（跳过浮层）；只筛主国 → 浮层预选主国（可换）；
     /// 无筛选 → 空浮层两步点选（需求方 2026-12-12 指令）。
+    /// 连拍收尾（决策 #72）：统一编码落盘 + toast，返回结果文本（脚本通道要打印）。
+    #[cfg(all(debug_assertions, feature = "dev-shot"))]
+    fn flush_dev_burst(&mut self, ctx: &egui::Context, count_label: &str, count: usize) -> String {
+        let route_dbg = format!("{:?}", self.route.current);
+        let meta = dev_shot::ShotMeta {
+            route: &route_dbg,
+            mode: count_label,
+            hit_count: count,
+        };
+        let (kind, msg) = match self.dev_burst.take() {
+            Some(burst) => match burst.save(user_root().join("dev/shots"), &meta) {
+                Ok(msg) => (widgets::toast::Kind::Success, msg),
+                Err(e) => (widgets::toast::Kind::Error, format!("连拍失败：{e:#}")),
+            },
+            None => (
+                widgets::toast::Kind::Error,
+                "连拍失败：没有进行中的连拍".to_owned(),
+            ),
+        };
+        self.toast.show(ctx, kind, msg.clone());
+        msg
+    }
+
     fn open_deck_new(&mut self, ctx: &egui::Context) {
         let f_main = self.decks_page.filter_main;
         let f_ally = self.decks_page.filter_ally;
@@ -982,6 +1129,14 @@ impl App {
                 if let Ok(list) = store.deck_list() {
                     self.decks = list;
                 }
+                // 刚建的卡组 = 上一次的卡组（首页动态列，T33）。
+                self.state.recents.insert(
+                    "decks".to_owned(),
+                    state::RecentEntry {
+                        object: Some(deck.name.clone()),
+                        kind: "卡组".to_owned(),
+                    },
+                );
                 self.toast.show(
                     ctx,
                     widgets::toast::Kind::Success,

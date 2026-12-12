@@ -27,8 +27,9 @@ const VARIANT_SELECTED: &str = "_w";
 pub const CELL_H: f32 = 50.0;
 const CELL_H_WIDE: f32 = 32.0;
 const CELL_GAP: f32 = 4.0;
-const ICON_W: f32 = 22.0;
 const ICON_H: f32 = 22.0;
+/// 图标放大上限 = 格宽 × 这个比例。
+const ICON_MAX_W_FRAC: f32 = 0.5;
 /// 空框尺寸（样机 `.kz-none { width: 20px; height: 20px; border: 1px dashed }`）。
 const NONE_BOX: f32 = 20.0;
 
@@ -68,7 +69,16 @@ pub struct NationGrid<'a> {
     /// 角标回调（「主国」「盟国」……；卡牌库传 `|_| None`）。
     pub tag: &'a dyn Fn(Nation) -> Option<&'static str>,
     /// 竖排格高（默认 [`CELL_H`]；新建卡组浮层传更高的值——需求方 2026-12-13：格太矮）。
+    /// 格高于 [`CELL_H`] 时图标等比放大（上限 = 格宽一半）、内容整块垂直居中。
     pub cell_h: f32,
+    /// 画不画国名下方的数量（卡牌库要；新建卡组浮层不要——需求方 2026-12-13）。
+    pub show_count: bool,
+}
+
+/// 竖排格宽 = 可用宽减列间距 ÷ 列数（调用方要由格宽推格高时用，和 `show` 同一公式）。
+pub const fn cell_width(avail_w: f32, cols: usize) -> f32 {
+    let cols = if cols < 1 { 1 } else { cols } as f32;
+    ((avail_w - (cols - 1.0) * CELL_GAP) / cols).max(40.0)
 }
 
 impl NationGrid<'_> {
@@ -89,7 +99,7 @@ impl NationGrid<'_> {
             .map(|r| r.nations.len())
             .unwrap_or(5)
             .max(1) as f32;
-        let cell_w = ((avail - (ref_cols - 1.0) * CELL_GAP) / ref_cols).max(40.0);
+        let cell_w = cell_width(avail, ref_cols as usize);
         // 整行宽 = 基准列数 × 格宽 + 列间 gap（wide 行拉通到此宽——T96 返工：中立行
         // 左缘对齐第 1 列、右缘对齐末列）。
         let grid_w = ref_cols * cell_w + (ref_cols - 1.0) * CELL_GAP;
@@ -115,6 +125,7 @@ impl NationGrid<'_> {
                                 cell_w,
                                 grid_w,
                                 cell_h,
+                                self.show_count,
                             )
                         })
                         .inner
@@ -131,6 +142,7 @@ impl NationGrid<'_> {
                             cell_w,
                             grid_w,
                             cell_h,
+                            self.show_count,
                         )
                     };
                     if clicked {
@@ -156,6 +168,7 @@ fn nation_cell(
     cell_w: f32,
     grid_w: f32,
     cell_h: f32,
+    show_count: bool,
 ) -> bool {
     let label = nation_label(n);
     let sel = selected.contains(&n);
@@ -171,7 +184,11 @@ fn nation_cell(
         egui::WidgetInfo::labeled(
             egui::accesskit::Role::Button,
             true,
-            format!("{label} {n_count}"),
+            if show_count {
+                format!("{label} {n_count}")
+            } else {
+                label.to_owned()
+            },
         )
     });
     // 边框对齐物理像素（1.25 缩放下上下边发虚，widgets/pixel.rs）。
@@ -204,6 +221,12 @@ fn nation_cell(
     }
     let ink = style::INK.lerp_to_gamma(style::ON_INK, t);
     let muted = style::DIM.lerp_to_gamma(style::DIMW, t);
+    // 竖排格比基准高时图标等比放大；上限 = 格宽的一半（基准格 22/43 ≈ 这个比例）。
+    let icon_side = if wide {
+        ICON_H
+    } else {
+        (ICON_H * (h / CELL_H)).min(w * ICON_MAX_W_FRAC).max(ICON_H)
+    };
 
     let slot = |center: egui::Pos2, icon: Option<&egui::TextureHandle>| {
         match icon {
@@ -212,7 +235,7 @@ fn nation_cell(
                 // 第 4 参 = tint（颜色乘法）：恒白 = 保持图标原色——反白来自 _w 白变体
                 // 文件本身，不能用黑 tint（把白标乘成黑标、黑底上隐形——实测踩过）。
                 let ts = tex.resolution_vec2();
-                let scale = (ICON_W / ts.x).min(ICON_H / ts.y);
+                let scale = (icon_side / ts.x).min(icon_side / ts.y);
                 let draw = ts * scale;
                 p.image(
                     tex.id(),
@@ -261,26 +284,29 @@ fn nation_cell(
         );
     } else {
         // 竖排：图标上 / 国名中 / 数量下（50 高内垂直分布；T96 返工压密自 56）。
-        // 格更高时整块内容垂直居中（dy = 多出来的高度的一半）。
-        let dy = ((h - CELL_H) * 0.5).max(0.0);
+        // 格更高（或不出数量）时整块内容垂直居中（dy = 多出来的高度的一半）。
+        let block_h = CELL_H + (icon_side - ICON_H) - if show_count { 0.0 } else { 11.0 };
+        let dy = ((h - block_h) * 0.5).max(0.0);
         slot(
-            pos2(rect.center().x, rect.top() + 3.0 + dy + ICON_H * 0.5),
+            pos2(rect.center().x, rect.top() + 3.0 + dy + icon_side * 0.5),
             icon,
         );
         p.text(
-            pos2(rect.center().x, rect.top() + 33.0 + dy),
+            pos2(rect.center().x, rect.top() + 3.0 + dy + icon_side + 8.0),
             Align2::CENTER_CENTER,
             label,
             style::label_small(),
             ink,
         );
-        p.text(
-            pos2(rect.center().x, rect.top() + 44.0 + dy),
-            Align2::CENTER_CENTER,
-            n_count.to_string(),
-            style::label_xs(),
-            muted,
-        );
+        if show_count {
+            p.text(
+                pos2(rect.center().x, rect.top() + 44.0 + dy),
+                Align2::CENTER_CENTER,
+                n_count.to_string(),
+                style::label_xs(),
+                muted,
+            );
+        }
     }
 
     // 角标（「主国」「盟国」……T28/T49 用；样式随那时草图细化）。

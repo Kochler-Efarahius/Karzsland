@@ -1078,7 +1078,8 @@ fn overlays_close_from_current_progress() {
 
 /// 新建卡组两步点选（此前只有「初始态」一张图，没人点过）+ 需求方显示缩放 1.25 下的
 /// 浮层（物理 1440×824）：点苏联（主国）→ 点波兰（盟国）→ 创建键可用 → 点创建落库；
-/// 选齐后创建键黑底白字（填黑动效的终态）；按键四边一样实（widgets/pixel.rs）。
+/// 选齐后创建键黑底白字（填黑动效的终态）；按键四边一样实（widgets/pixel.rs）；
+/// 国家格标签不带数量（需求方 2026-12-13：去掉国家下方的数字）。
 #[test]
 fn deck_new_pick_then_create_at_125() {
     let mut h = store_harness("deck-new-125", &deck_sample());
@@ -1087,13 +1088,13 @@ fn deck_new_pick_then_create_at_125() {
     h.run();
     let create = h.get_by_label("创建并进入编辑器");
     assert!(create.accesskit_node().is_disabled(), "没选国家就能创建");
-    h.get_by_label("苏联 0").click();
+    h.get_by_label("苏联").click();
     h.run();
     with_app(&h, |a| {
         assert_eq!(a.deck_new.main, Some(Nation::SovietUnion));
         assert_eq!(a.deck_new.ally, None);
     });
-    h.get_by_label("波兰 0").click();
+    h.get_by_label("波兰").click();
     h.run();
     with_app(&h, |a| assert_eq!(a.deck_new.ally, Some(Nation::Poland)));
     h.snapshot("deck_new_ready_125");
@@ -1117,4 +1118,94 @@ fn deck_new_pick_then_create_at_125() {
             (Nation::SovietUnion, Nation::Poland)
         );
     });
+}
+
+/// F11 连拍的按键开关（决策 #72）：按住 Shift+F11 起拍、按住期间持续、松开收拍；不带 Shift 的
+/// F11 是单拍，不起连拍。无头环境没有窗口句柄（拍不了也不收），所以这里只验开关本身。
+#[cfg(feature = "dev-shot")]
+#[test]
+// 连拍期间每帧都请求重绘，run() 等不到静止——这里按步走。
+fn burst_holds_while_shift_f11_down() {
+    fn key(pressed: bool, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::Key {
+            key: egui::Key::F11,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        }
+    }
+    let mut h = store_harness("burst", &deck_sample());
+    // 修饰键走输入状态，要单独发（真实窗口由后端填；事件自带的 modifiers 不算数）。
+    let shift = egui::Event::ModifiersChanged(egui::Modifiers::SHIFT);
+    h.event(shift.clone());
+    h.event(key(true, egui::Modifiers::SHIFT));
+    h.run_steps(1);
+    with_app(&h, |a| {
+        assert!(a.dev_burst.is_some(), "按住 Shift+F11 应起拍")
+    });
+    h.run_steps(1);
+    with_app(&h, |a| assert!(a.dev_burst.is_some(), "按住期间应一直在拍"));
+    h.event(key(false, egui::Modifiers::SHIFT));
+    h.run_steps(1);
+    with_app(&h, |a| assert!(a.dev_burst.is_none(), "松开应收拍"));
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::default()));
+    h.event(key(true, egui::Modifiers::NONE));
+    h.run_steps(1);
+    with_app(&h, |a| {
+        assert!(a.dev_burst.is_none(), "不带 Shift 的 F11 是单拍")
+    });
+}
+
+/// T33 首页接入卡组（决策 #71）：卡组库里选中的卡组 = 动态列「上一次的卡组」；从动态列点进去
+/// = 回卡组库并定位到它；卡组删了动态列清空（显示「无」）。数据条的卡组数见 home_footer 快照。
+#[test]
+fn home_recent_deck_jumps_back_and_clears_on_delete() {
+    let mut h = store_harness("recent", &deck_sample());
+    h.run();
+    let recent = |h: &Harness<'static, HeldApp>| {
+        with_app(h, |a| {
+            a.state.recents.get("decks").and_then(|e| e.object.clone())
+        })
+    };
+    with_app_mut(&h, |a| a.decks_page.selected = Some("d2".into()));
+    h.run();
+    assert_eq!(
+        recent(&h).as_deref(),
+        Some("测试卡组 3"),
+        "选中的卡组应记进动态列"
+    );
+    // 回首页页底：动态列显示卡组名，点它 = 回卡组库 + 定位（M4 前先进卡组库）。
+    with_app_mut(&h, |a| {
+        a.route.switch_to(kz_app::pages::Page::Home, 0.0);
+        a.home.scroll = 2376.0;
+    });
+    h.run();
+    // get_by_label 找不到会直接失败 = 动态列没显示上一次的卡组名。
+    h.get_by_label("测试卡组 3").click();
+    h.run_steps(1);
+    with_app(&h, |a| {
+        assert_eq!(
+            a.route.current,
+            kz_app::pages::Page::Decks,
+            "点动态列应回卡组库"
+        );
+        assert_eq!(
+            a.decks_page.located.as_deref(),
+            Some("d2"),
+            "应定位到那张卡组"
+        );
+    });
+    // 删掉它 → 动态列清空。
+    h.run();
+    with_app_mut(&h, |a| {
+        a.store
+            .as_mut()
+            .unwrap()
+            .setting_set(kz_core::settings::keys::CONFIRM_DELETE_DECK, "false")
+            .unwrap();
+        a.decks_page.selected = Some("d2".into());
+    });
+    press_delete(&mut h);
+    assert_eq!(recent(&h), None, "已删的卡组不应留在动态列");
 }

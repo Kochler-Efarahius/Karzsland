@@ -2,7 +2,8 @@
 //!
 //! 版式 = 需求方 2026-12-13 返工（原「卡组 · 新建 / 标题 / 说明灰字 / 默认名称 / HQ」全去掉）：
 //! - 头部一行：左 =「官方卡组 / DIY 卡组」切换钮，中 =「新建卡组」，右 = 红色 ×（同一高度）；
-//! - 5×2 国家格：格比卡牌库侧栏的更高（组件 `cell_h` 参数——需求方「按键高度太小了」）；
+//! - 5×2 国家格：每格 = 卡牌比例（`cards::IMG_RATIO`，需求方 2026-12-13「采用卡牌的高度」），
+//!   面板高随格高推；图标等比放大、国名下方不出数量（组件 `show_count` 参数）；
 //! - 底部一行：左 =「选择主国 / 选择盟国」提示，右 =「取消」+「创建并进入编辑器」；
 //! - 两国选齐后创建键自上而下填成黑底白字（首页页底按键同款动效，微档）。
 //!
@@ -22,7 +23,7 @@ use egui::{pos2, vec2, Align2, FontId, Id, Pos2, Rect, Sense, Stroke, Vec2};
 use kz_core::Nation;
 
 use crate::style;
-use crate::widgets::nation_grid::{NationGrid, NationRow};
+use crate::widgets::nation_grid::{cell_width, NationGrid, NationRow};
 use crate::widgets::overlay::Overlay;
 use crate::widgets::{invert_mask, pixel};
 
@@ -43,20 +44,27 @@ pub const MINORS: [Nation; 5] = [
     Nation::Anzac,
 ];
 
-/// 面板尺寸 / 内边距（需求方 2026-12-13「面板比较小，等比例放大」：宽 560 → 700）。
+/// 面板宽 / 内边距（需求方 2026-12-13「面板比较小，等比例放大」：宽 560 → 700）。
 const PANEL_W: f32 = 700.0;
-const PANEL_H: f32 = 420.0;
 const PAD: f32 = 20.0;
 /// 头部一行的中线（距面板顶）/ 切换钮宽 / 各键高度。
 const HEAD_CY: f32 = 36.0;
 const MODE_W: f32 = 108.0;
 const BTN_H: f32 = 40.0;
-/// 国家格起始（距面板顶）/ 格高（卡牌库侧栏是 50——需求方「按键高度太小了」）。
+/// 国家格起始（距面板顶）/ 国家格到底部按键的留白。
 const GRID_TOP: f32 = 68.0;
-const CELL_H: f32 = 80.0;
+const GRID_FOOT_GAP: f32 = 16.0;
 /// 底部两个键的宽。
 const CANCEL_W: f32 = 104.0;
 const CREATE_W: f32 = 200.0;
+/// 国家格列数（大国行 / 小国行同）。
+const GRID_COLS: usize = 5;
+/// 国家格宽 = 面板内容宽 ÷ 列数；格高按卡牌比例（需求方 2026-12-13：采用卡牌的高度）。
+const GRID_W: f32 = PANEL_W - PAD * 2.0;
+const CELL_W: f32 = cell_width(GRID_W, GRID_COLS);
+const CELL_H: f32 = CELL_W * crate::pages::cards::IMG_RATIO;
+/// 面板高 = 头部 + 两行国家格（行间 6 = 组件内 add_space 2 + item_spacing 4）+ 留白 + 底部键。
+const PANEL_H: f32 = GRID_TOP + CELL_H * 2.0 + 6.0 + GRID_FOOT_GAP + BTN_H + PAD;
 
 /// 新建卡组浮层状态（App 持有；内存态不落盘）。
 #[derive(Default)]
@@ -239,6 +247,7 @@ impl DeckNewPage {
                                 }
                             },
                             cell_h: CELL_H,
+                            show_count: false,
                         };
                         grid.show(&mut child, media, icon_dir, &mut |n| pick = Some(n));
                     }
