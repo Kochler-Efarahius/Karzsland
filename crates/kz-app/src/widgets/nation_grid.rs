@@ -269,8 +269,8 @@ fn dashed_line(p: &egui::Painter, [a, b]: [egui::Pos2; 2], stroke: Stroke) {
     }
 }
 
-/// 取图标纹理（后台解码，未就绪/缺文件 = None → 空框）。
-fn stem_of(
+/// 取图标纹理（后台解码，未就绪/缺文件 = None → 空框）。卡组卡国家行（T27）同源复用。
+pub fn stem_of(
     n: Nation,
     icon_dir: &Path,
     variant: &str,

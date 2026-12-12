@@ -39,6 +39,11 @@ impl ToastHost {
         self.current = Some((kind, text.into(), ctx.time()));
     }
 
+    /// 最近一次提示文本（不管存活期；测试断言「show 被触发」用）。
+    pub fn last_text(&self) -> Option<&str> {
+        self.current.as_ref().map(|(_, t, _)| t.as_str())
+    }
+
     /// App::ui 每帧调用（画在顶栏之后、页面之上）。
     pub fn draw(&mut self, ctx: &Context) {
         let Some((kind, text, born)) = &self.current else {

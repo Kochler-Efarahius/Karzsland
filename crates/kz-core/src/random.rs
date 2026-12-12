@@ -75,10 +75,7 @@ pub fn random_buildable_sample<'a>(
         let j = i + rng.below(pool.len() - i);
         pool.swap(i, j);
     }
-    pool.into_iter()
-        .take(n)
-        .map(|i| &data.cards[i])
-        .collect()
+    pool.into_iter().take(n).map(|i| &data.cards[i]).collect()
 }
 
 use crate::index::OfficialData;

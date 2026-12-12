@@ -12,8 +12,6 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::app::data_root;
-
 /// 当前结构版本。字段语义不变的新增不改它；破坏性变更 +1。
 const SCHEMA: u32 = 1;
 
@@ -60,7 +58,7 @@ impl Default for AppState {
 impl AppState {
     /// 状态文件落点（`用户数据_user/` 唯一可写区，决策 #29）。
     pub fn state_path() -> PathBuf {
-        data_root().join("../用户数据_user/state.json")
+        crate::app::user_root().join("state.json")
     }
 
     /// 读取；文件不存在 / 解析失败 / schema 不符 → 默认值（见模块注释「体验加速器」）。
@@ -122,11 +120,7 @@ mod tests {
         let p = tmp_path("bad");
         std::fs::write(&p, "not json at all").expect("写入测试文件");
         assert_eq!(AppState::load(&p), AppState::default());
-        std::fs::write(
-            &p,
-            r#"{"schema": 99, "last_page": "decks"}"#,
-        )
-        .expect("写入测试文件");
+        std::fs::write(&p, r#"{"schema": 99, "last_page": "decks"}"#).expect("写入测试文件");
         assert_eq!(AppState::load(&p), AppState::default());
         std::fs::remove_file(&p).ok();
     }

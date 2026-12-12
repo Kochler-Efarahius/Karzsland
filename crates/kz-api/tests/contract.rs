@@ -45,7 +45,10 @@ fn get_raw(router: &axum::Router, uri: &str) -> (StatusCode, axum::body::Bytes) 
 
 fn get(router: &axum::Router, uri: &str) -> (StatusCode, Value) {
     let (status, body) = get_raw(router, uri);
-    (status, serde_json::from_slice(&body).expect("响应 JSON 解析"))
+    (
+        status,
+        serde_json::from_slice(&body).expect("响应 JSON 解析"),
+    )
 }
 
 fn get_list(router: &axum::Router, query: &str) -> Value {
@@ -95,9 +98,11 @@ fn cards_search_t34() {
     let total = body["total"].as_u64().expect("total");
     assert!(total > 0 && total < 200, "T-34 total = {total} 不合理");
     for item in body["items"].as_array().expect("items") {
-        let hit = ["name", "english", "text_flat"]
-            .iter()
-            .any(|k| item[*k].as_str().is_some_and(|s| s.to_lowercase().contains("t-34")));
+        let hit = ["name", "english", "text_flat"].iter().any(|k| {
+            item[*k]
+                .as_str()
+                .is_some_and(|s| s.to_lowercase().contains("t-34"))
+        });
         assert!(hit, "命中卡不含 T-34：{}", item["id"]);
     }
 }
@@ -120,7 +125,11 @@ fn cards_dims_compose_nation_rarity() {
 fn cards_invert_excludes_group() {
     let r = router(state());
     let body = get_list(&r, "?nations=苏联&invert=1&limit=1000");
-    assert!(body["items"].as_array().expect("items").iter().all(|i| i["nation"] != "苏联"));
+    assert!(body["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .all(|i| i["nation"] != "苏联"));
     assert!(body["total"].as_u64().unwrap() > 1000); // 全库大头
 }
 
@@ -183,7 +192,10 @@ fn random_n_distinct_buildable() {
     assert_eq!(status, StatusCode::OK);
     let items = body["items"].as_array().expect("items");
     assert_eq!(items.len(), 10);
-    let ids: Vec<_> = items.iter().map(|i| i["id"].as_str().expect("id")).collect();
+    let ids: Vec<_> = items
+        .iter()
+        .map(|i| i["id"].as_str().expect("id"))
+        .collect();
     let unique: std::collections::HashSet<_> = ids.iter().collect();
     assert_eq!(ids.len(), unique.len(), "随机结果重复：{ids:?}");
     assert!(items.iter().all(|i| i["buildable"] == true));
@@ -194,9 +206,20 @@ fn openapi_and_swagger_served() {
     let r = router(state());
     let (s1, doc) = get(&r, "/api/v1/openapi.json");
     assert_eq!(s1, StatusCode::OK);
-    assert_eq!(doc["openapi"].as_str().expect("openapi 版本")[..2].to_string(), "3.");
-    assert!(doc["paths"]["/api/v1/cards"].is_object(), "cards 路径未入文档");
+    assert_eq!(
+        doc["openapi"].as_str().expect("openapi 版本")[..2].to_string(),
+        "3."
+    );
+    assert!(
+        doc["paths"]["/api/v1/cards"].is_object(),
+        "cards 路径未入文档"
+    );
     let (s2, page) = get_raw(&r, "/swagger-ui/");
     assert_eq!(s2, StatusCode::OK, "swagger 页不可达");
-    assert!(page.windows(15).any(|w| w.eq_ignore_ascii_case(b"swagger-ui")) || page.starts_with(b"<"), "swagger 页应是 HTML");
+    assert!(
+        page.windows(15)
+            .any(|w| w.eq_ignore_ascii_case(b"swagger-ui"))
+            || page.starts_with(b"<"),
+        "swagger 页应是 HTML"
+    );
 }

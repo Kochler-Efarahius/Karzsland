@@ -87,6 +87,7 @@ impl SwApp {
         el: &ActiveEventLoop,
         proxy: winit::event_loop::EventLoopProxy<SwEvent>,
         data: kz_core::OfficialData,
+        report: Option<kz_store::OpenReport>,
     ) -> Self {
         // 渲染器就绪前窗口不显示（决策 #48 黑屏纪律）：App 首帧 Visible(true) 命令弹出。
         let attrs = Window::default_attributes()
@@ -106,10 +107,28 @@ impl SwApp {
 
         // 真实 App：bin 同款构造（state.json 启动落点 + 全量预热启动屏）。
         let st = crate::state::AppState::load(&crate::state::AppState::state_path());
-        let app = crate::app::build_app_ctx(&egui_ctx, data, true, None, st);
+        // T26：用户库句柄进 App（T27 卡组页起用）；坏库自愈提示首帧转 toast。
+        let (store, recovery) = match report {
+            Some(r) => {
+                let recovery = r
+                    .recovered_from
+                    .is_some()
+                    .then(|| "用户库损坏，已自动从安全副本恢复".to_string());
+                (Some(r.store), recovery)
+            }
+            None => (None, None),
+        };
+        let mut app = crate::app::build_app_ctx(&egui_ctx, data, true, None, st, store);
+        app.startup_recovery = recovery;
 
-        let egui_state =
-            EguiWinitState::new(egui_ctx.clone(), egui::ViewportId::ROOT, el, None, None, None);
+        let egui_state = EguiWinitState::new(
+            egui_ctx.clone(),
+            egui::ViewportId::ROOT,
+            el,
+            None,
+            None,
+            None,
+        );
         let sb_ctx = softbuffer::Context::new(window.clone()).expect("softbuffer ctx");
         let surface = Surface::new(&sb_ctx, window.clone()).expect("softbuffer surface");
 
@@ -167,7 +186,11 @@ impl SwApp {
         // （#57 语义）永不结束 → 30 帧窗口 = 纯动画期帧率口径（自动化可测）。必须
         // 每帧注入：静止 = 无帧 = 帧内注入永不发生（首帧起爆后动画自持）。
         if self.fps_log {
-            let dir = if self.frame_ms_n.is_multiple_of(2) { -50.0 } else { 50.0 };
+            let dir = if self.frame_ms_n.is_multiple_of(2) {
+                -50.0
+            } else {
+                50.0
+            };
             raw.events.push(egui::Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
                 delta: egui::vec2(0.0, dir),
@@ -181,8 +204,11 @@ impl SwApp {
         self.seg.ui += seg_t0.elapsed().as_secs_f32() * 1000.0;
 
         // ── 平台输出：光标 / 剪贴板 / OpenUrl / IME（评审 P3-8：IME 中文输入出口）──
-        self.egui_state
-            .handle_platform_output_with_event_loop(&self.window, el, out.platform_output);
+        self.egui_state.handle_platform_output_with_event_loop(
+            &self.window,
+            el,
+            out.platform_output,
+        );
 
         // ── 纹理（epaint 契约：绘制前应用 set / free，含 atlas 局部补丁语义）──
         let seg_t0 = Instant::now();
@@ -203,7 +229,11 @@ impl SwApp {
                 &mut actions,
             );
         }
-        if self.viewport_info.events.contains(&egui::ViewportEvent::Close) {
+        if self
+            .viewport_info
+            .events
+            .contains(&egui::ViewportEvent::Close)
+        {
             self.viewport_info.events.clear();
             self.exit(el);
             return;
@@ -274,8 +304,14 @@ impl SwApp {
                     let mut sorted = details;
                     sorted.sort_by_key(|d| {
                         std::cmp::Reverse(
-                            d.split_once("px=").unwrap().1.split(' ').next().unwrap()
-                                .parse::<usize>().unwrap_or(0),
+                            d.split_once("px=")
+                                .unwrap()
+                                .1
+                                .split(' ')
+                                .next()
+                                .unwrap()
+                                .parse::<usize>()
+                                .unwrap_or(0),
                         )
                     });
                     for (i, d) in sorted.iter().take(8).enumerate() {
@@ -346,12 +382,18 @@ struct SwHost {
     proxy: winit::event_loop::EventLoopProxy<SwEvent>,
     /// main.rs 加载好的官方数据（resumed 时 take 给 SwApp——避免双份加载）。
     data: Option<kz_core::OfficialData>,
+    /// main.rs 开好的用户库（T26；开库失败降级为 None——卡组功能缺失但界面可用）。
+    report: Option<kz_store::OpenReport>,
 }
 
 impl ApplicationHandler<SwEvent> for SwHost {
     fn resumed(&mut self, el: &ActiveEventLoop) {
-        let data = self.data.take().expect("官方数据未传入（run 的 data 参数）");
-        let app = SwApp::new(el, self.proxy.clone(), data);
+        let data = self
+            .data
+            .take()
+            .expect("官方数据未传入（run 的 data 参数）");
+        let report = self.report.take();
+        let app = SwApp::new(el, self.proxy.clone(), data, report);
         // 隐藏窗不收 RedrawRequested（Windows，eframe #5229 同款）——首绘由
         // about_to_wait 补画；首帧 App 发 Visible(true) 弹窗后走正常事件驱动。
         app.window.request_redraw();
@@ -419,13 +461,17 @@ impl ApplicationHandler<SwEvent> for SwHost {
 /// sw 主路径入口（唯一渲染后端，决策 #66；main.rs 直接调用）。
 /// # Errors
 /// 事件循环建立失败。
-pub fn run(data: kz_core::OfficialData) -> Result<(), winit::error::EventLoopError> {
+pub fn run(
+    data: kz_core::OfficialData,
+    report: Option<kz_store::OpenReport>,
+) -> Result<(), winit::error::EventLoopError> {
     let el = EventLoop::<SwEvent>::with_user_event().build()?;
     let proxy = el.create_proxy();
     let mut host = SwHost {
         app: None,
         proxy,
         data: Some(data),
+        report,
     };
     el.run_app(&mut host)
 }
@@ -482,7 +528,6 @@ fn apply_textures(tex: &mut TexTable, delta: &egui::TexturesDelta) {
 
 /// 一个 clipped mesh 的 CPU 光栅化（扫描线，最近邻纹理采样，src-over 预乘混合）。
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 fn rasterize_mesh(
     data: &mut [u32],
     stride: usize,
@@ -504,7 +549,11 @@ fn rasterize_mesh(
     let img = tex.get(&tex_bits);
     MESH_TOTAL.fetch_add(1, Ordering::Relaxed);
     let dump = MESH_DETAIL_FRAME.load(Ordering::Relaxed) > 0;
-    let px_before = if dump { FRAME_PIXELS.load(Ordering::Relaxed) } else { 0 };
+    let px_before = if dump {
+        FRAME_PIXELS.load(Ordering::Relaxed)
+    } else {
+        0
+    };
 
     // mesh 级 bbox 早退（S3）：与 clip×屏幕交集不相交的 mesh 整个跳过——首页墙
     // 120 瓦片多数在视口外，全屏重光栅化的最大无效功（41fps 的主要去向）。
@@ -520,7 +569,9 @@ fn rasterize_mesh(
     let cx1 = (clip.max.x * ppp).min(sw as f32);
     // clip ∩ 带 ∩ 屏幕（屏域物理坐标）。
     let cy0s = (clip.min.y * ppp).max(0.0).max(y_off as f32);
-    let cy1s = (clip.max.y * ppp).min(h_full as f32).min(y_off as f32 + sh as f32);
+    let cy1s = (clip.max.y * ppp)
+        .min(h_full as f32)
+        .min(y_off as f32 + sh as f32);
     // 空区间（含首页固定视口墙的屏外 clip / 带外区间）→ 整 mesh 跳过。
     if cx0 > cx1 || cy0s > cy1s {
         MESH_SKIPPED.fetch_add(1, Ordering::Relaxed);
@@ -538,7 +589,11 @@ fn rasterize_mesh(
 
     // 纯色底（fonts atlas 等 Managed 纹理若缺席表 → 退化为白底纹理=不透明）
     for [i0, i1, i2] in idx.as_chunks::<3>().0 {
-        let (a, b, c) = (verts[*i0 as usize], verts[*i1 as usize], verts[*i2 as usize]);
+        let (a, b, c) = (
+            verts[*i0 as usize],
+            verts[*i1 as usize],
+            verts[*i2 as usize],
+        );
         raster_tri(data, stride, sw, sh, &phys_clip, a, b, c, img, ppp, y_off);
     }
     if dump {
@@ -606,12 +661,15 @@ fn raster_tri(
         return;
     }
     // 轻量边插值（纯色分支专用）：只算 x。
-    let edge_x =
-        |p: &egui::epaint::Vertex, q: &egui::epaint::Vertex, y: f32| -> f32 {
-            let dy = q.pos[1] - p.pos[1];
-            let k = if dy.abs() < 1e-6 { 0.0 } else { (y - p.pos[1]) / dy };
-            p.pos[0] + (q.pos[0] - p.pos[0]) * k
+    let edge_x = |p: &egui::epaint::Vertex, q: &egui::epaint::Vertex, y: f32| -> f32 {
+        let dy = q.pos[1] - p.pos[1];
+        let k = if dy.abs() < 1e-6 {
+            0.0
+        } else {
+            (y - p.pos[1]) / dy
         };
+        p.pos[0] + (q.pos[0] - p.pos[0]) * k
+    };
 
     // ── 纯色快速路径（60fps 方案①）：三顶点同色 + 常量采样 → 跳过 uv/色插值与
     // 采样循环（过绘大头 = 全屏纯色层/罩/底，这条路径决定帧率）。
@@ -631,43 +689,47 @@ fn raster_tri(
     };
     if let Some(texel) = const_texel {
         if a.color == b.color && b.color == c.color {
-        let col = [
-            (a.color.r() as u32 * texel[0] as u32 / 255),
-            (a.color.g() as u32 * texel[1] as u32 / 255),
-            (a.color.b() as u32 * texel[2] as u32 / 255),
-            (a.color.a() as u32 * texel[3] as u32 / 255),
-        ];
-        for y in y0..=y1 {
-            let yf = y as f32 + 0.5;
-            if yf < t.pos[1] || yf > btm.pos[1] {
-                continue;
-            }
-            let xl = edge_x(&t, &btm, yf);
-            let xr = if yf < m.pos[1] { edge_x(&t, &m, yf) } else { edge_x(&m, &btm, yf) };
-            let (mut xa, mut xb) = (xl, xr);
-            if xa > xb {
-                std::mem::swap(&mut xa, &mut xb);
-            }
-            let x0 = (xa.ceil().max(cx0) as i32).max(0);
-            let x1 = (xb.floor().min(cx1) as i32).min(sw as i32 - 1);
-            if x0 > x1 {
-                continue;
-            }
-            let row = y as usize * stride;
-            pixel_cover += (x1 - x0 + 1) as usize;
-            if col[3] == 255 {
-                // 不透明：整行覆盖同值。
-                let bits = (255 << 24) | (col[0] << 16) | (col[1] << 8) | col[2];
-                data[row + x0 as usize..=row + x1 as usize].fill(bits);
-            } else {
-                for x in x0..=x1 {
-                    let i = row + x as usize;
-                    data[i] = blend8(col, None, 0.0, 0.0, data[i]);
+            let col = [
+                (a.color.r() as u32 * texel[0] as u32 / 255),
+                (a.color.g() as u32 * texel[1] as u32 / 255),
+                (a.color.b() as u32 * texel[2] as u32 / 255),
+                (a.color.a() as u32 * texel[3] as u32 / 255),
+            ];
+            for y in y0..=y1 {
+                let yf = y as f32 + 0.5;
+                if yf < t.pos[1] || yf > btm.pos[1] {
+                    continue;
+                }
+                let xl = edge_x(&t, &btm, yf);
+                let xr = if yf < m.pos[1] {
+                    edge_x(&t, &m, yf)
+                } else {
+                    edge_x(&m, &btm, yf)
+                };
+                let (mut xa, mut xb) = (xl, xr);
+                if xa > xb {
+                    std::mem::swap(&mut xa, &mut xb);
+                }
+                let x0 = (xa.ceil().max(cx0) as i32).max(0);
+                let x1 = (xb.floor().min(cx1) as i32).min(sw as i32 - 1);
+                if x0 > x1 {
+                    continue;
+                }
+                let row = y as usize * stride;
+                pixel_cover += (x1 - x0 + 1) as usize;
+                if col[3] == 255 {
+                    // 不透明：整行覆盖同值。
+                    let bits = (255 << 24) | (col[0] << 16) | (col[1] << 8) | col[2];
+                    data[row + x0 as usize..=row + x1 as usize].fill(bits);
+                } else {
+                    for x in x0..=x1 {
+                        let i = row + x as usize;
+                        data[i] = blend8(col, None, 0.0, 0.0, data[i]);
+                    }
                 }
             }
-        }
-        FRAME_PIXELS.fetch_add(pixel_cover, Ordering::Relaxed);
-        return;
+            FRAME_PIXELS.fetch_add(pixel_cover, Ordering::Relaxed);
+            return;
         }
     }
 
@@ -677,7 +739,11 @@ fn raster_tri(
             // 返回 (x, u, v, 顶点色)——线性插值 x / uv / color（P2-6 重心插值：
             // 渐变与整页透明度不再用单顶点近似，M-01 淡入与渐变瓦片正确）。
             let dy = q.pos[1] - p.pos[1];
-            let k = if dy.abs() < 1e-6 { 0.0 } else { (y - p.pos[1]) / dy };
+            let k = if dy.abs() < 1e-6 {
+                0.0
+            } else {
+                (y - p.pos[1]) / dy
+            };
             let x = p.pos[0] + (q.pos[0] - p.pos[0]) * k;
             let u = p.uv[0] + (q.uv[0] - p.uv[0]) * k;
             let v = p.uv[1] + (q.uv[1] - p.uv[1]) * k;
@@ -742,7 +808,12 @@ fn raster_tri(
             ca[2] + (cb[2] - ca[2]) * dk * inv,
             ca[3] + (cb[3] - ca[3]) * dk * inv,
         ];
-        let dcl = [(cb[0] - ca[0]) * inv, (cb[1] - ca[1]) * inv, (cb[2] - ca[2]) * inv, (cb[3] - ca[3]) * inv];
+        let dcl = [
+            (cb[0] - ca[0]) * inv,
+            (cb[1] - ca[1]) * inv,
+            (cb[2] - ca[2]) * inv,
+            (cb[3] - ca[3]) * inv,
+        ];
         for x in x0..=x1 {
             let cc = [
                 ((c[0] + 0.5).clamp(0.0, 255.0)) as u32,
@@ -763,13 +834,7 @@ fn raster_tri(
 }
 
 /// egui 标准混合：src = 顶点色 × 纹理色（分量乘，均预乘）；out = src + dst×(1−src.a)。
-fn blend8(
-    color: [u32; 4],
-    img: Option<&(Vec<u8>, usize, usize)>,
-    u: f32,
-    v: f32,
-    dst: u32,
-) -> u32 {
+fn blend8(color: [u32; 4], img: Option<&(Vec<u8>, usize, usize)>, u: f32, v: f32, dst: u32) -> u32 {
     let (mut sr, mut sg, mut sb, mut sa) = (color[0], color[1], color[2], color[3]);
     if let Some((px, tw, th)) = img {
         let tu = (u.clamp(0.0, 1.0) * (*tw as f32)).floor() as isize;
@@ -789,7 +854,7 @@ fn blend8(
     let inv = 255 - sa;
     // x/255 用魔数乘移精确替代（x·0x8081>>23，x ≤ 65535 域内零误差）——
     // 原整数除 idiv ~30 cycles × 每像素 3 次，是纯色路径的最大内耗。
-    let div255 = |x: u32| ((x * 0x8081) >> 23) as u32;
+    let div255 = |x: u32| (x * 0x8081) >> 23;
     let r = (sr + div255(dr * inv)).min(255);
     let g = (sg + div255(dg * inv)).min(255);
     let b = (sb + div255(db * inv)).min(255);

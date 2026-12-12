@@ -16,9 +16,9 @@ use std::sync::{Arc, Mutex};
 
 use egui_kittest::{kittest::Queryable, Harness, SnapshotOptions};
 use kz_app::app::{build_app_ctx, load_official, App};
-use kz_core::OfficialData;
 use kz_app::pages::cards::{CardMode, CardView};
 use kz_app::state::AppState;
+use kz_core::OfficialData;
 
 /// 测试侧 App 句柄：with_context_setup 构造、build_ui_state 闭包每帧取用。
 type HeldApp = Arc<Mutex<Option<App>>>;
@@ -41,8 +41,9 @@ fn harness(
     Harness::builder()
         .with_size(size)
         .with_context_setup(move |ctx| {
+            // store = None：快照无用户库（渲染路径不依赖卡组数据，T26）。
             *setup_holder.lock().unwrap() =
-                Some(build_app_ctx(ctx, data, false, img_dir, state));
+                Some(build_app_ctx(ctx, data, false, img_dir, state, None));
         })
         .build_ui_state(
             |ui, app: &mut HeldApp| {
@@ -172,6 +173,7 @@ fn home_ink_reveal() {
                 false,
                 Some(PathBuf::from(".kittest-no-media")),
                 state,
+                None,
             ));
         })
         .build_ui_state(
@@ -294,7 +296,10 @@ fn home_footer() {
 #[test]
 fn home_evict_carousel_on_leave() {
     let data = load_official().expect("测试加载官方数据失败");
-    let state = AppState { last_page: Some("home".into()), ..AppState::default() };
+    let state = AppState {
+        last_page: Some("home".into()),
+        ..AppState::default()
+    };
     let mut h = harness(
         egui::vec2(1440.0, 900.0),
         data,
@@ -331,7 +336,10 @@ fn home_evict_carousel_on_leave() {
 fn home_today_card_view_jumps_to_cards() {
     let data = load_official().expect("测试加载官方数据失败");
     let today = data.cards[0].id.clone();
-    let state = AppState { last_page: Some("home".into()), ..AppState::default() };
+    let state = AppState {
+        last_page: Some("home".into()),
+        ..AppState::default()
+    };
     let mut h = harness(
         egui::vec2(1440.0, 900.0),
         data,
@@ -369,7 +377,10 @@ fn home_today_card_view_jumps_to_cards() {
 #[test]
 fn topbar_t97_narrow_900() {
     let data = load_official().expect("测试加载官方数据失败");
-    let state = AppState { last_page: Some("cards".into()), ..AppState::default() };
+    let state = AppState {
+        last_page: Some("cards".into()),
+        ..AppState::default()
+    };
     let mut h = harness(
         egui::vec2(900.0, 900.0),
         data,
@@ -383,7 +394,10 @@ fn topbar_t97_narrow_900() {
 #[test]
 fn topbar_t97_narrow_720() {
     let data = load_official().expect("测试加载官方数据失败");
-    let state = AppState { last_page: Some("cards".into()), ..AppState::default() };
+    let state = AppState {
+        last_page: Some("cards".into()),
+        ..AppState::default()
+    };
     let mut h = harness(
         egui::vec2(720.0, 900.0),
         data,
@@ -397,7 +411,10 @@ fn topbar_t97_narrow_720() {
 #[test]
 fn topbar_t97_narrow_560() {
     let data = load_official().expect("测试加载官方数据失败");
-    let state = AppState { last_page: Some("cards".into()), ..AppState::default() };
+    let state = AppState {
+        last_page: Some("cards".into()),
+        ..AppState::default()
+    };
     let mut h = harness(
         egui::vec2(560.0, 900.0),
         data,
@@ -419,10 +436,165 @@ fn sidebar_groups_reachable_by_label() {
         .get_all_by_label_contains("")
         .filter_map(|n| n.value())
         .collect();
-    for group in ["兵种", "费用", "国家", "稀有度", "套装", "现役状态", "卡池", "关系"] {
+    for group in [
+        "兵种",
+        "费用",
+        "国家",
+        "稀有度",
+        "套装",
+        "现役状态",
+        "卡池",
+        "关系",
+    ] {
         assert!(
             values.iter().any(|v| v.contains(group)),
             "侧栏组题「{group}」在 accesskit 树中不可达——检查组题渲染是否退化为纯 painter 文本"
         );
     }
+}
+
+/// T26 机制证据：startup_recovery 在首帧转 toast（视觉呈现见 dev-shot 时序说明——
+/// debug 构建攒帧 > toast 3.4s 存活期，自动快照拍不到，验收文档另记）。
+#[test]
+fn startup_recovery_shows_toast() {
+    let data = load_official().expect("官方数据加载失败");
+    let holder: HeldApp = Default::default();
+    let setup_holder = holder.clone();
+    let assert_holder = holder.clone();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1440.0, 900.0))
+        .with_context_setup(move |ctx| {
+            let mut app = build_app_ctx(
+                ctx,
+                data,
+                false,
+                Some(PathBuf::from(".kittest-no-media")),
+                AppState::default(),
+                None,
+            );
+            app.startup_recovery = Some("用户库损坏，已自动从安全副本恢复".into());
+            *setup_holder.lock().unwrap() = Some(app);
+        })
+        .build_ui_state(
+            |ui, app: &mut HeldApp| {
+                app.lock()
+                    .unwrap()
+                    .as_mut()
+                    .expect("with_context_setup 未构造 App")
+                    .ui(ui);
+            },
+            holder,
+        );
+    h.step();
+    let app = assert_holder.lock().unwrap();
+    let app = app.as_ref().expect("App 未构造");
+    assert_eq!(
+        app.toast.last_text(),
+        Some("用户库损坏，已自动从安全副本恢复"),
+        "首帧必须把自愈提示转成 toast"
+    );
+}
+
+/// T27 卡组库快照：空态（只新建虚线卡）+ 7 套 8 列网格（1280 / 1920 两宽——
+/// 任务卡验收「8 列窄卡信息条不溢出」的截图证据即快照基线）。
+fn deck_sample() -> Vec<kz_core::Deck> {
+    (0..7)
+        .map(|i| {
+            let mut d = kz_core::Deck {
+                id: format!("d{i}"),
+                name: format!("测试卡组 {}", i + 1),
+                mode: kz_core::MODE_OFFICIAL.into(),
+                main_nation: kz_core::Nation::SovietUnion,
+                ally_nation: if i % 2 == 0 {
+                    kz_core::Nation::UnitedStates
+                } else {
+                    kz_core::Nation::UnitedKingdom
+                },
+                hq_name: None,
+                cards: Default::default(),
+                cover_card_id: None,
+                highlighted: i == 1,
+                main_cap: None,
+                ally_cap: None,
+                ally_gold_allowed: None,
+                created_at: "2026-12-12T00:00:00Z".into(),
+                updated_at: "2026-12-12T00:00:00Z".into(),
+            };
+            for _ in 0..(9 + i * 3) {
+                d.add_card("7Z", 1);
+            }
+            d
+        })
+        .collect()
+}
+
+fn decks_harness(
+    size: egui::Vec2,
+    decks: Vec<kz_core::Deck>,
+    tag: &str,
+) -> Harness<'static, HeldApp> {
+    let data = load_official().expect("官方数据加载失败");
+    let holder: HeldApp = Default::default();
+    let setup_holder = holder.clone();
+    let h = Harness::builder()
+        .with_size(size)
+        .with_context_setup(move |ctx| {
+            let mut app = build_app_ctx(
+                ctx,
+                data,
+                false,
+                Some(PathBuf::from(".kittest-no-media")),
+                AppState::default(),
+                None,
+            );
+            app.decks = decks;
+            *setup_holder.lock().unwrap() = Some(app);
+        })
+        .build_ui_state(
+            |ui, app: &mut HeldApp| {
+                app.lock()
+                    .unwrap()
+                    .as_mut()
+                    .expect("with_context_setup 未构造 App")
+                    .ui(ui);
+            },
+            holder,
+        );
+    let _ = tag;
+    h
+}
+
+/// 切卡组库页（state_mut 直驱——坑 #21 纪律：不走模拟输入；先例 = 320 行离页驱逐测试）。
+fn goto_decks(h: &mut Harness<'static, HeldApp>) {
+    {
+        let mut g = h.state_mut().lock().unwrap();
+        g.as_mut()
+            .expect("with_context_setup 未构造 App")
+            .route
+            .switch_to(kz_app::pages::Page::Decks, 1.0);
+    }
+}
+
+#[test]
+fn decks_empty_grid() {
+    let mut h = decks_harness(egui::vec2(1440.0, 824.0), Vec::new(), "empty");
+    goto_decks(&mut h);
+    h.run(); // settle：国家图标后台解码完成（run_steps(4) 不够，图标恒空）
+    h.snapshot("decks_empty_grid");
+}
+
+#[test]
+fn decks_grid_1280() {
+    let mut h = decks_harness(egui::vec2(1280.0, 824.0), deck_sample(), "1280");
+    goto_decks(&mut h);
+    h.run();
+    h.snapshot("decks_grid_1280");
+}
+
+#[test]
+fn decks_grid_1920() {
+    let mut h = decks_harness(egui::vec2(1920.0, 1000.0), deck_sample(), "1920");
+    goto_decks(&mut h);
+    h.run();
+    h.snapshot("decks_grid_1920");
 }

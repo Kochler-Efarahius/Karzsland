@@ -7,6 +7,7 @@
 //! ≠ 主国、同名铁4铜3银2金1、盟国 ≤12 无金卡——决策 #30）与 `%%` 卡组码 / 文本卡表
 //! 编解码；行为基线 = 旧库 90 项单测期望值移植为测试。
 
+pub mod deck;
 pub mod diy;
 pub mod error;
 pub mod filter;
@@ -14,6 +15,7 @@ pub mod index;
 pub mod loader;
 pub mod model;
 pub mod random;
+pub mod settings;
 
 pub use error::KzError;
 pub use filter::{
@@ -31,3 +33,10 @@ pub use random::{random_buildable_card, random_buildable_sample, Rng};
 
 /// T18：DIY 卡模型 + 统一「卡片视图」（M9 前只有模型，无数据源）。
 pub use diy::{CardEntry, DiyCard};
+
+/// T25：卡组模型与默认名；T26：设置键表（唯一事实源，kz-app hotkeys 由它生成）。
+pub use deck::{
+    deck_cover_pick, deck_search_hits, nation_line, next_default_name, Deck, DECK_CAP_TOTAL,
+    MODE_OFFICIAL,
+};
+pub use settings::{default_shortcuts, keys as setting_keys, validate_shortcuts, validate_value};

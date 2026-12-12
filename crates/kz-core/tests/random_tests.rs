@@ -19,9 +19,10 @@ fn load_all() -> OfficialData {
         File::open(root.join("官方导出_official/relations.jsonl")).expect("打开 relations.jsonl"),
     )
     .expect("解析 relations");
-    let hqs =
-        load_hq_placeholders_from_reader(File::open(root.join("AI索引_ai-index/hqs.json")).expect("打开 hqs.json"))
-            .expect("解析 hqs");
+    let hqs = load_hq_placeholders_from_reader(
+        File::open(root.join("AI索引_ai-index/hqs.json")).expect("打开 hqs.json"),
+    )
+    .expect("解析 hqs");
     OfficialData::build(cards, relations, hqs).expect("构建索引")
 }
 

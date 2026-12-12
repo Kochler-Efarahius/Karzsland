@@ -26,6 +26,16 @@ pub fn data_root() -> PathBuf {
     }
 }
 
+/// 用户数据根（tech-design §2.2，决策 #29）：程序唯一可写区——user.db / backups/ /
+/// logs/ / state.json 全部落此；`KARZS_USER_DIR` 可改根（取证隔离用）。默认与 data/
+/// 平级（data_root 同款纪律：core/store 零平台依赖，路径由本层装配注入）。
+pub fn user_root() -> PathBuf {
+    match std::env::var_os("KARZS_USER_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => data_root().join("../用户数据_user"),
+    }
+}
+
 /// 国家图标目录（T19）：KARZS_ICON_DIR 可覆盖；默认 = crate 内 assets/nations（开发期；
 /// 打包落位随 T23/M11 定）。路径注入与 data_root 同款纪律（core/media 零平台依赖）。
 pub fn icon_dir() -> PathBuf {
@@ -99,12 +109,18 @@ fn dev_shot_env() -> Option<String> {
 /// ab_glyph 不支持直接加载，任务卡原「系统雅黑兜底」以此替代（T08 验收 = cmap
 /// 覆盖断言 + 卡名全渲染快照目测，见 07-验收/M2/T08）。
 pub fn dev_fonts() -> egui::FontDefinitions {
-    const SUBSET_REGULAR: &[u8] = include_bytes!("../assets/fonts/SourceHanSansSC-Regular.subset.ttf");
-    const SUBSET_MEDIUM: &[u8] = include_bytes!("../assets/fonts/SourceHanSansSC-Medium.subset.ttf");
+    const SUBSET_REGULAR: &[u8] =
+        include_bytes!("../assets/fonts/SourceHanSansSC-Regular.subset.ttf");
+    const SUBSET_MEDIUM: &[u8] =
+        include_bytes!("../assets/fonts/SourceHanSansSC-Medium.subset.ttf");
     let mut fonts = egui::FontDefinitions::default();
     let external_dir = std::env::var_os("KARZS_FONT_DIR").map(PathBuf::from);
     let sources: [(&str, &[u8], Option<&str>); 2] = [
-        ("kz-han", SUBSET_REGULAR, Some("SourceHanSansSC-Regular.ttf")),
+        (
+            "kz-han",
+            SUBSET_REGULAR,
+            Some("SourceHanSansSC-Regular.ttf"),
+        ),
         (
             "kz-han-medium",
             SUBSET_MEDIUM,
@@ -121,19 +137,19 @@ pub fn dev_fonts() -> egui::FontDefinitions {
             Some(b) => egui::FontData::from_owned(b),
             None => egui::FontData::from_owned(embedded.to_vec()),
         };
-        fonts.font_data.insert(id.to_owned(), std::sync::Arc::new(data));
+        fonts
+            .font_data
+            .insert(id.to_owned(), std::sync::Arc::new(data));
     }
     fonts
         .families
         .entry(egui::FontFamily::Proportional)
         .or_default()
         .insert(0, "kz-han".to_owned());
-    fonts
-        .families
-        .insert(
-            egui::FontFamily::Name(style::MEDIUM.into()),
-            vec!["kz-han-medium".to_owned(), "kz-han".to_owned()],
-        );
+    fonts.families.insert(
+        egui::FontFamily::Name(style::MEDIUM.into()),
+        vec!["kz-han-medium".to_owned(), "kz-han".to_owned()],
+    );
     fonts
 }
 
@@ -186,6 +202,16 @@ pub struct App {
     /// 后端窗口句柄（S1 解耦）：sw 后端每帧喂入，仅 dev-shot 取证用；
     /// headless 测试恒 None。放 App 是因为 F11 / KARZS_DEV_SHOT 钩子在渲染路径内。
     pub window_hwnd: Option<isize>,
+    /// 用户库句柄（T26 接入，T27 卡组页起用）：bin 启动时 open_user_db 注入；
+    /// kittest 快照等无库路径为 None。
+    pub store: Option<kz_store::Store>,
+    /// 卡组缓存（T27）：构造时 store 有则读一次；快照测试直接设（pub 同 today_card 先例）。
+    /// 写侧变更（T29 高亮/删除）时同步刷新。
+    pub decks: Vec<kz_core::Deck>,
+    /// 卡组库页（T27）。
+    pub decks_page: pages::decks::DecksPage,
+    /// T26 坏库自愈提示（决策 #22）：sw 宿主启动时赋值，首帧转 toast 后置 None。
+    pub startup_recovery: Option<String>,
 }
 
 /// 后端中立构造入口（S1 解耦；删 glow #66 后 = 唯一构造入口）：bin（sw 主路径）与
@@ -199,6 +225,7 @@ pub fn build_app_ctx(
     with_preheat: bool,
     media_img_dir: Option<PathBuf>,
     state: state::AppState,
+    store: Option<kz_store::Store>,
 ) -> App {
     let img_dir = media_img_dir
         .clone()
@@ -206,12 +233,17 @@ pub fn build_app_ctx(
     let thumbs_zip = match &media_img_dir {
         // 测试：缩略图缓存同样指向空路径 → 走源图 → 源图也不存在 → 全灰底。
         Some(_) => img_dir.join("thumbs.zip"),
-        None => data_root()
-            .join("../用户数据_user/cache/thumbs.zip")
+        None => user_root()
+            .join("cache/thumbs.zip")
             .canonicalize()
-            .unwrap_or_else(|_| data_root().join("../用户数据_user/cache/thumbs.zip")),
+            .unwrap_or_else(|_| user_root().join("cache/thumbs.zip")),
     };
     style::install(ctx, dev_fonts());
+    // 卡组缓存（T27）：store 有则读一次；无库（快照/降级）= 空。
+    let decks = store
+        .as_ref()
+        .map(|s| s.deck_list().unwrap_or_default())
+        .unwrap_or_default();
     let media = CardMedia::new(ctx.clone(), img_dir.clone(), thumbs_zip.clone());
     let cards = pages::cards::CardsPage::new(&data);
     // 启动落点（决策 #56）：上次退出页；首次运行 / 键失效 → Home（新默认落点页）。
@@ -295,6 +327,10 @@ pub fn build_app_ctx(
         dev_shot_pending: dev_shot_env(),
         dev_shot_frame: 0,
         window_hwnd: None,
+        decks_page: pages::decks::DecksPage::default(),
+        decks,
+        store,
+        startup_recovery: None,
     }
 }
 
@@ -313,28 +349,28 @@ impl App {
                     self.perf_frame_count,
                     crate::heap_live_bytes() as f32 / 1048576.0,
                     self.media.grid_len(),
-                self.media.icon_len(),
-                kz_media::CACHE_MAX
-            );
-            // GPU 纹理账目：egui 纹理表全遍历（atlas 字体 + 页面位图），像素×4B ≈ 显存字节。
-            let tm = ui.ctx().tex_manager();
-            let tm = tm.read();
-            let (mut n, mut total, mut biggest) = (0usize, 0u64, (0u32, 0u32));
-            for (_id, m) in tm.allocated() {
-                n += 1;
-                let [w, h] = m.resolution;
-                total += (w as u64) * (h as u64) * m.bytes_per_pixel as u64;
-                if (w * h) as u64 * m.bytes_per_pixel as u64 > (biggest.0 * biggest.1) as u64 {
-                    biggest = (w as u32, h as u32);
+                    self.media.icon_len(),
+                    kz_media::CACHE_MAX
+                );
+                // GPU 纹理账目：egui 纹理表全遍历（atlas 字体 + 页面位图），像素×4B ≈ 显存字节。
+                let tm = ui.ctx().tex_manager();
+                let tm = tm.read();
+                let (mut n, mut total, mut biggest) = (0usize, 0u64, (0u32, 0u32));
+                for (_id, m) in tm.allocated() {
+                    n += 1;
+                    let [w, h] = m.resolution;
+                    total += (w as u64) * (h as u64) * m.bytes_per_pixel as u64;
+                    if (w * h) as u64 * m.bytes_per_pixel as u64 > (biggest.0 * biggest.1) as u64 {
+                        biggest = (w as u32, h as u32);
+                    }
                 }
-            }
-            println!(
-                "[perf] egui纹理 n={} 总量 {:.0}MB 最大 {}×{}",
-                n,
-                total as f64 / 1048576.0,
-                biggest.0,
-                biggest.1
-            );
+                println!(
+                    "[perf] egui纹理 n={} 总量 {:.0}MB 最大 {}×{}",
+                    n,
+                    total as f64 / 1048576.0,
+                    biggest.0,
+                    biggest.1
+                );
                 self.perf_last_report = Instant::now();
                 self.perf_frame_count = 0;
             }
@@ -355,6 +391,11 @@ impl App {
             // 首帧就绪才显示窗口：黑窗（渲染器初始化期）整段不出现，弹出来即加载/主界面。
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            // T26 损坏自愈提示（决策 #22「换用安全副本并提示」）：sw 宿主启动时赋值，
+            // 此处消费一次转 toast。
+            if let Some(msg) = self.startup_recovery.take() {
+                self.toast.show(ui.ctx(), widgets::toast::Kind::Warn, msg);
+            }
             // 决策 #55④：初始窗高钳到屏幕逻辑高内（本机屏 864 逻辑 < 默认 900，底缘出屏
             // 是第四十轮返工定位的实机缺陷）。像素高 / 缩放 = 逻辑高；无缩放信息时不钳。
             // 钳制保留**当前宽**（只钳高）——写死 1440 会覆盖测试 harness 的窄窗
@@ -459,6 +500,7 @@ impl App {
             count,
             count_label,
             &self.data,
+            &self.decks,
             &mut self.media,
             &hint,
             &bar_colors,
@@ -469,6 +511,11 @@ impl App {
         if let Some((card_id, query)) = out.card_pick {
             self.route.switch_to(pages::Page::Cards, ctx.time());
             self.cards.jump_to(&query, &card_id);
+        }
+        // 卡组搜索点选（product-spec 98，T27）：跳卡组库 + 定位高亮（操作面板 T47 接）。
+        if let Some(id) = out.deck_pick {
+            self.route.switch_to(pages::Page::Decks, ctx.time());
+            self.decks_page.located = Some(id);
         }
 
         // 快捷键（查表分发，T92 换键位表不改这里）；搜索下拉展开时整帧抑制（任务卡 T91 步骤 4）。
@@ -490,7 +537,7 @@ impl App {
                         mode: count_label,
                         hit_count: count,
                     };
-                    let out_dir = data_root().join("../用户数据_user/dev/shots");
+                    let out_dir = user_root().join("dev/shots");
                     match dev_shot::capture(hwnd, out_dir, &meta) {
                         Ok(msg) => self.toast.show(&ctx, widgets::toast::Kind::Success, msg),
                         Err(e) => self.toast.show(
@@ -568,7 +615,7 @@ impl App {
                                 mode: count_label,
                                 hit_count: count,
                             };
-                            let out_dir = data_root().join("../用户数据_user/dev/shots");
+                            let out_dir = user_root().join("dev/shots");
                             match dev_shot::capture(hwnd, out_dir, &meta) {
                                 Ok(msg) => {
                                     println!("[dev-shot] {tag}：{msg}");
@@ -638,16 +685,27 @@ impl App {
                 if let Some(id) = self.cards.selected_id() {
                     if let Some(&idx) = self.data.by_id.get(id) {
                         let name = self.data.cards[idx].name.clone();
-                        let entry = self.state.recents.entry("cards".to_owned()).or_insert_with(
-                            || state::RecentEntry {
-                                object: None,
-                                kind: "卡".to_owned(),
-                            },
-                        );
+                        let entry =
+                            self.state
+                                .recents
+                                .entry("cards".to_owned())
+                                .or_insert_with(|| state::RecentEntry {
+                                    object: None,
+                                    kind: "卡".to_owned(),
+                                });
                         if entry.object.as_deref() != Some(name.as_str()) {
                             entry.object = Some(name);
                         }
                     }
+                }
+            } else if self.route.current == pages::Page::Decks {
+                self.decks_page
+                    .show(ui, &self.decks, &self.data, &mut self.media);
+                // 虚线新建卡点击 → T28 新建浮层（未到前 toast 占位，与快捷键 N 同文案）。
+                if self.decks_page.requested_new {
+                    self.decks_page.requested_new = false;
+                    self.toast
+                        .show(&ctx, widgets::toast::Kind::Warn, "新建卡组——后续里程碑接入");
                 }
             } else if self.route.current == pages::Page::Home {
                 // T22-②③：一二三屏+页底（hero M-19 + 轮播 + 今日一卡 + 页底三列）。

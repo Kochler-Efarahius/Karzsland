@@ -8,3 +8,18 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+# 版本基线 #20：rusqlite 0.43
+# 桌面：bundled 静态携带 SQLite，零系统依赖；
+# android：用系统自带 libsqlite3（NDK sysroot 标配）——免 NDK C 工具链交叉编译，apk 零增量（#67）。
+# target 门控原因：bundled 的 build script 需要目标平台 C 编译器，Windows 上没有
+# android NDK 时 `cargo check --target aarch64-linux-android` 无法通过（2026-12-12 实测）。
+kz-core = { path = "../kz-core" }
+rusqlite = { version = "0.43" }
+serde = { version = "1", default-features = false } # 仅 trait（DeserializeOwned），无 derive
+serde_json = "1"
+thiserror = "2"
+# T26：删除留痕（决策 #22）与备份/自愈日志——仅门面，subscriber 由 kz-app 装配
+tracing = "0.1"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+rusqlite = { version = "0.43", features = ["bundled"] }

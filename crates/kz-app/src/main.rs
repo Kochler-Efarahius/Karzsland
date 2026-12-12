@@ -14,6 +14,9 @@ fn main() -> Result<(), winit::error::EventLoopError> {
     if std::env::args().nth(1).as_deref() == Some("serve") {
         serve_or_exit();
     }
+    // T26：日志先行（决策 #22 删除留痕 + 排错），serve 分流之后装——无头路径不写日志。
+    let user_root = kz_app::app::user_root();
+    kz_app::logging::init(&user_root.join("logs"));
     let data = load_official().expect("官方数据加载失败：检查 KARZS_DATA_DIR 或 data/ 位置");
     println!(
         "Karzsland 卡兹大陆 v{} — 数据加载 {:?}（{} 卡）",
@@ -21,7 +24,19 @@ fn main() -> Result<(), winit::error::EventLoopError> {
         start.elapsed(),
         data.cards.len()
     );
-    kz_app::sw::run(data)
+    // T26 数据安全基线：启动滚动安全副本 ×3 + 坏库自愈（决策 #22）。
+    // 开库失败且无副本可救 → 降级 None（卡组功能缺失但界面可用，错误进日志）。
+    let report =
+        match kz_store::open_user_db(&user_root.join("user.db"), &user_root.join("backups")) {
+            Ok(r) => Some(r),
+            Err(e) => {
+                tracing::error!(error = %e, "用户库无法打开且无安全副本可恢复");
+                eprintln!("[kz] 用户库无法打开且无安全副本可恢复：{e}");
+                None
+            }
+        };
+    tracing::info!(cards = data.cards.len(), "启动");
+    kz_app::sw::run(data, report)
 }
 
 /// `serve` 子命令（永不返回）。端口 `KARZS_PORT`（默认 8787，与旧库一致）。
@@ -48,7 +63,9 @@ fn serve_or_exit() -> ! {
     }
     #[cfg(not(feature = "serve"))]
     {
-        eprintln!("karzsland serve：本构建未启用 serve——cargo run -p kz-app --features serve -- serve");
+        eprintln!(
+            "karzsland serve：本构建未启用 serve——cargo run -p kz-app --features serve -- serve"
+        );
         std::process::exit(2);
     }
 }

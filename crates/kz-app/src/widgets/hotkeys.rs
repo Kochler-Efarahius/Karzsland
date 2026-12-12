@@ -28,45 +28,66 @@ pub struct Hotkey {
     pub ctrl: bool,
 }
 
-/// 默认键位表（任务卡 T15 步骤 5；T92 起由设置存取替换整表）。
+impl Action {
+    /// 设置存储 id（kz-core `SHORTCUT_ACTIONS` 白名单口径，T26）。
+    pub fn id(self) -> &'static str {
+        match self {
+            Action::FocusSearch => "focus_search",
+            Action::OpenSettings => "open_settings",
+            Action::NewDeck => "new_deck",
+            Action::SendToBoard => "send_to_board",
+            Action::NewNote => "new_note",
+            Action::CloseOverlay => "close_overlay",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Action> {
+        Some(match id {
+            "focus_search" => Action::FocusSearch,
+            "open_settings" => Action::OpenSettings,
+            "new_deck" => Action::NewDeck,
+            "send_to_board" => Action::SendToBoard,
+            "new_note" => Action::NewNote,
+            "close_overlay" => Action::CloseOverlay,
+            _ => return None,
+        })
+    }
+}
+
+/// 键位字符串 → (egui 主键, 是否 Ctrl)。kz-core 键位表是字符串数据（平台无关），
+/// 本函数是唯一转换点；T92 读用户表时同一转换。
+fn key_from_label(label: &str) -> Option<(Key, bool)> {
+    let (ctrl, main) = match label.strip_prefix("Ctrl+") {
+        Some(rest) => (true, rest),
+        None => (false, label),
+    };
+    let key = match main {
+        "S" => Key::S,
+        "Comma" => Key::Comma,
+        "N" => Key::N,
+        "B" => Key::B,
+        "W" => Key::W,
+        "Esc" => Key::Escape,
+        _ => return None,
+    };
+    Some((key, ctrl))
+}
+
+/// 默认键位表（T15 口径）——**唯一事实源在 kz-core `default_shortcuts`**（T26 起），
+/// 本函数只做字符串 → egui::Key 转换；T92 起设置里的键位表走同一转换路径。
 pub fn default_table() -> Vec<Hotkey> {
-    vec![
-        Hotkey {
-            action: Action::FocusSearch,
-            key: Key::S,
-            ctrl: true,
-        },
-        Hotkey {
-            action: Action::OpenSettings,
-            key: Key::Comma,
-            ctrl: true,
-        },
-        Hotkey {
-            action: Action::NewDeck,
-            key: Key::N,
-            ctrl: false,
-        },
-        Hotkey {
-            action: Action::SendToBoard,
-            key: Key::B,
-            ctrl: false,
-        },
-        Hotkey {
-            action: Action::SendToBoard,
-            key: Key::B,
-            ctrl: true,
-        },
-        Hotkey {
-            action: Action::NewNote,
-            key: Key::W,
-            ctrl: false,
-        },
-        Hotkey {
-            action: Action::CloseOverlay,
-            key: Key::Escape,
-            ctrl: false,
-        },
-    ]
+    let mut table = Vec::new();
+    for (action_id, labels) in kz_core::default_shortcuts() {
+        let Some(action) = Action::from_id(&action_id) else {
+            continue;
+        };
+        for label in labels {
+            if let Some((key, ctrl)) = key_from_label(&label) {
+                table.push(Hotkey { action, key, ctrl });
+            }
+        }
+    }
+    table
 }
 
 /// 扫描本帧按键事件，命中查表返回动作（同帧多命中取第一条）。
@@ -91,4 +112,38 @@ pub fn poll(ctx: &Context, table: &[Hotkey]) -> Option<Action> {
         }
         None
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// kz-core 默认表 ↔ 本转换层闭环：7 条键位（send_to_board 双键）全数还原。
+    #[test]
+    fn default_table_from_core() {
+        let t = default_table();
+        assert_eq!(t.len(), 7);
+        let has = |a: Action, key: Key, ctrl: bool| {
+            t.iter()
+                .any(|h| h.action == a && h.key == key && h.ctrl == ctrl)
+        };
+        assert!(has(Action::FocusSearch, Key::S, true));
+        assert!(has(Action::OpenSettings, Key::Comma, true));
+        assert!(has(Action::NewDeck, Key::N, false));
+        assert!(has(Action::SendToBoard, Key::B, false));
+        assert!(has(Action::SendToBoard, Key::B, true));
+        assert!(has(Action::NewNote, Key::W, false));
+        assert!(has(Action::CloseOverlay, Key::Escape, false));
+        // id 双向可回
+        for a in [
+            Action::FocusSearch,
+            Action::OpenSettings,
+            Action::NewDeck,
+            Action::SendToBoard,
+            Action::NewNote,
+            Action::CloseOverlay,
+        ] {
+            assert_eq!(Action::from_id(a.id()), Some(a));
+        }
+    }
 }

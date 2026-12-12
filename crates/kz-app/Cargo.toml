@@ -34,6 +34,13 @@ serde_json = "1"
 kz-core = { path = "../kz-core" }
 kz-api = { path = "../kz-api", optional = true }
 kz-media = { path = "../kz-media" }
+# T26 用户库与数据安全基线（决策 #22）：user.db 打开/自愈装配 + Store 进 App（T27 起用）
+kz-store = { path = "../kz-store" }
+# T26 日志（决策 #22 删除留痕）：tracing 门面在 store/app 两层发事件，subscriber 只在
+# bin 装配；subscriber 关 ansi/json/env-filter/tracing-log（文件日志最小组）——
+# 5MB 大小轮转自写（tracing-appender 只有按时间轮转），见 logging.rs。
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 # T94 取证钩子专用（dev-shot feature，默认关）：image 编 PNG（版本基线 #20）；
 # raw-window-handle 取自身 HWND。release 依赖图零新增。
 image = { version = "0.25", optional = true }

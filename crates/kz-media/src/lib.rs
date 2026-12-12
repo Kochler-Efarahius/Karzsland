@@ -103,7 +103,8 @@ impl CardMedia {
                         let img = if blur {
                             let w = (img.width() / 2).max(1);
                             let h = (img.height() / 2).max(1);
-                            let half = img.resize_exact(w, h, image::imageops::FilterType::Triangle);
+                            let half =
+                                img.resize_exact(w, h, image::imageops::FilterType::Triangle);
                             image::DynamicImage::from(image::imageops::blur(&half, BLUR_SIGMA))
                         } else {
                             img
@@ -171,7 +172,8 @@ impl CardMedia {
             self.icons.remove(&k);
             self.icons_failed.insert(k);
         }
-        self.icons_pending.retain(|k| !(k.starts_with("full:") && k.as_str() != key));
+        self.icons_pending
+            .retain(|k| !(k.starts_with("full:") && k.as_str() != key));
         self.icons_failed.remove(&key); // 换卡重试同一张也不受阻——单槽语义
         if let Some(t) = self.icons.get(&key) {
             return Some(t);
@@ -272,8 +274,12 @@ impl CardMedia {
     }
 
     /// 池占用查询（T23 内存拆账打印用）。
-    pub fn grid_len(&self) -> usize { self.grid.len() }
-    pub fn icon_len(&self) -> usize { self.icons.len() }
+    pub fn grid_len(&self) -> usize {
+        self.grid.len()
+    }
+    pub fn icon_len(&self) -> usize {
+        self.icons.len()
+    }
 
     /// icons 通道中命中前缀的残留 key 数（含缓存与 pending；测试断言驱逐干净用）。
     pub fn icon_keys_with_prefix(&self, prefix: &str) -> usize {

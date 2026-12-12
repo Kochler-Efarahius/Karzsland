@@ -53,11 +53,24 @@ pub fn top_fill(p: &egui::Painter, rect: Rect, id: Id, hovered: bool) -> f32 {
 }
 
 /// 实例②配套：文字反色两遍画（进度中间态 = 白/黑双层 alpha 叠加，无硬切）。
-pub fn inverted_text(p: &egui::Painter, pos: Pos2, anchor: Align2, text: &str, font: FontId, v: f32) {
+pub fn inverted_text(
+    p: &egui::Painter,
+    pos: Pos2,
+    anchor: Align2,
+    text: &str,
+    font: FontId,
+    v: f32,
+) {
     let fade_out = ((1.0 - v) * 255.0).round() as u8;
     let fade_in = (v * 255.0).round() as u8;
     if fade_out > 0 {
-        p.text(pos, anchor, text, font.clone(), Color32::from_white_alpha(fade_out));
+        p.text(
+            pos,
+            anchor,
+            text,
+            font.clone(),
+            Color32::from_white_alpha(fade_out),
+        );
     }
     if fade_in > 0 {
         p.text(pos, anchor, text, font, Color32::from_black_alpha(fade_in));

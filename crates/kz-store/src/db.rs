@@ -1,0 +1,285 @@
+//! 用户库打开 / 迁移 / 事务（T24）
+//!
+//! 表结构依据 `docs/03-技术/技术设计_tech-design.md` §9.2（M3 三表全量列）：
+//! - `meta(key, value)` —— schema_version 等内部键值
+//! - `settings(key, value_json)` —— 用户设置，整键覆盖
+//! - `decks(...)` —— 卡组行；内容 cards_json 整存整取（决策 #19），ally_nation 非空（决策 #30）
+//!
+//! 迁移机制：版本号存 `meta.schema_version`；全新库无 meta 表视为 v0，
+//! 逐版本在各自事务里执行迁移函数并推进版本号，任何一步失败即回滚。
+
+use std::path::Path;
+use std::time::Duration;
+
+use rusqlite::{Connection, OptionalExtension};
+
+/// 打开库后等待锁的最长时间（单写者约定 §2.3，跨进程残留写句柄时不至于立即失败）
+const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
+
+/// 最新 schema 版本。新增迁移：加 `v{n}` 函数、在 [`migrate`] 的 match 补分支、把此值 +1。
+const LATEST_VERSION: u32 = 1;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("用户库文件 IO：{0}")]
+    Io(#[from] std::io::Error),
+    #[error("SQLite：{0}")]
+    Sqlite(#[from] rusqlite::Error),
+    /// 库文件存在但内容不符合任何已知版本（被手改/截断）——T26 的坏库自愈按此换安全副本
+    #[error("用户库状态异常，无法识别 schema 版本")]
+    UnrecognizedSchema,
+    /// 行内容超出模型可解释范围（未知国家标签 / 坏 json 等）
+    #[error("用户库数据异常：{0}")]
+    BadData(String),
+    /// 目标行不存在（update/delete 零命中）
+    #[error("未找到：{0}")]
+    NotFound(String),
+    /// 设置键被 kz-core 校验拒绝（未知键 / 类型不符 / 键位冲突）
+    #[error("设置不合法：{0}")]
+    InvalidSetting(String),
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// 用户库句柄。单写者约定（§2.3）：同一时刻只有一个 `Store` 持有同一 db 文件的写权。
+#[derive(Debug)]
+pub struct Store {
+    conn: Connection,
+}
+
+impl Store {
+    /// 打开或新建用户库：父目录不存在则建 → 连接 → WAL + busy_timeout → 迁移到最新版本。
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let conn = Connection::open(path)?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        migrate(&conn)?;
+        Ok(Self { conn })
+    }
+
+    /// 只读查询入口。
+    pub fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
+    /// 写入事务：闭包内全部语句要么一起提交、要么一起回滚。
+    pub fn write_tx<T>(&mut self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        let tx = self.conn.transaction()?;
+        match f(&tx) {
+            Ok(v) => {
+                tx.commit()?;
+                Ok(v)
+            }
+            Err(e) => {
+                // commit 之外的错误路径统一回滚；回滚本身失败时保留原始错误
+                let _ = tx.rollback();
+                Err(e)
+            }
+        }
+    }
+}
+
+/// 当前 schema 版本：meta 表不存在 = 0（全新库）；存在则读 `schema_version` 键。
+fn current_version(conn: &Connection) -> Result<u32> {
+    let has_meta: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has_meta {
+        return Ok(0);
+    }
+    let row: Option<String> = conn
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'schema_version'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    row.and_then(|v| v.parse().ok())
+        .ok_or(Error::UnrecognizedSchema)
+}
+
+/// 把库迁移到 [`LATEST_VERSION`]。每个版本一个事务：迁移失败整体回滚，版本号不动。
+fn migrate(conn: &Connection) -> Result<()> {
+    let mut version = current_version(conn)?;
+    while version < LATEST_VERSION {
+        let next = version + 1;
+        let tx = conn.unchecked_transaction()?;
+        match next {
+            1 => v1_create_core_tables(&tx)?,
+            _ => unreachable!("迁移函数缺失：v{next}"),
+        }
+        tx.execute(
+            "INSERT INTO meta(key, value) VALUES('schema_version', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [next.to_string()],
+        )?;
+        tx.commit()?;
+        version = next;
+    }
+    Ok(())
+}
+
+/// v1：建 meta / settings / decks 三表（tech-design §9.2 M3 行全量列，后续里程碑不再改这三表）。
+fn v1_create_core_tables(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE meta (
+            key   TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+
+        CREATE TABLE settings (
+            key        TEXT PRIMARY KEY,
+            value_json TEXT NOT NULL
+        );
+
+        CREATE TABLE decks (
+            id               TEXT PRIMARY KEY,
+            name             TEXT NOT NULL,
+            mode             TEXT NOT NULL,
+            main_nation      TEXT NOT NULL,
+            ally_nation      TEXT NOT NULL,
+            hq_name          TEXT,
+            cards_json       TEXT NOT NULL,
+            cover_card_id    TEXT,
+            highlighted      INTEGER NOT NULL DEFAULT 0,
+            main_cap         INTEGER,
+            ally_cap         INTEGER,
+            ally_gold_allowed INTEGER,
+            created_at       TEXT NOT NULL,
+            updated_at       TEXT NOT NULL,
+            deleted_at       TEXT
+        );",
+    )?;
+    Ok(())
+}
+
+/// UTC ISO8601（秒级，`2026-12-12T07:15:30Z`）。civil_from_days（Hinnant）算法，
+/// 不引 chrono——kz-core 零时钟纪律下时间戳统一在 store 层产生。
+pub fn now_iso() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let (days, rem) = (secs / 86400, secs % 86400);
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { y + 1 } else { y };
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
+/// [`Store::open_user_db`] 的返回：句柄 + 自愈信息（None = 本次未触发恢复）。
+#[derive(Debug)]
+pub struct OpenReport {
+    pub store: Store,
+    /// 恢复所用安全副本的路径；弹提示由调用方（kz-app toast）做。
+    pub recovered_from: Option<std::path::PathBuf>,
+}
+
+/// 滚动安全副本保留份数（决策 #22）。
+const BACKUP_KEEP: usize = 3;
+
+/// 打开用户库 + 数据安全基线（T26 步骤 3/4）：
+/// - 正常打开 → `VACUUM INTO` 一致快照落 `backups_dir/safe-*.db`，滚动留最近 3 份
+///   （副本失败只记日志不阻断使用——备份是保险，不是门槛）；
+/// - 打开失败（坏库）→ 取最新安全副本覆盖回来（先清 `-wal`/`-shm` 残留，防旧日志污染新库）
+///   重开并回报来源；无副本可救时返回原错误。
+pub fn open_user_db(db_path: &Path, backups_dir: &Path) -> Result<OpenReport> {
+    match Store::open(db_path) {
+        Ok(store) => {
+            if let Err(e) = make_safety_copy(&store, backups_dir) {
+                tracing::warn!(error = %e, "启动安全副本失败（不影响本次使用）");
+            }
+            prune_backups(backups_dir);
+            Ok(OpenReport {
+                store,
+                recovered_from: None,
+            })
+        }
+        Err(open_err) => {
+            let Some(src) = latest_backup(backups_dir) else {
+                return Err(open_err);
+            };
+            // 坏库的 WAL 侧文件会把恢复后的好库再带坏——先清场
+            for suffix in ["-wal", "-shm"] {
+                let mut p = db_path.as_os_str().to_owned();
+                p.push(suffix);
+                let _ = std::fs::remove_file(std::path::PathBuf::from(p));
+            }
+            std::fs::copy(&src, db_path)?;
+            match Store::open(db_path) {
+                Ok(store) => {
+                    tracing::warn!(from = %src.display(), "用户库已从安全副本恢复");
+                    Ok(OpenReport {
+                        store,
+                        recovered_from: Some(src),
+                    })
+                }
+                // 副本也救不回来：如实上报副本错误（原错误已无意义）
+                Err(e) => Err(e),
+            }
+        }
+    }
+}
+
+/// 一致性快照（`VACUUM INTO`，SQLite ≥3.27；bundled 0.40 远新于该版本）。
+/// 文件名带毫秒 + 进程内序号：同毫秒多次启动也不冲突（VACUUM INTO 目标必须不存在）。
+fn make_safety_copy(store: &Store, backups_dir: &Path) -> Result<std::path::PathBuf> {
+    std::fs::create_dir_all(backups_dir)?;
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dest = backups_dir.join(format!("safe-{millis}-{seq:04}.db"));
+    store
+        .conn()
+        .execute("VACUUM INTO ?1", [dest.to_string_lossy().as_ref()])?;
+    Ok(dest)
+}
+
+/// 最新安全副本 = 文件名字典序最大（`safe-{millis}-{seq}` 天然时间有序）。
+fn latest_backup(backups_dir: &Path) -> Option<std::path::PathBuf> {
+    let mut names: Vec<String> = list_backup_names(backups_dir);
+    names.pop().map(|n| backups_dir.join(n))
+}
+
+/// 滚动保留最近 [`BACKUP_KEEP`] 份；顺带忽略非 `safe-*` 文件（用户自留文件不碰）。
+fn prune_backups(backups_dir: &Path) {
+    let mut names = list_backup_names(backups_dir);
+    while names.len() > BACKUP_KEEP {
+        let oldest = names.remove(0);
+        let _ = std::fs::remove_file(backups_dir.join(oldest));
+    }
+}
+
+/// 已排序（升序）的 `safe-*.db` 文件名。
+fn list_backup_names(backups_dir: &Path) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(backups_dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = rd
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("safe-") && n.ends_with(".db"))
+        .collect();
+    names.sort();
+    names
+}

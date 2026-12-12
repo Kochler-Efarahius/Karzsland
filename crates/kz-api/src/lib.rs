@@ -36,11 +36,13 @@ use utoipa_swagger_ui::SwaggerUi;
 use kz_core::{
     error::KzError,
     filter::{
-        nation_from_label, nation_label, rarity_from_label, rarity_label, sort_hits, CategoryFilter,
-        FilterState, SortKey,
+        nation_from_label, nation_label, rarity_from_label, rarity_label, sort_hits,
+        CategoryFilter, FilterState, SortKey,
     },
     index::OfficialData,
-    loader::{load_hq_placeholders_from_reader, load_official_from_reader, load_relations_from_reader},
+    loader::{
+        load_hq_placeholders_from_reader, load_official_from_reader, load_relations_from_reader,
+    },
     model::Card,
     random::{random_buildable_sample, Rng},
 };
@@ -285,7 +287,12 @@ fn parse_filter(q: &HashMap<String, String>) -> Result<FilterState, ApiError> {
     let bad = |what: &str, v: &str| ApiError::BadRequest(format!("{what} 未知值「{v}」"));
     let csv = |key: &str| -> Vec<&str> {
         q.get(key)
-            .map(|s| s.split(',').map(str::trim).filter(|s| !s.is_empty()).collect())
+            .map(|s| {
+                s.split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
             .unwrap_or_default()
     };
     let mut st = FilterState {
@@ -303,10 +310,8 @@ fn parse_filter(q: &HashMap<String, String>) -> Result<FilterState, ApiError> {
         st.branches.insert(v.to_owned());
     }
     for v in csv("costs") {
-        st.costs.insert(
-            v.parse::<u8>()
-                .map_err(|_| bad("costs", v))?,
-        );
+        st.costs
+            .insert(v.parse::<u8>().map_err(|_| bad("costs", v))?);
     }
     for v in csv("nations") {
         st.nations
@@ -374,7 +379,11 @@ async fn cards(
         Some("cost") => SortKey::Cost,
         Some("name") => SortKey::Name,
         Some("release") => SortKey::Release,
-        Some(v) => return Err(ApiError::BadRequest(format!("sort 未知值「{v}」（cost|name|release）"))),
+        Some(v) => {
+            return Err(ApiError::BadRequest(format!(
+                "sort 未知值「{v}」（cost|name|release）"
+            )))
+        }
     };
     let limit = parse_u64(&q, "limit", 100)?.min(1000) as usize;
     let offset = parse_u64(&q, "offset", 0)? as usize;
@@ -437,18 +446,19 @@ async fn card_detail(
     State(st): State<ApiState>,
     AxPath(id): AxPath<String>,
 ) -> ApiResult<CardDetailResponse> {
-    let card = &st.data.cards[*st.data.by_id.get(&id).ok_or_else(|| ApiError::NotFound(format!("卡 {id}")))?];
+    let card = &st.data.cards[*st
+        .data
+        .by_id
+        .get(&id)
+        .ok_or_else(|| ApiError::NotFound(format!("卡 {id}")))?];
     // 入边（来源）+ 出边（去向），端点缺失在建索引时已拒绝（OfficialData::build）。
     let mut relations = Vec::new();
     let resolve = |rid: &str, ty: &str, direction: &str| -> Option<RelationDto> {
-        st.data
-            .by_id
-            .get(rid)
-            .map(|&i| RelationDto {
-                relation_type: ty.to_owned(),
-                direction: direction.to_owned(),
-                card: CardDto::from(&st.data.cards[i]),
-            })
+        st.data.by_id.get(rid).map(|&i| RelationDto {
+            relation_type: ty.to_owned(),
+            direction: direction.to_owned(),
+            card: CardDto::from(&st.data.cards[i]),
+        })
     };
     for (rid, ty) in &card.from_relations {
         relations.extend(resolve(rid, ty, "来源"));
@@ -518,7 +528,11 @@ fn read_official_version(data_dir: &Path) -> String {
     File::open(data_dir.join("AI索引_ai-index/counts.json"))
         .ok()
         .and_then(|f| serde_json::from_reader::<_, Value>(f).ok())
-        .and_then(|v| v.get("official_version").and_then(|x| x.as_str()).map(str::to_owned))
+        .and_then(|v| {
+            v.get("official_version")
+                .and_then(|x| x.as_str())
+                .map(str::to_owned)
+        })
         .unwrap_or_else(|| "—".into())
 }
 

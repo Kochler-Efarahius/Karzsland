@@ -3,6 +3,7 @@
 //! std::fs 只出现在 app 层：官方数据文件句柄 + 开发期字体（core/media 零 std::fs 之外的平台依赖）。
 
 pub mod app;
+pub mod logging;
 pub mod pages;
 pub mod state;
 pub mod style;

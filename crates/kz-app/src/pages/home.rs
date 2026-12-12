@@ -11,9 +11,7 @@
 //! 硬边液体墨带**（0.15× 原尺度、快甩成丝、慢移成淤、1s 后向内消失）；白中文
 //! 「卡兹大陆」置于所有层最底（白底隐形）；标题垂直位 = 屏高 0.618；滚离首屏轨迹重置。
 
-use egui::{
-    Color32, Context, FontId, Painter, Pos2, Rect, Sense, Stroke, TextureHandle, Ui, Vec2,
-};
+use egui::{Color32, Context, FontId, Painter, Pos2, Rect, Sense, Stroke, TextureHandle, Ui, Vec2};
 use kz_media::CardMedia;
 
 use crate::{pages::Page, state::RecentEntry, style, widgets::invert_mask};
@@ -296,7 +294,9 @@ impl HomePage {
         let total = (SCREENS as f32 * vh).max(vh);
         // resize 重吸附：视口高变化 → 保留屏序换算偏移（首帧跳过——启动落点不受影响）。
         if self.last_vh > 0.0 && (vh - self.last_vh).abs() > 0.5 {
-            let idx = (self.scroll / self.last_vh).round().clamp(0.0, (SCREENS - 1) as f32);
+            let idx = (self.scroll / self.last_vh)
+                .round()
+                .clamp(0.0, (SCREENS - 1) as f32);
             self.scroll = idx * vh;
         }
         self.last_vh = vh;
@@ -322,14 +322,18 @@ impl HomePage {
         if dy != 0.0 && vh > 0.0 {
             // 一格滚轮 = 一屏（用户实测 2026-12-11：smooth 平滑分帧曾致一格连跳多屏）。
             // 动画中：同向滚动忽略（smooth 后续帧全吞）；反向 = 从当前插值位置重定向（可打断）。
-            let busy = self.snap.as_ref().is_some_and(|s| {
-                ((ctx.time() - s.start) as f32) < SNAP_DUR
-            });
-            let same_dir = self.snap.as_ref().is_some_and(|s| {
-                (s.to - s.from).signum() == (if dy < 0.0 { 1.0 } else { -1.0 })
-            });
+            let busy = self
+                .snap
+                .as_ref()
+                .is_some_and(|s| ((ctx.time() - s.start) as f32) < SNAP_DUR);
+            let same_dir = self
+                .snap
+                .as_ref()
+                .is_some_and(|s| (s.to - s.from).signum() == (if dy < 0.0 { 1.0 } else { -1.0 }));
             if !busy || !same_dir {
-                let base = if busy { self.scroll } else {
+                let base = if busy {
+                    self.scroll
+                } else {
                     self.snap.as_ref().map_or(self.scroll, |s| s.to)
                 };
                 let idx = ((base / vh).round() as i32).clamp(0, (SCREENS - 1) as i32);
@@ -379,8 +383,20 @@ impl HomePage {
         self.draw_wall_bg(ui, &p, deps, rect, s, vh);
 
         // ── 第二屏：轮播（enter = 第二屏入场进度 0..1，#61 滚动联动动效）──
-        let enter = if vh > 0.0 { (s / vh).clamp(0.0, 1.0) } else { 1.0 };
-        self.draw_carousel(ui, &p, deps.media, deps.shots_dir, screen_rect(1.0), &ctx, enter);
+        let enter = if vh > 0.0 {
+            (s / vh).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        self.draw_carousel(
+            ui,
+            &p,
+            deps.media,
+            deps.shots_dir,
+            screen_rect(1.0),
+            &ctx,
+            enter,
+        );
 
         // ── 第三屏：今日一卡 + 分类词（吸附点③）──
         self.draw_today(ui, &p, deps, screen_rect(2.0), &ctx, vh, total);
@@ -445,7 +461,11 @@ impl HomePage {
                         // 甩速归一（本帧扫过距 / 帧间隔，px/s → 0..1）：快甩远溅细流。
                         let dt = self.last_ink_t.map_or(0.016, |t| (now - t).max(0.001));
                         let spd = ((len / dt as f32) / INK_SPD_REF).clamp(0.0, 1.0);
-                        let dir = if len > f32::EPSILON { d / len } else { Vec2::ZERO };
+                        let dir = if len > f32::EPSILON {
+                            d / len
+                        } else {
+                            Vec2::ZERO
+                        };
                         // #62：沿扫过路径每 SAMPLE_DIST 补一滴——快速甩动也全覆盖。
                         let n = (len / INK_SAMPLE_DIST) as usize;
                         let step = d / n as f32;
@@ -460,7 +480,8 @@ impl HomePage {
         }
         // 生命周期：泼出（cubic ease-out）→ 存活 2s → 二次方曲线半径向内收缩到 0；
         // 全部落定被 retain 清空后自然停帧（T90 静止零重绘）。
-        self.ink_drops.retain(|d| now - d.born < INK_LIFE + INK_FADE_DUR);
+        self.ink_drops
+            .retain(|d| now - d.born < INK_LIFE + INK_FADE_DUR);
         if !self.ink_drops.is_empty() {
             ctx.request_repaint();
         }
@@ -490,11 +511,10 @@ impl HomePage {
             for d in &self.ink_drops {
                 let age = now - d.born;
                 let sp = ((age as f32) / INK_SPLASH_DUR).clamp(0.0, 1.0);
-                let splash = d.dir
-                    * (INK_SPLASH_DIST * d.splash_f * egui::emath::easing::cubic_out(sp));
-                let bloom = (style::MOTION_SMALL.open_ease)(
-                    ((age as f32) / INK_BLOOM_DUR).clamp(0.0, 1.0),
-                );
+                let splash =
+                    d.dir * (INK_SPLASH_DIST * d.splash_f * egui::emath::easing::cubic_out(sp));
+                let bloom =
+                    (style::MOTION_SMALL.open_ease)(((age as f32) / INK_BLOOM_DUR).clamp(0.0, 1.0));
                 let shrink = if age > INK_LIFE {
                     let q = (((age - INK_LIFE) / INK_FADE_DUR) as f32).clamp(0.0, 1.0);
                     1.0 - q * q // 二次方曲线：由边缘向内
@@ -528,10 +548,7 @@ impl HomePage {
             HERO_ZH_BOLD_PX,
         );
         // ── 顶层黑英文（划过 + 淡入，M-19）──
-        let en_c = Pos2::new(
-            screen.center().x + (1.0 - t1) * -ENTRANCE_SLIDE,
-            title_cy,
-        );
+        let en_c = Pos2::new(screen.center().x + (1.0 - t1) * -ENTRANCE_SLIDE, title_cy);
         spaced_text(
             p,
             en_c,
@@ -599,7 +616,12 @@ impl HomePage {
         for col in -cols..=cols {
             for row in -rows..=rows {
                 // 砖块交错：奇数列整体下移半格（墙局部系）。
-                let gy = row as f32 * row_h + if col.rem_euclid(2) == 1 { row_h / 2.0 } else { 0.0 };
+                let gy = row as f32 * row_h
+                    + if col.rem_euclid(2) == 1 {
+                        row_h / 2.0
+                    } else {
+                        0.0
+                    };
                 let gx = col as f32 * col_w;
                 let c = center + rot * egui::vec2(gx, gy);
                 if !rect.expand(row_h).contains(c) {
@@ -616,7 +638,11 @@ impl HomePage {
             }
         }
         // ── 上层：淡黑层 66.6% 纯黑（#61；#62 模糊层删除后 = 背景最后一层）──
-        wp.rect_filled(clip, 0.0, Color32::from_black_alpha((WALL_DIM_ALPHA * 255.0).round() as u8));
+        wp.rect_filled(
+            clip,
+            0.0,
+            Color32::from_black_alpha((WALL_DIM_ALPHA * 255.0).round() as u8),
+        );
     }
 
     /// 第二屏（黑）：功能区截图轮播。中间大图所属页 = center_idx（初始 = 上次退出
@@ -652,7 +678,10 @@ impl HomePage {
         let side_cx = |sign: f32| cx + sign * (-CENTER_W / 2.0 - SIDE_W / 2.0 + SIDE_OVERLAP);
         for (sign, page) in [(-1.0, left_page), (1.0, right_page)] {
             let rect = Rect::from_center_size(
-                Pos2::new(side_cx(sign) + sign * (1.0 - side_e) * CAR_SIDE_SLIDE, car_cy),
+                Pos2::new(
+                    side_cx(sign) + sign * (1.0 - side_e) * CAR_SIDE_SLIDE,
+                    car_cy,
+                ),
                 Vec2::new(SIDE_W, SIDE_H),
             );
             let key = format!("homeg:{}", page.key());
@@ -706,9 +735,10 @@ impl HomePage {
                 // 旧图推出（对侧滑出）
                 let prev_rect = center_rect.translate(egui::vec2(d * CENTER_W * t, 0.0));
                 let prev_key = format!("home:{}", shots[prev_idx].key());
-                if let Some(tex) =
-                    media.icon_texture(&prev_key, &shots_dir.join(format!("{}.png", shots[prev_idx].key())))
-                {
+                if let Some(tex) = media.icon_texture(
+                    &prev_key,
+                    &shots_dir.join(format!("{}.png", shots[prev_idx].key())),
+                ) {
                     draw_cover(p, tex, prev_rect, Color32::WHITE);
                 }
                 // 新图自点击侧滑入
@@ -725,7 +755,10 @@ impl HomePage {
         p.rect_stroke(
             center_rect,
             0.0,
-            Stroke::new(1.0, Color32::from_white_alpha((128.0 * mid_e).round() as u8)),
+            Stroke::new(
+                1.0,
+                Color32::from_white_alpha((128.0 * mid_e).round() as u8),
+            ),
             egui::StrokeKind::Inside,
         );
         // 页名小字（白 85%，左下）。
@@ -843,7 +876,8 @@ impl HomePage {
             let id = ui.make_persistent_id(("home_cat", *w));
             let center = Pos2::new(x + widths[i] / 2.0, cat_cy);
             // 悬停判定用词的峰值矩形（含字距、24px 字号高）。
-            let hit = Rect::from_center_size(center, Vec2::new(widths[i] + 8.0, CAT_PX_HOVER * 1.4));
+            let hit =
+                Rect::from_center_size(center, Vec2::new(widths[i] + 8.0, CAT_PX_HOVER * 1.4));
             let resp = ui.allocate_rect(hit, Sense::click());
             let v = invert_mask::mask_progress(ctx, id, resp.hovered());
             let px = CAT_PX + (CAT_PX_HOVER - CAT_PX) * v;
@@ -911,7 +945,14 @@ impl HomePage {
         let col2 = left + col_w + FOOTER_GAP;
         for (i, page) in Page::ALL.iter().enumerate() {
             let item_rect = item_rect(col2, head_cy, col_w, i as f32);
-            self.footer_item(ui, p, ctx, item_rect, page.label(), FooterAction::Page(*page));
+            self.footer_item(
+                ui,
+                p,
+                ctx,
+                item_rect,
+                page.label(),
+                FooterAction::Page(*page),
+            );
         }
         // ── 动态（各页「上一次」对象名；设置=账号设置隐藏 → 5 项）──
         let col3 = left + (col_w + FOOTER_GAP) * 2.0;
@@ -1012,7 +1053,10 @@ fn feature_shots() -> Vec<Page> {
 fn spaced_width(p: &Painter, text: &str, font: &FontId, spacing: f32) -> f32 {
     let mut total = 0.0f32;
     for ch in text.chars() {
-        total += p.layout_no_wrap(ch.to_string(), font.clone(), Color32::WHITE).size().x
+        total += p
+            .layout_no_wrap(ch.to_string(), font.clone(), Color32::WHITE)
+            .size()
+            .x
             + spacing;
     }
     (total - spacing).max(0.0)
@@ -1061,14 +1105,7 @@ fn bold_spaced_text(
 }
 
 /// 字距大字（egui 无 letter-spacing）：逐字符排版顺序绘制，整体按总宽居中。
-fn spaced_text(
-    p: &Painter,
-    center: Pos2,
-    text: &str,
-    font: FontId,
-    spacing: f32,
-    color: Color32,
-) {
+fn spaced_text(p: &Painter, center: Pos2, text: &str, font: FontId, spacing: f32, color: Color32) {
     let mut total = 0.0f32;
     let mut gals = Vec::with_capacity(text.chars().count());
     for ch in text.chars() {
@@ -1156,7 +1193,12 @@ fn wall_tile(
     let mut m = match tex {
         Some(t) => {
             let mut m = egui::Mesh::with_texture(t.id());
-            let uvs = [Pos2::ZERO, Pos2::new(1.0, 0.0), Pos2::new(1.0, 1.0), Pos2::new(0.0, 1.0)];
+            let uvs = [
+                Pos2::ZERO,
+                Pos2::new(1.0, 0.0),
+                Pos2::new(1.0, 1.0),
+                Pos2::new(0.0, 1.0),
+            ];
             for (i, uv) in uvs.into_iter().enumerate() {
                 m.vertices.push(egui::epaint::Vertex {
                     pos: pos(i),

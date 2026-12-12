@@ -1,0 +1,249 @@
+//! 卡组模型（T25）：纯数据 + 纯函数。零 IO、零时钟、零随机（#27 纪律）——
+//! id 与时间戳由 kz-store 注入，本层只管数据形状与卡表运算。
+//!
+//! 表列依据 tech-design §9.2（decks 全量列）；卡表 = 「卡码 → 张数」
+//! cards_json 整存整取（决策 #19）。规则引擎（validate_deck / can_add）在 T30，
+//! 勿在本文件提前实现。
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::filter::{nation_from_label, nation_label};
+use crate::model::Nation;
+
+/// 卡组模式：官方卡组（M9 增加 diy，§9.2）。
+pub const MODE_OFFICIAL: &str = "official";
+
+/// 卡组行 ↔ 数据库列的国家表示 = 中文标签（「苏联」），与 UI / 接口口径一致；
+/// 双向转换走 [`nation_label`] / [`nation_from_label`]，不用官方 JSON 的「04苏联」前缀键。
+pub fn nation_to_col(n: Nation) -> &'static str {
+    nation_label(n)
+}
+
+pub fn nation_from_col(s: &str) -> Option<Nation> {
+    nation_from_label(s)
+}
+
+/// 活动卡组（软删行在 kz-store 层被 WHERE 过滤，不进本模型）。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Deck {
+    pub id: String,
+    pub name: String,
+    /// [`MODE_OFFICIAL`]；DIY 模式 M9 启用（§9.2 mode 列）。
+    pub mode: String,
+    pub main_nation: Nation,
+    /// 盟国必选且 ≠ 主国（决策 #30——规则校验在 T30，模型层不设防）。
+    pub ally_nation: Nation,
+    /// 总部占位名；None = 用 [`crate::index::OfficialData::hq_default`] 的国家默认映射。
+    pub hq_name: Option<String>,
+    /// 卡码 → 张数（不含总部占位）。BTreeMap = json 输出按键稳定序。
+    pub cards: BTreeMap<String, u8>,
+    /// 封面卡；None = 渲染时按旧库规则从主国卡池取（T27）。
+    pub cover_card_id: Option<String>,
+    pub highlighted: bool,
+    /// 自定义上限；None = 用 T30 规则默认（主 39 / 盟 12 / 盟国禁金）。DIY 卡组 M9 起用。
+    pub main_cap: Option<u16>,
+    pub ally_cap: Option<u16>,
+    pub ally_gold_allowed: Option<bool>,
+    /// ISO8601 UTC（kz-store 注入）。
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// 卡表运算（任务卡步骤 1「增删改查纯函数」）。
+impl Deck {
+    /// 某卡当前张数。
+    pub fn card_count(&self, code: &str) -> u8 {
+        self.cards.get(code).copied().unwrap_or(0)
+    }
+
+    /// 主卡总张数（Σ 张数；总部占位不在卡表，天然不计——T30 的「39 不含总部」口径）。
+    pub fn total_count(&self) -> u16 {
+        self.cards.values().map(|&n| n as u16).sum()
+    }
+
+    /// 加 n 张（已有则累加，饱和到 u8::MAX）。
+    pub fn add_card(&mut self, code: &str, n: u8) {
+        let e = self.cards.entry(code.to_string()).or_insert(0);
+        *e = e.saturating_add(n);
+    }
+
+    /// 减 n 张；减到 0 移除键（列表与 json 不留 0 张条目）。
+    pub fn remove_card(&mut self, code: &str, n: u8) {
+        if let Some(cur) = self.cards.get_mut(code) {
+            *cur = cur.saturating_sub(n);
+            if *cur == 0 {
+                self.cards.remove(code);
+            }
+        }
+    }
+
+    /// 直设张数；0 = 移除。
+    pub fn set_card(&mut self, code: &str, n: u8) {
+        if n == 0 {
+            self.cards.remove(code);
+        } else {
+            self.cards.insert(code.to_string(), n);
+        }
+    }
+}
+
+/// 下一个默认名称「苏联卡组 N」：在已有名称里找同前缀的最大 N + 1（任务卡步骤 2）。
+/// 只认「{主国标签}卡组 N」整名（尾部多余的不会被 strip + parse 接受）。
+pub fn next_default_name(existing: &[String], nation: Nation) -> String {
+    let prefix = format!("{}卡组 ", nation_label(nation));
+    let max = existing
+        .iter()
+        .filter_map(|n| n.strip_prefix(&prefix))
+        .filter_map(|tail| tail.parse::<u32>().ok())
+        .max()
+        .unwrap_or(0);
+    format!("{prefix}{}", max + 1)
+}
+
+/// 卡组总上限 = 39 主卡 + 总部占位 1（决策 #30 规则口径；规则引擎 T30 细化）。
+pub const DECK_CAP_TOTAL: u16 = 40;
+
+/// 国家行文本。默认双名「苏联 + 美国」（样机 05 交互源 F.deckCards 口径）；`only_ally = true` 只显盟国名
+/// （决策 #41 条件化，需求方 2026-12-12 拍板：筛选面板点了主国后才只显盟国，
+/// 接线在 T49 筛选面板；主国图标恒保留 = #45）。盟国缺省等于主国时只显一国（防脏数据）。
+pub fn nation_line(main: Nation, ally: Nation, only_ally: bool) -> String {
+    if ally == main {
+        nation_label(main).to_string()
+    } else if only_ally {
+        nation_label(ally).to_string()
+    } else {
+        format!("{} + {}", nation_label(main), nation_label(ally))
+    }
+}
+
+/// 未设封面的卡组封面（product-spec 42；旧库规则 = 按卡组序号在主国卡池里循环取）。
+/// `pool` = 主国可构筑卡 id 的稳定序列（调用方排序后传入，同序号同封面）。
+/// 空池返回 None → UI 画灰底占位（坑 #35 同款确定性，不出现空图崩帧）。
+pub fn deck_cover_pick(pool: &[String], deck_index: usize) -> Option<String> {
+    if pool.is_empty() {
+        None
+    } else {
+        Some(pool[deck_index % pool.len()].clone())
+    }
+}
+
+/// 卡组搜索（product-spec 98）：卡组名 / 主国名 / 盟国名含查询子串（大小写不敏感）。
+/// 返回命中下标（保持入参序）；空查询 = 空（下拉不出，与卡牌模式口径一致）。
+pub fn deck_search_hits(decks: &[Deck], query: &str) -> Vec<usize> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    decks
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| {
+            d.name.to_lowercase().contains(&q)
+                || nation_label(d.main_nation).contains(&q)
+                || nation_label(d.ally_nation).contains(&q)
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn deck() -> Deck {
+        Deck {
+            id: "d1".into(),
+            name: "苏联卡组 1".into(),
+            mode: MODE_OFFICIAL.into(),
+            main_nation: Nation::SovietUnion,
+            ally_nation: Nation::UnitedStates,
+            hq_name: None,
+            cards: BTreeMap::new(),
+            cover_card_id: None,
+            highlighted: false,
+            main_cap: None,
+            ally_cap: None,
+            ally_gold_allowed: None,
+            created_at: "2026-12-12T00:00:00Z".into(),
+            updated_at: "2026-12-12T00:00:00Z".into(),
+        }
+    }
+
+    #[test]
+    fn card_table_ops() {
+        let mut d = deck();
+        d.add_card("7Z", 3);
+        d.add_card("7Z", 2); // 饱和累加到 5
+        assert_eq!(d.card_count("7Z"), 5);
+        assert_eq!(d.total_count(), 5);
+        d.remove_card("7Z", 2);
+        assert_eq!(d.card_count("7Z"), 3);
+        d.remove_card("7Z", 3);
+        assert_eq!(d.card_count("7Z"), 0);
+        assert!(!d.cards.contains_key("7Z"), "减到 0 必须移除键");
+        d.remove_card("XX", 1); // 不存在的卡：无操作不 panic
+        d.set_card("AB", 2);
+        d.set_card("AB", 0); // set 0 = 移除
+        assert!(!d.cards.contains_key("AB"));
+        assert_eq!(d.total_count(), 0);
+    }
+
+    #[test]
+    fn default_name_sequence() {
+        assert_eq!(next_default_name(&[], Nation::SovietUnion), "苏联卡组 1");
+        let one = vec!["苏联卡组 1".to_string()];
+        assert_eq!(next_default_name(&one, Nation::SovietUnion), "苏联卡组 2");
+        let gap = vec!["苏联卡组 1".to_string(), "苏联卡组 3".to_string()];
+        assert_eq!(next_default_name(&gap, Nation::SovietUnion), "苏联卡组 4");
+        // 别国前缀与「卡组 」裸名不计入本前缀
+        let mixed = vec!["美国卡组 9".to_string(), "我的卡组".to_string()];
+        assert_eq!(next_default_name(&mixed, Nation::SovietUnion), "苏联卡组 1");
+    }
+
+    #[test]
+    fn nation_col_roundtrip() {
+        let n = Nation::SovietUnion;
+        assert_eq!(nation_to_col(n), "苏联");
+        assert_eq!(nation_from_col(nation_to_col(n)), Some(n));
+        assert_eq!(nation_from_col("不是国家"), None);
+    }
+
+    #[test]
+    fn nation_line_and_cover_and_search() {
+        // 双名 / 条件化单名 / 脏数据防御
+        assert_eq!(
+            nation_line(Nation::SovietUnion, Nation::UnitedStates, false),
+            "苏联 + 美国"
+        );
+        assert_eq!(
+            nation_line(Nation::SovietUnion, Nation::UnitedStates, true),
+            "美国"
+        );
+        assert_eq!(
+            nation_line(Nation::SovietUnion, Nation::SovietUnion, false),
+            "苏联"
+        );
+        // 封面循环取：序号越界回绕、空池 None
+        let pool = vec!["a".to_string(), "b".to_string(), "c".to_string()];
+        assert_eq!(deck_cover_pick(&pool, 0).unwrap(), "a");
+        assert_eq!(deck_cover_pick(&pool, 3).unwrap(), "a");
+        assert_eq!(deck_cover_pick(&pool, 4).unwrap(), "b");
+        assert_eq!(deck_cover_pick(&[], 0), None);
+        // 搜索：名称 / 主国 / 盟国三路命中，空查询空
+        let decks = vec![deck(), {
+            let mut d = deck();
+            d.id = "d2".into();
+            d.name = "英美防线".into();
+            d.main_nation = Nation::UnitedKingdom;
+            d
+        }];
+        assert_eq!(deck_search_hits(&decks, "苏联").len(), 1);
+        assert_eq!(deck_search_hits(&decks, "英国").len(), 1);
+        assert_eq!(deck_search_hits(&decks, "美国").len(), 2); // 双卡的盟国都是美国
+        assert_eq!(deck_search_hits(&decks, "防线").len(), 1);
+        assert!(deck_search_hits(&decks, "").is_empty());
+        assert!(deck_search_hits(&decks, "法国").is_empty());
+    }
+}

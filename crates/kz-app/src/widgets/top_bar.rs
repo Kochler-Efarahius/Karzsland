@@ -128,6 +128,8 @@ pub struct TopBarOutput {
     pub page: Option<crate::pages::Page>,
     /// (卡 id, 关键词)——main 转跳卡牌库并定位。
     pub card_pick: Option<(String, String)>,
+    /// 卡组 id——转跳卡组库并定位（product-spec 98，T27）。
+    pub deck_pick: Option<String>,
 }
 
 pub struct TopBar {
@@ -144,6 +146,8 @@ pub struct TopBar {
     mode: SearchMode,
     /// search_shell 在行闭包内暂存点选结果，show() 收尾取走。
     pending_pick: Option<(String, String)>,
+    /// 卡组搜索点选（T27）：中转 out.deck_pick（对齐 pending_pick 通道）。
+    pending_deck: Option<String>,
 }
 
 impl Default for TopBar {
@@ -163,6 +167,7 @@ impl TopBar {
             dropdown_rect: None,
             mode: SearchMode::Cards,
             pending_pick: None,
+            pending_deck: None,
         }
     }
 
@@ -184,6 +189,7 @@ impl TopBar {
         hit_count: usize,
         hit_label: &str,
         data: &OfficialData,
+        decks: &[kz_core::Deck],
         media: &mut CardMedia,
         hotkey_hint: &str,
         colors: &BarColors,
@@ -201,6 +207,7 @@ impl TopBar {
         let mut out = TopBarOutput::default();
         self.search_open = false;
         self.pending_pick = None;
+        self.pending_deck = None;
         // T97 优先级隐藏（决策 #56⑥）：可用宽不足按 T6 品牌 → T3 搜索 → T2 导航
         // 逐级隐藏（T1 收起/展开永不藏）。量宽制——先测各段，预算不够降级。
         let label_font = style::label();
@@ -221,12 +228,15 @@ impl TopBar {
         let hide_nav = hide_search && nav_w + fold_w > avail;
         // 品牌（T6）：导航右缘与右区左缘之间的空隙装不下品牌 + 安全距 → 藏。
         let left_end = 12.0 + if hide_nav { 0.0 } else { nav_w };
-        let right_w = if hide_search { fold_w } else { search_w + fold_w };
+        let right_w = if hide_search {
+            fold_w
+        } else {
+            search_w + fold_w
+        };
         let right_start = ui.available_width() - 12.0 - right_w;
         let brand_w = text_w(ui, "KARZSLAND  卡兹大陆", &style::brand());
         // 顺序制（决策 #56⑥）：一旦进入降级（藏搜索/导航）品牌必先隐——T6 < T3 < T2。
-        let hide_brand =
-            hide_search || hide_nav || right_start - left_end < brand_w + 24.0;
+        let hide_brand = hide_search || hide_nav || right_start - left_end < brand_w + 24.0;
         // 收起态预算（X4 行）：当前页 + 计数（T4）→ 搜索（T3）逐级；T1 永不藏。
         let page_w = text_w(ui, route.current.label(), &strong_font);
         let count_text = format!(
@@ -252,8 +262,15 @@ impl TopBar {
                 if t > 0.5 {
                     ui.set_opacity((t - 0.5) * 2.0);
                     let resp = self.expanded_row(
-                        ui, route, data, media, hotkey_hint, colors,
-                        hide_search, hide_nav,
+                        ui,
+                        route,
+                        data,
+                        decks,
+                        media,
+                        hotkey_hint,
+                        colors,
+                        hide_search,
+                        hide_nav,
                     );
                     row_center_y = resp.response.rect.center().y;
                     out.page = resp.inner;
@@ -265,6 +282,7 @@ impl TopBar {
                         hit_count,
                         hit_label,
                         data,
+                        decks,
                         media,
                         hotkey_hint,
                         colors,
@@ -290,6 +308,7 @@ impl TopBar {
                 );
             });
         out.card_pick = self.pending_pick.take();
+        out.deck_pick = self.pending_deck.take();
         out
     }
 
@@ -300,6 +319,7 @@ impl TopBar {
         ui: &mut egui::Ui,
         route: &Route,
         data: &OfficialData,
+        decks: &[kz_core::Deck],
         media: &mut CardMedia,
         hotkey_hint: &str,
         colors: &BarColors,
@@ -310,42 +330,46 @@ impl TopBar {
         let resp = ui.horizontal(|ui| {
             ui.add_space(12.0);
             if !hide_nav {
-            for page in crate::pages::Page::ALL {
-                let selected = route.current == page;
-                // 选中显式用 colors.text：override_text_color 恒 INK（scheme_a），反相区
-                // 不显式覆盖会黑字黑底（#56②）。
-                let text = if selected {
-                    egui::RichText::new(page.label())
-                        .font(style::label_strong())
-                        .color(colors.text)
-                } else {
-                    egui::RichText::new(page.label())
-                        .font(style::label())
-                        .color(colors.text_dim)
-                };
-                // 无框文字钮（样机 X1：文字导航、选中加粗 + 底线；框体徒增顶栏高度）。
-                let resp = ui.add(egui::Button::new(text).frame(false));
-                if resp.clicked() {
-                    clicked = Some(page);
+                for page in crate::pages::Page::ALL {
+                    let selected = route.current == page;
+                    // 选中显式用 colors.text：override_text_color 恒 INK（scheme_a），反相区
+                    // 不显式覆盖会黑字黑底（#56②）。
+                    let text = if selected {
+                        egui::RichText::new(page.label())
+                            .font(style::label_strong())
+                            .color(colors.text)
+                    } else {
+                        egui::RichText::new(page.label())
+                            .font(style::label())
+                            .color(colors.text_dim)
+                    };
+                    // 无框文字钮（样机 X1：文字导航、选中加粗 + 底线；框体徒增顶栏高度）。
+                    let resp = ui.add(egui::Button::new(text).frame(false));
+                    if resp.clicked() {
+                        clicked = Some(page);
+                    }
+                    if selected {
+                        let r = resp.rect;
+                        ui.painter().line_segment(
+                            [
+                                r.left_bottom() + egui::vec2(0.0, 2.0),
+                                r.right_bottom() + egui::vec2(0.0, 2.0),
+                            ],
+                            egui::Stroke::new(1.5, colors.accent),
+                        );
+                    }
+                    ui.add_space(12.0);
                 }
-                if selected {
-                    let r = resp.rect;
-                    ui.painter().line_segment(
-                        [
-                            r.left_bottom() + egui::vec2(0.0, 2.0),
-                            r.right_bottom() + egui::vec2(0.0, 2.0),
-                        ],
-                        egui::Stroke::new(1.5, colors.accent),
-                    );
-                }
-                ui.add_space(12.0);
-            }
             } // !hide_nav（T2 整级隐藏——当前页名在收起态仍可达，全局搜索兜底）
-            // 弹性空间：把「搜索框｜收起」推到贴右（坑 #15 规避）；T3 藏搜索时只剩收起钮。
-            let right_w = if hide_search { 64.0 } else { SEARCH_W + 8.0 + 64.0 };
+              // 弹性空间：把「搜索框｜收起」推到贴右（坑 #15 规避）；T3 藏搜索时只剩收起钮。
+            let right_w = if hide_search {
+                64.0
+            } else {
+                SEARCH_W + 8.0 + 64.0
+            };
             ui.add_space((ui.available_width() - right_w).max(8.0));
             if !hide_search {
-                if let Some(pick) = self.search_shell(ui, data, media, hotkey_hint, colors) {
+                if let Some(pick) = self.search_shell(ui, data, decks, media, hotkey_hint, colors) {
                     self.pending_pick = Some(pick);
                 }
             } else {
@@ -366,11 +390,9 @@ impl TopBar {
     /// （坑 #34——T15 顶栏此前靠 eframe system_fonts 兜底，#54 裁 feature 后变豆腐块），
     /// 按 T14 ✓ 角标先例改 painter 画线，不依赖任何字体字形。hover = 文字与三角转主文字色。
     fn tri_button(ui: &mut egui::Ui, text: &str, up: bool, colors: &BarColors) -> bool {
-        let gal_muted = ui.painter().layout_no_wrap(
-            text.to_owned(),
-            style::label().clone(),
-            colors.text_dim,
-        );
+        let gal_muted =
+            ui.painter()
+                .layout_no_wrap(text.to_owned(), style::label().clone(), colors.text_dim);
         let tri_w = 9.0;
         let size = egui::vec2(gal_muted.size().x + tri_w, gal_muted.size().y.max(16.0));
         let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
@@ -418,6 +440,7 @@ impl TopBar {
         hit_count: usize,
         hit_label: &str,
         data: &OfficialData,
+        decks: &[kz_core::Deck],
         media: &mut CardMedia,
         hotkey_hint: &str,
         colors: &BarColors,
@@ -444,10 +467,14 @@ impl TopBar {
                     .color(colors.text_dim),
                 );
             }
-            let right_w = if hide_search { 84.0 } else { SEARCH_W + 8.0 + 84.0 };
+            let right_w = if hide_search {
+                84.0
+            } else {
+                SEARCH_W + 8.0 + 84.0
+            };
             ui.add_space((ui.available_width() - right_w).max(8.0));
             if !hide_search {
-                if let Some(pick) = self.search_shell(ui, data, media, hotkey_hint, colors) {
+                if let Some(pick) = self.search_shell(ui, data, decks, media, hotkey_hint, colors) {
                     self.pending_pick = Some(pick);
                 }
             } else {
@@ -466,6 +493,7 @@ impl TopBar {
         &mut self,
         ui: &mut egui::Ui,
         data: &OfficialData,
+        decks: &[kz_core::Deck],
         media: &mut CardMedia,
         hotkey_hint: &str,
         colors: &BarColors,
@@ -485,17 +513,18 @@ impl TopBar {
                     SearchMode::Decks => SearchMode::Cards,
                 };
             }
-            let resp = ui.add(
-                egui::TextEdit::singleline(&mut self.search_buf)
-                    .desired_width(SEARCH_W - 56.0)
-                    .id(Id::unique("topbar_search"))
-                    .text_color(colors.text)
-                    // 反相区输入框随顶栏底色（#56②）：默认 visuals 是白底（scheme_a），
-                    // 黑屏区白底白字 = hint 与输入文字双双不可见（home_skeleton 快照实拍定位）。
-                    .background_color(colors.bg),
-            )
-            // 无障碍名显式补上（原由 hint_text 兼职——撤 hint 后 kittest 缺名 panic 抓出）。
-            .accessible_name("搜索");
+            let resp = ui
+                .add(
+                    egui::TextEdit::singleline(&mut self.search_buf)
+                        .desired_width(SEARCH_W - 56.0)
+                        .id(Id::unique("topbar_search"))
+                        .text_color(colors.text)
+                        // 反相区输入框随顶栏底色（#56②）：默认 visuals 是白底（scheme_a），
+                        // 黑屏区白底白字 = hint 与输入文字双双不可见（home_skeleton 快照实拍定位）。
+                        .background_color(colors.bg),
+                )
+                // 无障碍名显式补上（原由 hint_text 兼职——撤 hint 后 kittest 缺名 panic 抓出）。
+                .accessible_name("搜索");
             // 框内左端淡字「搜索」：egui 0.38 的 hint_text 强制走 widget style 的
             // weak_text_color（override_text_color = INK → 黑 hint），显式色被无视
             // （builder.rs 743「users won't be able to override it」）——黑屏区不可见，
@@ -553,7 +582,10 @@ impl TopBar {
                 // 卡组域数据 T27 接入前，卡组模式恒空态（空态分支可见）。
                 let results = match self.mode {
                     SearchMode::Cards => search_hits(data, &self.search_buf, MAX_RESULTS),
-                    SearchMode::Decks => Vec::new(),
+                    SearchMode::Decks => kz_core::deck::deck_search_hits(decks, &self.search_buf)
+                        .into_iter()
+                        .take(MAX_RESULTS)
+                        .collect::<Vec<_>>(),
                 };
                 // 回车选首条（T91 挂账闭环，M1 收口）：下拉开着且有结果时 Enter = 点第一行
                 // （点选 / 回车两条路同参——任务卡 T91 步骤 3；卡组模式空态不响应）。
@@ -578,7 +610,7 @@ impl TopBar {
                             if results.is_empty() {
                                 let empty = match mode {
                                     SearchMode::Cards => "没有匹配的卡牌",
-                                    SearchMode::Decks => "没有匹配的卡组（卡组域 T27 接入）",
+                                    SearchMode::Decks => "没有匹配的卡组",
                                 };
                                 ui.label(
                                     egui::RichText::new(empty)
@@ -587,65 +619,118 @@ impl TopBar {
                                 );
                                 return;
                             }
-                            for &idx in &results {
-                                let card = &data.cards[idx];
-                                let row_resp = ui
-                                    .allocate_ui(egui::vec2(resp.rect.width(), 44.0), |ui| {
-                                        ui.horizontal(|ui| {
-                                            let (rect, _) = ui.allocate_exact_size(
-                                                egui::vec2(31.0, 44.0),
-                                                egui::Sense::hover(),
-                                            );
-                                            let p = ui.painter_at(rect);
-                                            p.rect_filled(rect, 0.0, style::SURFACE2);
-                                            if let Some(tex) =
-                                                media.grid_texture(&card.id, &card.image_rel)
-                                            {
-                                                let ts = tex.resolution_vec2();
-                                                let draw = ts * (rect.width() / ts.x);
-                                                p.image(
-                                                    tex.id(),
-                                                    egui::Rect::from_min_size(rect.min, draw),
-                                                    egui::Rect::from_min_max(
-                                                        egui::pos2(0.0, 0.0),
-                                                        egui::pos2(1.0, 1.0),
-                                                    ),
-                                                    style::BG,
-                                                );
-                                            }
-                                            ui.label(
-                                                egui::RichText::new(&card.name)
-                                                    .font(style::label()),
-                                            );
-                                            ui.with_layout(
-                                                egui::Layout::right_to_left(egui::Align::Center),
-                                                |ui| {
-                                                    ui.label(
-                                                        egui::RichText::new(format!(
-                                                            "K{}",
-                                                            card.cost.unwrap_or(0)
-                                                        ))
-                                                        .color(style::MUTED)
+                            if matches!(mode, SearchMode::Decks) {
+                                // 卡组行（product-spec 98）：名称 + 国家行 + n/cap。
+                                for &idx in &results {
+                                    let d = &decks[idx];
+                                    let row_resp = ui
+                                        .allocate_ui(egui::vec2(resp.rect.width(), 32.0), |ui| {
+                                            ui.horizontal(|ui| {
+                                                ui.label(
+                                                    egui::RichText::new(&d.name)
                                                         .font(style::label()),
-                                                    );
-                                                },
-                                            );
-                                        });
-                                    })
-                                    .response
-                                    .interact(egui::Sense::click());
-                                let hover = row_resp.hovered();
-                                if hover {
-                                    ui.painter().rect_filled(
-                                        row_resp.rect,
-                                        0.0,
-                                        egui::Color32::from_rgba_unmultiplied(0, 0, 0, 12),
-                                    );
+                                                );
+                                                ui.with_layout(
+                                                    egui::Layout::right_to_left(
+                                                        egui::Align::Center,
+                                                    ),
+                                                    |ui| {
+                                                        ui.label(
+                                                            egui::RichText::new(format!(
+                                                                "{} · {} / {}",
+                                                                kz_core::deck::nation_line(
+                                                                    d.main_nation,
+                                                                    d.ally_nation,
+                                                                    false
+                                                                ),
+                                                                d.total_count(),
+                                                                kz_core::deck::DECK_CAP_TOTAL
+                                                            ))
+                                                            .color(style::MUTED)
+                                                            .font(style::label()),
+                                                        );
+                                                    },
+                                                );
+                                            });
+                                        })
+                                        .response
+                                        .interact(egui::Sense::click());
+                                    if row_resp.hovered() {
+                                        ui.painter().rect_filled(
+                                            row_resp.rect,
+                                            0.0,
+                                            egui::Color32::from_rgba_unmultiplied(0, 0, 0, 12),
+                                        );
+                                    }
+                                    if row_resp.clicked() {
+                                        self.pending_deck = Some(d.id.clone());
+                                        resp.surrender_focus();
+                                        self.dropdown_visible = false;
+                                    }
                                 }
-                                if row_resp.clicked() {
-                                    pick = Some((card.id.clone(), self.search_buf.clone()));
-                                    resp.surrender_focus();
-                                    self.dropdown_visible = false;
+                            } else {
+                                for &idx in &results {
+                                    let card = &data.cards[idx];
+                                    let row_resp = ui
+                                        .allocate_ui(egui::vec2(resp.rect.width(), 44.0), |ui| {
+                                            ui.horizontal(|ui| {
+                                                let (rect, _) = ui.allocate_exact_size(
+                                                    egui::vec2(31.0, 44.0),
+                                                    egui::Sense::hover(),
+                                                );
+                                                let p = ui.painter_at(rect);
+                                                p.rect_filled(rect, 0.0, style::SURFACE2);
+                                                if let Some(tex) =
+                                                    media.grid_texture(&card.id, &card.image_rel)
+                                                {
+                                                    let ts = tex.resolution_vec2();
+                                                    let draw = ts * (rect.width() / ts.x);
+                                                    p.image(
+                                                        tex.id(),
+                                                        egui::Rect::from_min_size(rect.min, draw),
+                                                        egui::Rect::from_min_max(
+                                                            egui::pos2(0.0, 0.0),
+                                                            egui::pos2(1.0, 1.0),
+                                                        ),
+                                                        style::BG,
+                                                    );
+                                                }
+                                                ui.label(
+                                                    egui::RichText::new(&card.name)
+                                                        .font(style::label()),
+                                                );
+                                                ui.with_layout(
+                                                    egui::Layout::right_to_left(
+                                                        egui::Align::Center,
+                                                    ),
+                                                    |ui| {
+                                                        ui.label(
+                                                            egui::RichText::new(format!(
+                                                                "K{}",
+                                                                card.cost.unwrap_or(0)
+                                                            ))
+                                                            .color(style::MUTED)
+                                                            .font(style::label()),
+                                                        );
+                                                    },
+                                                );
+                                            });
+                                        })
+                                        .response
+                                        .interact(egui::Sense::click());
+                                    let hover = row_resp.hovered();
+                                    if hover {
+                                        ui.painter().rect_filled(
+                                            row_resp.rect,
+                                            0.0,
+                                            egui::Color32::from_rgba_unmultiplied(0, 0, 0, 12),
+                                        );
+                                    }
+                                    if row_resp.clicked() {
+                                        pick = Some((card.id.clone(), self.search_buf.clone()));
+                                        resp.surrender_focus();
+                                        self.dropdown_visible = false;
+                                    }
                                 }
                             }
                         });

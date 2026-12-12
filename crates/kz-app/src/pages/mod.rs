@@ -2,6 +2,7 @@
 //! main.rs 只做启动与顶层布局；新增页面改这里，不动外壳。
 
 pub mod cards;
+pub mod decks;
 pub mod home;
 
 use crate::style;
@@ -71,7 +72,7 @@ impl Page {
 
     /// 已实现页（其余进「建设中」空态，不崩——T15 步骤 3；卡组库/设置在 T24/T26 实现后加回）。
     pub fn implemented(self) -> bool {
-        matches!(self, Self::Home | Self::Cards)
+        matches!(self, Self::Home | Self::Cards | Self::Decks)
     }
 }
 
