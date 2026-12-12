@@ -15,7 +15,7 @@ use kz_core::{nation_label, Nation};
 use kz_media::CardMedia;
 
 use crate::style;
-use crate::widgets::anim;
+use crate::widgets::{anim, pixel};
 
 /// 常态变体（旧库 cards.js:60 国家格口径）。
 const VARIANT_NORMAL: &str = "_k";
@@ -24,7 +24,7 @@ const VARIANT_SELECTED: &str = "_w";
 /// 格尺寸（格宽按可用宽 ÷ 行内格数推导——侧栏宽度改了自动适配）。
 /// 样机 A.css `.kz-nation`：竖排格 min-height 56、边框 1px hair；图标 22×22 contain 不裁切；
 /// 国名 11px / 数量 10px dim；横排 kz-span 行高 32；空框 .kz-none 20×20 虚线 hair。
-const CELL_H: f32 = 50.0;
+pub const CELL_H: f32 = 50.0;
 const CELL_H_WIDE: f32 = 32.0;
 const CELL_GAP: f32 = 4.0;
 const ICON_W: f32 = 22.0;
@@ -67,6 +67,8 @@ pub struct NationGrid<'a> {
     pub count: &'a dyn Fn(Nation) -> usize,
     /// 角标回调（「主国」「盟国」……；卡牌库传 `|_| None`）。
     pub tag: &'a dyn Fn(Nation) -> Option<&'static str>,
+    /// 竖排格高（默认 [`CELL_H`]；新建卡组浮层传更高的值——需求方 2026-12-13：格太矮）。
+    pub cell_h: f32,
 }
 
 impl NationGrid<'_> {
@@ -91,6 +93,7 @@ impl NationGrid<'_> {
         // 整行宽 = 基准列数 × 格宽 + 列间 gap（wide 行拉通到此宽——T96 返工：中立行
         // 左缘对齐第 1 列、右缘对齐末列）。
         let grid_w = ref_cols * cell_w + (ref_cols - 1.0) * CELL_GAP;
+        let cell_h = self.cell_h;
         for row in &self.rows {
             ui.add_space(2.0);
             ui.horizontal(|ui| {
@@ -111,6 +114,7 @@ impl NationGrid<'_> {
                                 row.wide,
                                 cell_w,
                                 grid_w,
+                                cell_h,
                             )
                         })
                         .inner
@@ -126,6 +130,7 @@ impl NationGrid<'_> {
                             row.wide,
                             cell_w,
                             grid_w,
+                            cell_h,
                         )
                     };
                     if clicked {
@@ -150,6 +155,7 @@ fn nation_cell(
     wide: bool,
     cell_w: f32,
     grid_w: f32,
+    cell_h: f32,
 ) -> bool {
     let label = nation_label(n);
     let sel = selected.contains(&n);
@@ -157,9 +163,19 @@ fn nation_cell(
     let (w, h) = if wide {
         (grid_w, CELL_H_WIDE)
     } else {
-        (cell_w, CELL_H)
+        (cell_w, cell_h)
     };
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
+    let (allocated, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
+    // 无障碍：格名 + 数量（格内文字是 painter 画的，不进树——坑 #36；读屏与 kittest 都靠它）。
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::accesskit::Role::Button,
+            true,
+            format!("{label} {n_count}"),
+        )
+    });
+    // 边框对齐物理像素（1.25 缩放下上下边发虚，widgets/pixel.rs）。
+    let rect = pixel::snap_rect(allocated, ui.ctx().pixels_per_point());
     let t = anim::toggle(
         ui.ctx(),
         Id::unique(("nation", label)),
@@ -245,16 +261,21 @@ fn nation_cell(
         );
     } else {
         // 竖排：图标上 / 国名中 / 数量下（50 高内垂直分布；T96 返工压密自 56）。
-        slot(pos2(rect.center().x, rect.top() + 3.0 + ICON_H * 0.5), icon);
+        // 格更高时整块内容垂直居中（dy = 多出来的高度的一半）。
+        let dy = ((h - CELL_H) * 0.5).max(0.0);
+        slot(
+            pos2(rect.center().x, rect.top() + 3.0 + dy + ICON_H * 0.5),
+            icon,
+        );
         p.text(
-            pos2(rect.center().x, rect.top() + 33.0),
+            pos2(rect.center().x, rect.top() + 33.0 + dy),
             Align2::CENTER_CENTER,
             label,
             style::label_small(),
             ink,
         );
         p.text(
-            pos2(rect.center().x, rect.top() + 44.0),
+            pos2(rect.center().x, rect.top() + 44.0 + dy),
             Align2::CENTER_CENTER,
             n_count.to_string(),
             style::label_xs(),

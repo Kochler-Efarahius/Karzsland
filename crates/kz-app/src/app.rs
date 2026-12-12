@@ -214,6 +214,8 @@ pub struct App {
     pub deck_new: pages::deck_new::DeckNewPage,
     /// 通用二次确认浮层（T29：删除卡组等危险操作共用）。
     pub confirm: widgets::confirm::ConfirmDialog,
+    /// 加入卡组浮层（T31；内存态不落盘）。
+    pub deck_join: pages::deck_join::DeckJoinPage,
     /// T26 坏库自愈提示（决策 #22）：sw 宿主启动时赋值，首帧转 toast 后置 None。
     pub startup_recovery: Option<String>,
 }
@@ -243,11 +245,13 @@ pub fn build_app_ctx(
             .unwrap_or_else(|_| user_root().join("cache/thumbs.zip")),
     };
     style::install(ctx, dev_fonts());
-    // 卡组缓存（T27）：store 有则读一次；无库（快照/降级）= 空。
-    let decks = store
+    // 卡组缓存（T27）：store 有则读一次；无库（快照/降级）= 空。排序同写后刷新
+    // （规则在 kz-core `sort_for_library`，接口列表与界面共用）。
+    let mut decks = store
         .as_ref()
         .map(|s| s.deck_list().unwrap_or_default())
         .unwrap_or_default();
+    kz_core::deck::sort_for_library(&mut decks);
     let media = CardMedia::new(ctx.clone(), img_dir.clone(), thumbs_zip.clone());
     let cards = pages::cards::CardsPage::new(&data);
     // 启动落点（决策 #56）：上次退出页；首次运行 / 键失效 → Home（新默认落点页）。
@@ -334,6 +338,7 @@ pub fn build_app_ctx(
         decks_page: pages::decks::DecksPage::default(),
         deck_new: pages::deck_new::DeckNewPage::default(),
         confirm: widgets::confirm::ConfirmDialog::default(),
+        deck_join: pages::deck_join::DeckJoinPage::default(),
         decks,
         store,
         startup_recovery: None,
@@ -688,6 +693,14 @@ impl App {
                         }
                     }
                 }
+                // Esc 关最上面那一层：确认浮层 > 新建卡组浮层 > 卡牌库放大浮层
+                // （M-06：点遮罩、点 ×、按 Esc 走同一套）。
+                Some(widgets::hotkeys::Action::CloseOverlay) if self.confirm.active() => {
+                    self.confirm.close(ctx.time());
+                }
+                Some(widgets::hotkeys::Action::CloseOverlay) if self.deck_join.active() => {
+                    self.deck_join.close(ctx.time());
+                }
                 Some(widgets::hotkeys::Action::CloseOverlay) if self.deck_new.active() => {
                     self.deck_new.close(ctx.time());
                 }
@@ -711,6 +724,12 @@ impl App {
                 // 页内跳转请求（T18 DIY 空态「去 DIY 编辑器」等）：取走并切页。
                 if let Some(p) = self.cards.requested_page.take() {
                     self.route.switch_to(p, ctx.time());
+                }
+                // 「加入卡组」（T31）：取走请求 → 开浮层（卡组数据在 App）。
+                if std::mem::take(&mut self.cards.requested_join) {
+                    if let Some(id) = self.cards.selected_id().map(str::to_owned) {
+                        self.deck_join.open_with(ctx.time(), &id);
+                    }
                 }
                 // 页内提示（T20 复制导入码成功 / 「后续里程碑接入」）：取走并 toast。
                 if let Some((kind, msg)) = self.cards.notice.take() {
@@ -739,14 +758,32 @@ impl App {
                     .show(ui, &self.decks, &self.data, &mut self.media);
                 // 星标切换（T29）：写库 + 高亮优先重排 + M-11 重排淡入。
                 if let Some((id, on)) = self.decks_page.highlight_request.take() {
-                    if let Some(store) = self.store.as_mut() {
-                        if let Ok(Some(mut d)) = store.deck_get(&id) {
-                            d.highlighted = on;
-                            let _ = store.deck_update(&d, &kz_store::now_iso());
+                    match self.store.as_mut() {
+                        Some(store) => {
+                            // 写失败必须出声：否则淡入照播、星标却没变（T29 实测时补的漏）。
+                            let r = store.deck_get(&id).and_then(|d| {
+                                let mut d = d.ok_or_else(|| {
+                                    kz_store::Error::NotFound(format!("卡组 {id}"))
+                                })?;
+                                d.highlighted = on;
+                                store.deck_update(&d, &kz_store::now_iso())
+                            });
+                            if let Err(e) = r {
+                                self.toast.show(
+                                    &ctx,
+                                    widgets::toast::Kind::Error,
+                                    format!("高亮失败：{e}"),
+                                );
+                            }
                         }
+                        None => self.toast.show(
+                            &ctx,
+                            widgets::toast::Kind::Warn,
+                            "用户库未打开，无法高亮",
+                        ),
                     }
                     self.refresh_decks();
-                    self.decks_page.reorder_at = Some(ctx.time());
+                    self.reorder_fade_from(&ctx);
                 }
                 // 虚线新建卡点击：双筛 → 跳过浮层直接按筛选值建；否则开浮层（T28）。
                 if let Some((m, a)) = self.decks_page.direct_create.take() {
@@ -798,11 +835,7 @@ impl App {
         // 新建卡组浮层（T28）：画在页面内容之上（不随 M-01 淡入透明）；
         // 「创建并进入编辑器」→ 关浮层 + 写库（M4 前编辑器未实装，回卡组库提示）。
         if self.deck_new.active() {
-            let names: Vec<String> = self.decks.iter().map(|d| d.name.clone()).collect();
-            if let Some((m, a)) =
-                self.deck_new
-                    .show(ui, &self.data, &mut self.media, &self.icon_dir, &names)
-            {
+            if let Some((m, a)) = self.deck_new.show(ui, &mut self.media, &self.icon_dir) {
                 self.deck_new.close(ctx.time());
                 self.create_deck(&ctx, m, a);
             }
@@ -813,19 +846,37 @@ impl App {
             self.delete_selected_deck(&ctx);
         }
 
+        // 加入卡组浮层（T31）：选定卡组 → 写库 + 关浮层。
+        if self.deck_join.active() {
+            if let Some(deck_id) = self.deck_join.show(ui, &self.decks, &self.data) {
+                self.deck_join.close(ctx.time());
+                if let Some(card_id) = self.deck_join.card_id().map(str::to_owned) {
+                    self.add_card_to_deck(&ctx, &deck_id, &card_id);
+                }
+            }
+        }
+
         // 状态提示画在页面之上（M-03）。
         self.toast.draw(&ctx);
+    }
+
+    /// M-11 重排淡入起点（T29）：星标切换后网格整片淡入。淡入途中再次切换 → 从当前
+    /// 不透明度接着淡入（起点往回拨），不闪回全透明。时长 = 动效规范中档（M-11）。
+    fn reorder_fade_from(&mut self, ctx: &egui::Context) {
+        let now = ctx.time();
+        let dur = f64::from(style::MOTION_MID.open_dur);
+        let done = self
+            .decks_page
+            .reorder_at
+            .map_or(1.0, |t0| ((now - t0) / dur).clamp(0.0, 1.0));
+        self.decks_page.reorder_at = Some(now - done * dur);
     }
 
     /// 从库刷新卡组缓存：高亮在前（T29 排序口径），其余按更新时间新→旧。
     fn refresh_decks(&mut self) {
         if let Some(store) = self.store.as_ref() {
             if let Ok(mut list) = store.deck_list() {
-                list.sort_by(|a, b| {
-                    b.highlighted
-                        .cmp(&a.highlighted)
-                        .then_with(|| b.updated_at.cmp(&a.updated_at))
-                });
+                kz_core::deck::sort_for_library(&mut list);
                 self.decks = list;
             }
         }
@@ -845,12 +896,43 @@ impl App {
             Ok(()) => {
                 self.refresh_decks();
                 self.decks_page.selected = None;
+                // 定位描边同清（搜索跳转后立刻删，不留悬空 id）。
+                if self.decks_page.located.as_deref() == Some(id.as_str()) {
+                    self.decks_page.located = None;
+                }
                 self.toast
                     .show(ctx, widgets::toast::Kind::Success, "已删除卡组");
             }
             Err(e) => self
                 .toast
                 .show(ctx, widgets::toast::Kind::Error, format!("删除失败：{e}")),
+        }
+    }
+
+    /// 加入卡组（T31）：浮层选定卡组 → `Store::deck_add_card`（规则引擎把关）→ 刷新缓存
+    /// + toast「已加入 X」。T33 今日一卡的「加入卡组」也走这里。
+    fn add_card_to_deck(&mut self, ctx: &egui::Context, deck_id: &str, card_id: &str) {
+        let Some(store) = self.store.as_mut() else {
+            self.toast.show(
+                ctx,
+                widgets::toast::Kind::Warn,
+                "用户库未打开，无法加入卡组",
+            );
+            return;
+        };
+        let Some(card) = self.data.card(card_id) else {
+            return;
+        };
+        let now = kz_store::now_iso();
+        match store.deck_add_card(deck_id, card, &self.data, &now) {
+            Ok(name) => {
+                self.refresh_decks();
+                self.toast
+                    .show(ctx, widgets::toast::Kind::Success, format!("已加入 {name}"));
+            }
+            Err(e) => self
+                .toast
+                .show(ctx, widgets::toast::Kind::Error, format!("加入失败：{e}")),
         }
     }
 

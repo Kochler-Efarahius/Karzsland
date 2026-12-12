@@ -1,5 +1,5 @@
 ---
-最后核对：2026-12-10
+最后核对：2026-12-13
 状态：✅ 随发现追加
 ---
 
@@ -45,3 +45,8 @@
 | 34 | **裁 eframe feature 连带砍掉字体回退链 → 图标变豆腐块**（#54 glow 落地实机反馈）：顶栏「收起 ▴ / 展开顶栏 ▾」的 ▴/▾（U+25B4/BE）字形**不在思源黑体、也不在 egui 回退链（Ubuntu-Light）**，此前靠 eframe 默认 feature `system_fonts`（系统字体回退层）兜底；#54 `default-features = false` 把它连带裁掉 → 需求方实机见乱码块。MEDIUM 字族（main.rs dev_fonts）更狠——只挂思源黑体两个字体、零回退 | 图标类字形**一律不依赖字体**：painter 画线（T14 ✓ 角标先例；top_bar.rs `tri_button` 两处调用点）；**裁 feature 前先查它的运行时副作用**（system_fonts ≠「加载字体」，是缺字兜底层）；新构建验收必须全 UI 扫一遍——豆腐块类回归只在截图/实机现形，编译测试全绿发现不了 |
 | 35 | **kz-media 自建 worker 池的异步加载不受 kittest 等待机制管辖**（T95 实测）：`wait_for_pending_images(true)`（默认即开）只追踪 egui 内置 load 机制——kz-media 纹理走自建线程池，headless 快照时卡图加载进度每遍不同 → 真卡图基线第一遍生成、第二遍就 diff（official/mixed 实际发生） | 快照测试构造时把卡图目录指向**不存在的路径**（`build_app_with` 的 `media_img_dir = Some(空路径)`）→ failed 集机制（条目 29）全灰底瓦片 → 基线 = 确定性布局骨架；快照绑布局不绑卡图内容 |
 | 36 | **egui label 在 accesskit 树中的形态 = role Label + value，没有 label 字段**（T95 探树实测）：`get_by_label` / `get_by_label_contains` 匹配的是 label 字段，侧栏组题（「国家」「费用」等 8 组）全是 Label role 节点、文本在 value——按 label 查恒空，误判「不可达」 | 组题可达性断言按 **value 匹配**（`Node::value()`）；「accesskit 树查不到」先探树看实际形态再写断言（`get_all_by_label_contains("")` + Debug 打印即探树）；自绘交互元素才需要补 WidgetInfo |
+| 37 | **kittest 的时钟与事件和默认值差很多**（T29 实测踩坑）：`Harness` 默认每步 0.25s、最多 4 步；`step()` **一步只送一个事件**——点一下 = 移动 / 按下 / 抬起共 3 步，按一次键也是多个事件分多步送；egui 悬停提示延迟 0.5s。照默认值写交互测试 = 点了没反应、提示没出现、动画 settle 不了 | 交互测试的 harness 显式 `with_step_dt(1/60).with_max_steps(2000)`；点击 / 按键后用 `run()` 或按事件数 `run_steps`；等提示至少 30 步；动效中间帧用「把起点往回拨」的办法拍确定性帧 |
+| 38 | **kittest 未绘制处是透明黑，且「既有测试全绿」≠「新功能被测到」**（T29 交接降级根因）：wgpu 渲染器清屏色是透明黑，没画到的地方在黄金图里像黑底——不是缺陷（软渲染实机每帧清成白底）。更要命的是 T29 当初「106/106 + clippy 0」就标了 ✅，但星标 / Delete / 确认浮层 / Esc 没有一条测试点过，补测当场抓到 6 处问题（Delete 键根本没映射） | 黄金图看到黑底先查像素 alpha；每个交互任务**必须带真点击 / 真按键的测试**，自绘按钮补无障碍标签（读屏也需要）测试才找得到；写库路径用临时用户库真落库再回读 |
+| 39 | **`Overlay::close(now, t_now)` 第二个参数是「此刻进度」不是时长**（T29 补测抓到）：确认浮层传了 `close_dur`、新建卡组浮层传了 `open_dur`，关闭瞬间面板先掉到 18% / 30% 再淡出——肉眼是跳一下；另：非强制的 `taskkill /IM` 信号到不了主窗口（程序照常运行），退出留痕失败 | 关闭一律走 `Overlay::begin_close(now, in_dur, out_dur)`；要正常关闭程序就 `PostMessage(WM_CLOSE)` 到 MainWindowHandle |
+| 40 | **取证脚本的两个坑**（T32 实机 curl 踩到）：① Node `fetch`（undici）**不让脚本设 `Host` 头**，悄悄用真实地址——带假 Host 的请求照样 201，会被读成「Host 校验失效」，或者根本没验到却以为验了；② Git Bash 里 `cmd &` 之后 `$!` 对应的 winpid 是 **bash 包装进程**，`taskkill` 杀的是 bash、真正的服务还在监听 | 验 Host 校验一律 `curl -H`；关测试实例先 `netstat -ano` 找监听端口对应的 PID，`tasklist /FI "PID eq N"` 核对映像名再 `taskkill /F /PID N`——**绝不按映像名杀**（会把需求方开着的界面一起关掉） |
+| 41 | **注释和验收文档里写的行为，不一定是实现**（T32 契约测试抓到）：kz-store 测试注释和 T25 验收写「软删卡组的名字不复用」，实现是只看未删除的行、名字会被复用；那条测试删的卡组改过名，断言对两种实现都成立，所以一直没暴露。界面建卡组也从界面缓存取号，不走存储层函数 | 把别处读来的行为口径写进新契约 / 新接口之前，先用一条测试对一下现状；对不上 = 「文档与代码不一致」，**先报告再动**，不要顺手把实现改成和注释一致 |

@@ -8,5 +8,6 @@ pub mod hotkeys;
 pub mod invert_mask;
 pub mod nation_grid;
 pub mod overlay;
+pub mod pixel;
 pub mod toast;
 pub mod top_bar;

@@ -129,6 +129,16 @@ pub fn deck_cover_pick(pool: &[String], deck_index: usize) -> Option<String> {
     }
 }
 
+/// 卡组库排序（T29 口径：高亮在前，其余按更新时间新→旧；同刻更新的保持入参序）。
+/// 界面缓存与接口列表共用——两处各排各的，同一份数据在界面和接口里顺序就会不同。
+pub fn sort_for_library(decks: &mut [Deck]) {
+    decks.sort_by(|a, b| {
+        b.highlighted
+            .cmp(&a.highlighted)
+            .then_with(|| b.updated_at.cmp(&a.updated_at))
+    });
+}
+
 /// 卡组搜索（product-spec 98）：卡组名 / 主国名 / 盟国名含查询子串（大小写不敏感）。
 /// 返回命中下标（保持入参序）；空查询 = 空（下拉不出，与卡牌模式口径一致）。
 pub fn deck_search_hits(decks: &[Deck], query: &str) -> Vec<usize> {

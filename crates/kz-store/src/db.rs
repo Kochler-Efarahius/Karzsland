@@ -34,6 +34,9 @@ pub enum Error {
     /// 目标行不存在（update/delete 零命中）
     #[error("未找到：{0}")]
     NotFound(String),
+    /// 卡组规则拒绝（加卡违规；内文 = kz-core `can_add` 的中文原因）
+    #[error("{0}")]
+    Rule(String),
     /// 设置键被 kz-core 校验拒绝（未知键 / 类型不符 / 键位冲突）
     #[error("设置不合法：{0}")]
     InvalidSetting(String),

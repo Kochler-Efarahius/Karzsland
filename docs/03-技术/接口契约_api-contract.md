@@ -1,5 +1,5 @@
 ---
-最后核对：2026-12-11（第一册 = T06）
+最后核对：2026-12-13（第一册 = T06；第二册 = T32）
 状态：✅ 唯一事实来源（接口演进先改本文档再改代码；契约测试 = crates/kz-api/tests/contract.rs）
 ---
 
@@ -15,7 +15,7 @@
 | 请求体上限 | 8MB |
 | 请求日志 | stdout `[serve] GET /path → 200（耗时）` |
 | 机器可读文档 | `GET /api/v1/openapi.json`（utoipa 派生，OpenAPI 3.1）；人读 = `GET /swagger-ui/`（离线资产，零外网） |
-| 错误体 | 统一 `{"error":{"code","message"}}`；code ∈ `bad_request` / `not_found` / `data_error` / `forbidden` |
+| 错误体 | 统一 `{"error":{"code","message"}}`；code ∈ `bad_request` / `not_found` / `data_error` / `forbidden`；第二册增 `rule_rejected` / `unsupported_media_type` / `store_unavailable` / `store_error`（见第二册通用约定） |
 | 字段词表 | 与卡牌库 UI 同源中文标签（国家「苏联」、稀有度「金卡」、类别「官方」）；字段名 snake_case，`card_type` 显式命名（不走 jsonl 的 `type`） |
 | 数据源 | 只读 `data/`（`官方导出_official/cards.jsonl` + `relations.jsonl`、`AI索引_ai-index/hqs.json` + `counts.json`）；`KARZS_DATA_DIR` 可指 |
 
@@ -79,7 +79,148 @@ $ curl -s :8799/swagger-ui/                        → 200（HTML）；/api/v1/o
 
 契约测试 12 例（`cargo nextest run -p kz-api`）：计数基线 1745/403/1612、搜索命中、双维叠加、反选、排序分页不重叠、未知值 400 统一体、详情关系解析、404、随机不重复且全 buildable、openapi/swagger 可达。
 
-## 后续册（随领域里程碑追加）
+# 接口契约 · 第二册（卡组与设置，T32）
 
-- 第二册（M3/M6）：卡组 CRUD / 卡组库操作 / 回收站
-- 第三册（M7+）：测评白板；M8 数据分析只读端点；M9 DIY 制卡
+## 通用约定（在第一册之上追加）
+
+| 项 | 约定 |
+|---|---|
+| 用户库 | `用户数据_user/user.db`（`KARZS_USER_DIR` 可改根，与界面同一个文件）。接口只经 kz-store 读写——加卡规则、设置校验、默认名称、软删与界面是**同一份出口**；界面与 serve 同时开着也安全（SQLite WAL + busy_timeout 串行） |
+| 没接用户库 | `ApiState.store = None` 的装配下，本册端点一律 `503 store_unavailable`（第一册端点不受影响） |
+| 写端点的请求体 | 只收 `Content-Type: application/json`，否则 `415 unsupported_media_type`；请求体里有不认识的字段 = `400`（不静默，同第一册「未知参数值 = 400」）。本接口不带 CORS（跨站预检 `OPTIONS` = 405），JSON 请求体跨站又必先过预检——浏览器里的别的网页改不了数据 |
+| 新增错误码 | `rule_rejected`(409) / `unsupported_media_type`(415) / `store_unavailable`(503) / `store_error`(500) |
+| 时间 | `created_at` / `updated_at` = ISO8601 UTC，秒级（`2026-12-13T02:50:00Z`） |
+
+## 卡组对象（DeckDto）
+
+卡组**只有一种形状**：列表项 = 详情。
+
+```json
+{"id":"d0000…","name":"苏联卡组 1","mode":"official",
+ "main_nation":"苏联","ally_nation":"美国","hq_name":null,"cover_card_id":null,
+ "highlighted":false,"main_cap":null,"ally_cap":null,"ally_gold_allowed":null,
+ "total":3,"cards":[{"card_id":"7Z","count":3}],"violations":[],
+ "created_at":"2026-12-13T02:50:00Z","updated_at":"2026-12-13T02:50:00Z"}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `mode` | `official`（DIY 卡组随 M9） |
+| `hq_name` | 自定义总部占位名；`null` = 用 `GET /api/v1/meta` 里 `hq_defaults[main_nation]` |
+| `cover_card_id` | 自选封面卡；`null` = 界面按卡组序号从主国卡池取 |
+| `main_cap` / `ally_cap` / `ally_gold_allowed` | 自定义上限；`null` = 规则默认（主 39 / 盟 12 / 盟国禁金） |
+| `total` | 卡表总张数（不含总部占位） |
+| `cards` | 卡 id → 张数，按卡 id 排序 |
+| `violations` | kz-core `validate_deck` 给出的中文违规说明；空数组 = 合规 |
+
+## 端点
+
+### GET /api/v1/decks（列表）
+
+`{"total":N,"items":[DeckDto…]}`。全部**未删除**卡组；顺序与卡组库界面一致：高亮在前，其余按更新时间新→旧。不分页（卡组数量是个位数到几十）。
+
+### POST /api/v1/decks（新建）
+
+请求 `{"main_nation":"苏联","ally_nation":"美国","name":"我的第一套"}`。
+
+| 字段 | 说明 |
+|---|---|
+| `main_nation` / `ally_nation` | 必填，中文国名（词表同第一册） |
+| `name` | 可省；缺省 = 自动编号「{主国}卡组 N」（与界面新建同一规则）。给了则去掉首尾空白后不能为空 |
+
+→ `201` + DeckDto。
+`400 bad_request`：国名不认识 / 「中立」不能当主国或盟国 / 盟国与主国相同 / 名字为空。
+
+接口只校验数据不变量，**不限制主国必须是 5 大国**（界面的新建对话框有限制；规则引擎对任意两国都成立）。要不要在接口层收紧 = 待拍板。
+
+### GET /api/v1/decks/{id}（详情）
+
+→ `200` + DeckDto；不存在或已删除 = `404`。
+
+### PATCH /api/v1/decks/{id}（改名 / 高亮）
+
+请求 `{"name":"新名字","highlighted":true}`——两个字段都可省，**省了 = 不动**；一个都没给 = `400`。
+
+→ `200` + DeckDto（`updated_at` 刷新）。`400` 名字为空；`404` 不存在或已删除。
+
+### DELETE /api/v1/decks/{id}（软删）
+
+→ `204` 无正文。卡组进回收站（恢复 / 清空随第四册）；不存在或已删除 = `404`。被删卡组的名字**会被**自动编号复用（界面 / 存储 / 接口三处现状一致；回收站恢复时的撞名怎么处理随第四册，要不要改成不复用 = 待拍板）。
+
+### POST /api/v1/decks/{id}/cards（加 1 张卡）
+
+请求 `{"card_id":"…"}` → `200` + DeckDto。走 kz-store `deck_add_card`（kz-core `can_add` 把关）：
+
+- `404 not_found`：卡组或卡不存在；
+- `409 rule_rejected`：`message` = 中文原因（不属于主国/盟国/中立、同名上限 N 张、盟国金卡、不可构筑（衍生物/老兵）、主卡/盟国卡已满）。**整次不写库**。
+
+减卡 / 改张数属于编辑器（M4），本册不含。
+
+### GET /api/v1/settings（全部设置）
+
+`{"settings":{键:值,…}}`。kz-core 键表的键都在，库里没写过的给缺省值；库里多出来的键（更新版本的程序写入）原样带出。
+
+键表：`export_default` / `confirm_delete_deck` / `confirm_delete_card` / `topbar_stats` / `quickbar` / `diy_cap` / `serve_enabled` / `font_path` / `window_size` / `shortcuts`（缺省值与含义见 kz-core `settings.rs`）。
+
+### GET /api/v1/settings/{key}（单个设置）
+
+`{"key":"confirm_delete_deck","value":true}`；未知键 = `404`。
+
+### PUT /api/v1/settings/{key}（整键覆盖）
+
+请求 `{"value":false}` → `200` + `{"key":"confirm_delete_deck","value":false}`。
+值的形状由 kz-core `validate_value` 把关：不符 = `400`（`message` = 原因）；未知键 = `404`。
+
+接口只写库、不通知界面：界面是否立刻体现，取决于它什么时候读这个键。
+
+## 契约测试
+
+`crates/kz-api/tests/contract.rs` 第二册 9 例（`cargo nextest run -p kz-api` → 21/21）：新建→列表→详情、新建入参拒绝（国名 / 中立 / 盟国 = 主国 / 空名字 / 不认识的字段 / 坏 JSON，且不落库）、改名与高亮置顶、软删后 404 且名号复用、加卡过规则（同名上限 409、国家不符 409、卡不存在 404、不落库）、设置缺省值与读写校验、非 JSON 请求体 415、没接用户库 503、openapi 含新路径。
+
+## curl 实证记录（2026-12-13，KARZS_PORT=8799）
+
+环境：`cargo build -p kz-app --features serve`（调试版）；用户库指向 `%TEMP%\kz-t32-serve*` 隔离目录，**没碰真档**（真档 `user.db` 与 `backups/` 的修改时间在取证前后不变）；取证脚本只留本地。真档上跑 = `KARZS_PORT=8799 karzsland serve`。
+
+```
+[serve] 数据就绪：1745 卡 / 403 关系（官方库版本 2026-12）
+[serve] 用户库 = C:\Users\Ktu67\AppData\Local\Temp\kz-t32-serve\user.db（KARZS_USER_DIR 可改根）
+[serve] 监听 http://127.0.0.1:8799/（接口 = /api/v1/*，文档 = /swagger-ui）
+
+$ GET  /api/v1/decks                                   → 200 {"total":0,"items":[]}
+$ POST /api/v1/decks {"main_nation":"苏联","ally_nation":"美国"}
+                                                       → 201 {"id":"d…","name":"苏联卡组 1","mode":"official","main_nation":"苏联",
+                                                              "ally_nation":"美国","hq_name":null,"cover_card_id":null,"highlighted":false,
+                                                              "main_cap":null,"ally_cap":null,"ally_gold_allowed":null,"total":0,"cards":[],
+                                                              "violations":[],"created_at":"2026-12-12T19:23:30Z","updated_at":"2026-12-12T19:23:30Z"}
+$ POST /api/v1/decks {"main_nation":"英国","ally_nation":"日本","name":"英日快攻"}
+                                                       → 201 {"name":"英日快攻",…}
+$ POST /api/v1/decks {"main_nation":"苏联","ally_nation":"苏联"}
+                                                       → 400 {"error":{"code":"bad_request","message":"参数错误：ally_nation 不能与 main_nation 相同"}}
+$ POST /api/v1/decks（Content-Type: text/plain）        → 415 {"error":{"code":"unsupported_media_type",…}}
+$ curl -H "Host: evil.example.com" -X POST /api/v1/decks
+                                                       → 403 {"error":{"code":"forbidden","message":"Host 不在允许列表（127.0.0.1/localhost）"}}（GET 同）
+$ curl -X OPTIONS /api/v1/decks（Origin: https://evil.example.com，Access-Control-Request-Method: POST）
+                                                       → 405，allow: GET,HEAD,POST，无 CORS 头（跨站预检过不了）
+$ PATCH /api/v1/decks/{id} {"name":"主力"}              → 200 {"name":"主力",…}
+$ PATCH /api/v1/decks/{英日快攻} {"highlighted":true}    → 200 {"highlighted":true,…}；此后 GET /api/v1/decks 第一项 = 英日快攻
+$ PATCH /api/v1/decks/{id} {"highlited":true}           → 400 {"error":{"code":"bad_request","message":"参数错误：请求体不符合接口形状（… unknown field `highlited`, expected `name` or `highlighted` …）"}}
+$ POST /api/v1/decks/{id}/cards {"card_id":"war_production"}（连打 5 次）
+                                                       → 200 total=1 / 2 / 3 / 4；第 5 次 → 409 {"error":{"code":"rule_rejected","message":"规则拒绝：同名上限 4 张"}}
+$ POST /api/v1/decks/{英日快攻}/cards {"card_id":"war_production"}
+                                                       → 409 {"error":{"code":"rule_rejected","message":"规则拒绝：不属于主国/盟国/中立"}}
+$ POST /api/v1/decks/no_such_deck/cards                → 404 {"error":{"code":"not_found","message":"资源不存在：卡组 no_such_deck"}}
+$ POST /api/v1/decks/{id}/cards {"card_id":"no_such_card"} → 404 {"error":{"code":"not_found","message":"资源不存在：卡 no_such_card"}}
+$ GET  /api/v1/settings                                → 200 {"settings":{…10 个键，缺省值}}
+$ PUT  /api/v1/settings/confirm_delete_deck {"value":false}
+                                                       → 200 {"key":"confirm_delete_deck","value":false}
+$ PUT  /api/v1/settings/confirm_delete_deck {"value":"yes"}
+                                                       → 400 {"error":{"code":"bad_request","message":"参数错误：confirm_delete_deck 必须是 bool"}}
+$ GET|PUT /api/v1/settings/no_such_key                 → 404 {"error":{"code":"not_found","message":"资源不存在：设置键 no_such_key"}}
+$ DELETE /api/v1/decks/{id}                            → 204（无正文）；再 GET → 404；再 DELETE → 404
+$ DELETE「苏联卡组 1」后 POST 苏联/美国                   → 201 "苏联卡组 1"（名号复用）
+$ GET  /api/v1/openapi.json                            → paths 含 /api/v1/decks、/decks/{id}、/decks/{id}/cards、/settings、/settings/{key}
+请求日志（stdout）：[serve] POST /api/v1/decks → 201（1.2653ms）…
+```
+
+取证时踩到的一点：**脚本不能用 fetch 改 Host 头**（Fetch 规范里 `Host` 是禁止脚本设置的头，Node 的 fetch 会悄悄改回真实地址）——那次拿到 201 是因为假 Host 根本没发出去，不是校验失效。验证 Host 校验一律用 `curl -H`。
+

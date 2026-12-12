@@ -24,6 +24,9 @@ pub const LINE_SOFT: Color32 = Color32::from_rgb(0xE6, 0xE6, 0xE6);
 pub const ON_INK: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
 /// 卡组库高亮金条 #D4AF37（决策 #69 示意值，需求方可调）。
 pub const DECK_GOLD: Color32 = Color32::from_rgb(0xD4, 0xAF, 0x37);
+/// 警示红（浮层关闭 × 等；需求方 2026-12-13「× 换成红色」）——与彩蛋红同值、分开命名，
+/// 以后调彩蛋不连累警示色。
+pub const DANGER: Color32 = Color32::from_rgb(0xC8, 0x10, 0x2E);
 /// 卡组库彩蛋红底 #C8102E（苏联国旗红，决策 #69 示意值，需求方可调）。
 pub const DECK_EGG_RED: Color32 = Color32::from_rgb(0xC8, 0x10, 0x2E);
 
@@ -69,6 +72,10 @@ pub fn label_xs() -> FontId {
 /// 13px 粗命中数数字（样机 14px 按需求方返工压密到 13）。
 pub fn count_font() -> FontId {
     FontId::new(13.0, FontFamily::Name(MEDIUM.into()))
+}
+/// 浮层标题 20px 粗（新建卡组浮层居中标题；需求方 2026-12-13 版式）。
+pub fn overlay_title_font() -> FontId {
+    FontId::new(20.0, FontFamily::Name(MEDIUM.into()))
 }
 /// 详情面板卡名 16px 粗（样机 `.kz-detail h2`）。
 pub fn detail_name_font() -> FontId {

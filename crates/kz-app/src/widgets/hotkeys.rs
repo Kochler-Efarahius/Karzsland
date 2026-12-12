@@ -72,6 +72,7 @@ fn key_from_label(label: &str) -> Option<(Key, bool)> {
         "B" => Key::B,
         "W" => Key::W,
         "Esc" => Key::Escape,
+        "Delete" => Key::Delete,
         _ => return None,
     };
     Some((key, ctrl))
@@ -122,11 +123,14 @@ pub fn poll(ctx: &Context, table: &[Hotkey]) -> Option<Action> {
 mod tests {
     use super::*;
 
-    /// kz-core 默认表 ↔ 本转换层闭环：7 条键位（send_to_board 双键）全数还原。
+    /// kz-core 默认表 ↔ 本转换层闭环：每条键位（send_to_board 双键、delete_deck）
+    /// 全数还原。条数按 kz-core 表实算——转换层缺某条键名时会 `return None` 静默丢条
+    /// （T29 实测抓到过：Delete 没映射，按了没反应），这里不许丢。
     #[test]
     fn default_table_from_core() {
         let t = default_table();
-        assert_eq!(t.len(), 7);
+        let want: usize = kz_core::default_shortcuts().values().map(Vec::len).sum();
+        assert_eq!(t.len(), want, "kz-core 默认表有条目没转换出来");
         let has = |a: Action, key: Key, ctrl: bool| {
             t.iter()
                 .any(|h| h.action == a && h.key == key && h.ctrl == ctrl)
@@ -138,6 +142,7 @@ mod tests {
         assert!(has(Action::SendToBoard, Key::B, true));
         assert!(has(Action::NewNote, Key::W, false));
         assert!(has(Action::CloseOverlay, Key::Escape, false));
+        assert!(has(Action::DeleteDeck, Key::Delete, false));
         // id 双向可回
         for a in [
             Action::FocusSearch,
@@ -146,6 +151,7 @@ mod tests {
             Action::SendToBoard,
             Action::NewNote,
             Action::CloseOverlay,
+            Action::DeleteDeck,
         ] {
             assert_eq!(Action::from_id(a.id()), Some(a));
         }

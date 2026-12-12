@@ -1,8 +1,10 @@
 //! T06 契约测试（axum 测试客户端 = tower oneshot）：真实 1745 卡语料直打 Router，
 //! 断言响应形状 + 计数基线 + 筛选/排序/分页语义。错误体口径见模块 doc。
+//! T32 第二册（卡组 / 设置）：每个用例一份临时用户库，直打同一种 Router。
 
 use axum::{body::Body, http::Request, http::StatusCode};
 use kz_api::{load_data, router, ApiState};
+use kz_core::{Nation, Rarity};
 use serde_json::Value;
 use tower::ServiceExt;
 
@@ -222,4 +224,603 @@ fn openapi_and_swagger_served() {
             || page.starts_with(b"<"),
         "swagger 页应是 HTML"
     );
+}
+
+// ── 第二册（T32）：卡组 / 设置 ────────────────────────────────────────────
+// 每个用例一份临时用户库（%TEMP% 下），不碰真档。
+
+/// 接了用户库的状态 + 临时用户目录（用完删）。
+fn state_with_store(tag: &str) -> (ApiState, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("kz-api-test-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (st, recovered) = state()
+        .with_user_db(&dir.join("user.db"), &dir.join("backups"))
+        .expect("契约测试用户库");
+    assert!(recovered.is_none(), "全新目录不该触发坏库恢复");
+    (st, dir)
+}
+
+/// 任意方法 + 可选 Content-Type + 正文 → (状态码, JSON；无正文 = Null)。
+fn send_ct(
+    router: &axum::Router,
+    method: &str,
+    uri: &str,
+    content_type: Option<&str>,
+    body: &str,
+) -> (StatusCode, Value) {
+    let mut builder = Request::builder().method(method).uri(uri);
+    if let Some(ct) = content_type {
+        builder = builder.header("content-type", ct);
+    }
+    let req = builder.body(Body::from(body.to_owned())).expect("请求构造");
+    let res = rt().block_on(async { router.clone().oneshot(req).await.expect("oneshot") });
+    let status = res.status();
+    let bytes = rt()
+        .block_on(async { axum::body::to_bytes(res.into_body(), 32 * 1024 * 1024).await })
+        .expect("响应体读取");
+    let value = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).expect("响应 JSON 解析")
+    };
+    (status, value)
+}
+
+/// JSON 请求体（`body = None` = 无正文）。
+fn send(router: &axum::Router, method: &str, uri: &str, body: Option<&str>) -> (StatusCode, Value) {
+    let content_type = body.map(|_| "application/json");
+    send_ct(router, method, uri, content_type, body.unwrap_or(""))
+}
+
+/// 断言统一错误体：状态码 + error.code，返回 message。
+fn expect_error(status: StatusCode, code: &str, got: (StatusCode, Value), what: &str) -> String {
+    let (got_status, body) = got;
+    assert_eq!(got_status, status, "{what} → {body}");
+    assert_eq!(body["error"]["code"], code, "{what} → {body}");
+    body["error"]["message"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{what} 错误体缺 message：{body}"))
+        .to_owned()
+}
+
+/// 官方数据里第一张「国家 + 稀有度」的可构筑卡 id（数据更新不破测试）。
+fn pick(data: &kz_core::OfficialData, nation: Nation, rarity: Rarity) -> String {
+    data.cards
+        .iter()
+        .find(|c| c.nation == nation && c.rarity == rarity && c.buildable())
+        .expect("官方数据里有满足条件的卡")
+        .id
+        .clone()
+}
+
+#[test]
+fn decks_create_list_detail_roundtrip() {
+    let (st, dir) = state_with_store("roundtrip");
+    let r = router(st);
+    let create = |body: &str| -> Value {
+        let (status, deck) = send(&r, "POST", "/api/v1/decks", Some(body));
+        assert_eq!(status, StatusCode::CREATED, "{body} → {deck}");
+        deck
+    };
+
+    let first = create(r#"{"main_nation":"苏联","ally_nation":"美国"}"#);
+    assert_eq!(first["name"], "苏联卡组 1"); // 默认名自动编号
+    assert_eq!(first["mode"], "official");
+    assert_eq!(first["main_nation"], "苏联");
+    assert_eq!(first["ally_nation"], "美国");
+    assert_eq!(first["total"], 0);
+    assert_eq!(first["highlighted"], false);
+    assert_eq!(first["violations"].as_array().map(Vec::len), Some(0));
+    assert!(first["hq_name"].is_null() && first["cover_card_id"].is_null());
+    assert!(first["main_cap"].is_null() && first["ally_cap"].is_null());
+    assert!(first["created_at"].as_str().is_some_and(|s| !s.is_empty()));
+    assert_eq!(first["created_at"], first["updated_at"]);
+    assert_eq!(first["cards"].as_array().map(Vec::len), Some(0));
+
+    // 列表里唯一的项 = 详情（同一种形状，字段逐个相等）
+    let (status, list) = send(&r, "GET", "/api/v1/decks", None);
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["total"], 1);
+    let id = first["id"].as_str().expect("id");
+    let (status, detail) = send(&r, "GET", &format!("/api/v1/decks/{id}"), None);
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail, list["items"][0]);
+    assert_eq!(detail["id"], id);
+
+    // 显式命名（去掉首尾空白）；第二套默认编号接在第一套后面
+    let named = create(r#"{"main_nation":"英国","ally_nation":"日本","name":"  英日快攻  "}"#);
+    assert_eq!(named["name"], "英日快攻");
+    assert_eq!(
+        create(r#"{"main_nation":"苏联","ally_nation":"波兰"}"#)["name"],
+        "苏联卡组 2"
+    );
+    let (_, list) = send(&r, "GET", "/api/v1/decks", None);
+    assert_eq!(list["total"], 3);
+    assert_eq!(list["items"].as_array().map(Vec::len), Some(3));
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn decks_create_rejects_bad_input_without_writing() {
+    let (st, dir) = state_with_store("bad_input");
+    let r = router(st);
+    let bad = [
+        (
+            r#"{"main_nation":"火星","ally_nation":"美国"}"#,
+            "主国不认识",
+        ),
+        (
+            r#"{"main_nation":"苏联","ally_nation":"水星"}"#,
+            "盟国不认识",
+        ),
+        (
+            r#"{"main_nation":"中立","ally_nation":"美国"}"#,
+            "中立当主国",
+        ),
+        (
+            r#"{"main_nation":"苏联","ally_nation":"中立"}"#,
+            "中立当盟国",
+        ),
+        (
+            r#"{"main_nation":"苏联","ally_nation":"苏联"}"#,
+            "盟国 = 主国",
+        ),
+        (
+            r#"{"main_nation":"苏联","ally_nation":"美国","name":"   "}"#,
+            "空白名字",
+        ),
+        (
+            r#"{"main_nation":"苏联","ally_nation":"美国","nickname":"x"}"#,
+            "不认识的字段",
+        ),
+        (
+            r#"{"main_nation":"苏联","ally_nation":"美国""#,
+            "截断的 JSON",
+        ),
+        (r#"{"main_nation":1,"ally_nation":"美国"}"#, "字段类型不符"),
+        (r#"{}"#, "缺字段"),
+    ];
+    for (body, what) in bad {
+        let message = expect_error(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            send(&r, "POST", "/api/v1/decks", Some(body)),
+            what,
+        );
+        assert!(!message.is_empty(), "{what}：错误 message 为空");
+    }
+    let (_, list) = send(&r, "GET", "/api/v1/decks", None);
+    assert_eq!(list["total"], 0, "被拒的请求不该落库");
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn decks_patch_renames_and_puts_highlighted_first() {
+    let (st, dir) = state_with_store("patch");
+    let r = router(st);
+    let create = |body: &str| -> String {
+        let (status, deck) = send(&r, "POST", "/api/v1/decks", Some(body));
+        assert_eq!(status, StatusCode::CREATED, "{body} → {deck}");
+        deck["id"].as_str().expect("id").to_owned()
+    };
+    let a = create(r#"{"main_nation":"苏联","ally_nation":"美国"}"#);
+    let b = create(r#"{"main_nation":"英国","ally_nation":"日本"}"#);
+    let order = || -> Vec<String> {
+        let (status, list) = send(&r, "GET", "/api/v1/decks", None);
+        assert_eq!(status, StatusCode::OK);
+        list["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|d| d["id"].as_str().expect("id").to_owned())
+            .collect()
+    };
+
+    // 改名（去掉首尾空白）：响应与详情一致，不动高亮
+    let (status, renamed) = send(
+        &r,
+        "PATCH",
+        &format!("/api/v1/decks/{a}"),
+        Some(r#"{"name":"  主力  "}"#),
+    );
+    assert_eq!(status, StatusCode::OK, "{renamed}");
+    assert_eq!(renamed["name"], "主力");
+    assert_eq!(renamed["highlighted"], false);
+    let (_, detail) = send(&r, "GET", &format!("/api/v1/decks/{a}"), None);
+    assert_eq!(detail["name"], "主力");
+
+    // 高亮 = 置顶；取消 = 回到没高亮的一组
+    let (status, lit) = send(
+        &r,
+        "PATCH",
+        &format!("/api/v1/decks/{b}"),
+        Some(r#"{"highlighted":true}"#),
+    );
+    assert_eq!(status, StatusCode::OK, "{lit}");
+    assert_eq!(lit["highlighted"], true);
+    assert_eq!(lit["name"], "英国卡组 1"); // 没给 name = 不改名
+    assert_eq!(order(), [b.as_str(), a.as_str()]);
+    let (status, off) = send(
+        &r,
+        "PATCH",
+        &format!("/api/v1/decks/{b}"),
+        Some(r#"{"highlighted":false}"#),
+    );
+    assert_eq!(status, StatusCode::OK, "{off}");
+    assert_eq!(off["highlighted"], false);
+    assert_eq!(order().len(), 2);
+
+    // 拒绝：没给字段 / 空名字 / 类型不符 / 不认识的字段 / 不存在
+    for body in [
+        r#"{}"#,
+        r#"{"name":"  "}"#,
+        r#"{"highlighted":"yes"}"#,
+        r#"{"highlited":true}"#,
+    ] {
+        expect_error(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            send(&r, "PATCH", &format!("/api/v1/decks/{a}"), Some(body)),
+            body,
+        );
+    }
+    expect_error(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        send(
+            &r,
+            "PATCH",
+            "/api/v1/decks/nope",
+            Some(r#"{"highlighted":true}"#),
+        ),
+        "改不存在的卡组",
+    );
+    // 被拒的修改一个都没落库
+    let (_, detail) = send(&r, "GET", &format!("/api/v1/decks/{a}"), None);
+    assert_eq!(detail["name"], "主力");
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn decks_delete_is_soft_and_hides_the_row() {
+    let (st, dir) = state_with_store("delete");
+    let iron = pick(&st.data, Nation::SovietUnion, Rarity::Iron);
+    let r = router(st);
+    let (_, a) = send(
+        &r,
+        "POST",
+        "/api/v1/decks",
+        Some(r#"{"main_nation":"苏联","ally_nation":"美国"}"#),
+    );
+    let a = a["id"].as_str().expect("id").to_owned();
+
+    let (status, body) = send(&r, "DELETE", &format!("/api/v1/decks/{a}"), None);
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(body.is_null(), "204 不该带正文：{body}");
+
+    // 软删行视同不存在：详情 / 改 / 加卡 / 再删都是 404，列表里也没有
+    let gone = format!("/api/v1/decks/{a}");
+    expect_error(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        send(&r, "GET", &gone, None),
+        "详情",
+    );
+    expect_error(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        send(&r, "PATCH", &gone, Some(r#"{"highlighted":true}"#)),
+        "改名",
+    );
+    let add = format!("{{\"card_id\":\"{iron}\"}}");
+    expect_error(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        send(&r, "POST", &format!("{gone}/cards"), Some(&add)),
+        "加卡",
+    );
+    expect_error(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        send(&r, "DELETE", &gone, None),
+        "再删",
+    );
+    let (_, list) = send(&r, "GET", "/api/v1/decks", None);
+    assert_eq!(list["total"], 0);
+
+    // 软删的名号会被复用：再建同主国的卡组又是「苏联卡组 1」（界面 / 存储 / 接口三处
+    // 现状一致；回收站恢复时的撞名处理随第四册）。
+    let (status, b) = send(
+        &r,
+        "POST",
+        "/api/v1/decks",
+        Some(r#"{"main_nation":"苏联","ally_nation":"美国"}"#),
+    );
+    assert_eq!(status, StatusCode::CREATED, "{b}");
+    assert_eq!(b["name"], "苏联卡组 1");
+    assert_ne!(b["id"], a.as_str());
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn decks_add_card_goes_through_rules() {
+    let (st, dir) = state_with_store("add_card");
+    let iron = pick(&st.data, Nation::SovietUnion, Rarity::Iron);
+    let gold = pick(&st.data, Nation::SovietUnion, Rarity::Gold);
+    let british = pick(&st.data, Nation::UnitedKingdom, Rarity::Iron);
+    let r = router(st);
+    let create = |body: &str| -> String {
+        let (status, deck) = send(&r, "POST", "/api/v1/decks", Some(body));
+        assert_eq!(status, StatusCode::CREATED, "{body} → {deck}");
+        deck["id"].as_str().expect("id").to_owned()
+    };
+    let su = create(r#"{"main_nation":"苏联","ally_nation":"美国"}"#);
+    let uk = create(r#"{"main_nation":"英国","ally_nation":"日本"}"#);
+    let add = |deck: &str, card: &str| -> (StatusCode, Value) {
+        send(
+            &r,
+            "POST",
+            &format!("/api/v1/decks/{deck}/cards"),
+            Some(&format!("{{\"card_id\":\"{card}\"}}")),
+        )
+    };
+
+    // 铁卡同名上限 4：前 4 次加进去，第 5 次被拒且不落库
+    for n in 1..=4 {
+        let (status, deck) = add(&su, &iron);
+        assert_eq!(status, StatusCode::OK, "第 {n} 次加铁卡 → {deck}");
+        assert_eq!(deck["total"], n);
+        assert_eq!(deck["cards"][0]["card_id"], iron.as_str());
+        assert_eq!(deck["cards"][0]["count"], n);
+    }
+    let message = expect_error(
+        StatusCode::CONFLICT,
+        "rule_rejected",
+        add(&su, &iron),
+        "第 5 张铁卡",
+    );
+    assert!(message.contains("同名上限"), "原因应是同名上限：{message}");
+    let (_, detail) = send(&r, "GET", &format!("/api/v1/decks/{su}"), None);
+    assert_eq!(detail["total"], 4);
+
+    // 金卡同名上限 1
+    assert_eq!(add(&su, &gold).0, StatusCode::OK);
+    expect_error(
+        StatusCode::CONFLICT,
+        "rule_rejected",
+        add(&su, &gold),
+        "第 2 张金卡",
+    );
+
+    // 国家不符：苏联卡进英日卡组被拒、一张不进；英国卡进得去（拒绝是因为规则，不是端点坏了）
+    let message = expect_error(
+        StatusCode::CONFLICT,
+        "rule_rejected",
+        add(&uk, &iron),
+        "苏联卡进英日卡组",
+    );
+    assert!(
+        message.contains("不属于主国"),
+        "原因应是国家不符：{message}"
+    );
+    let (_, detail) = send(&r, "GET", &format!("/api/v1/decks/{uk}"), None);
+    assert_eq!(detail["total"], 0);
+    let (status, deck) = add(&uk, &british);
+    assert_eq!(status, StatusCode::OK, "{deck}");
+    assert_eq!(deck["total"], 1);
+
+    // 不存在的卡 / 卡组
+    expect_error(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        add(&uk, "no_such_card"),
+        "不存在的卡",
+    );
+    expect_error(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        add("no_such_deck", &iron),
+        "不存在的卡组",
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn settings_defaults_then_validated_writes() {
+    let (st, dir) = state_with_store("settings");
+    let r = router(st);
+    let (_, all) = send(&r, "GET", "/api/v1/settings", None);
+    let settings = all["settings"].as_object().expect("settings 对象");
+    // 键表的键都在，且是缺省值
+    assert_eq!(settings.len(), kz_core::settings::ALL_KEYS.len());
+    for key in kz_core::settings::ALL_KEYS {
+        assert!(settings.contains_key(*key), "缺设置键 {key}");
+    }
+    assert_eq!(settings["confirm_delete_deck"], true);
+    assert_eq!(settings["serve_enabled"], false);
+    assert_eq!(settings["diy_cap"], 0);
+    assert_eq!(settings["font_path"], Value::Null);
+    assert_eq!(settings["shortcuts"]["delete_deck"][0], "Delete");
+
+    // 读单键（缺行 = 缺省值）
+    let (status, one) = send(&r, "GET", "/api/v1/settings/confirm_delete_deck", None);
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(one["key"], "confirm_delete_deck");
+    assert_eq!(one["value"], true);
+
+    // 写单键：响应、单键读、全量读三处一致
+    let (status, put) = send(
+        &r,
+        "PUT",
+        "/api/v1/settings/confirm_delete_deck",
+        Some(r#"{"value":false}"#),
+    );
+    assert_eq!(status, StatusCode::OK, "{put}");
+    assert_eq!(put["value"], false);
+    let (_, one) = send(&r, "GET", "/api/v1/settings/confirm_delete_deck", None);
+    assert_eq!(one["value"], false);
+    let (_, all) = send(&r, "GET", "/api/v1/settings", None);
+    assert_eq!(all["settings"]["confirm_delete_deck"], false);
+    // 只动了这一个键
+    assert_eq!(all["settings"]["confirm_delete_card"], true);
+    assert_eq!(all["settings"]["diy_cap"], 0);
+    let (status, put) = send(
+        &r,
+        "PUT",
+        "/api/v1/settings/diy_cap",
+        Some(r#"{"value":3}"#),
+    );
+    assert_eq!(status, StatusCode::OK, "{put}");
+    assert_eq!(put["value"], 3);
+
+    // 拒绝：类型不符 / 越界 / 不认识的字段 / 坏 JSON / 未知键
+    for (key, body, what) in [
+        (
+            "confirm_delete_deck",
+            r#"{"value":"yes"}"#,
+            "布尔键给了字符串",
+        ),
+        ("diy_cap", r#"{"value":300}"#, "上限越界"),
+        ("shortcuts", r#"{"value":{"fly":["X"]}}"#, "未知快捷键动作"),
+        ("confirm_delete_deck", r#"{"val":false}"#, "不认识的字段"),
+        ("confirm_delete_deck", r#"{"value":"#, "坏 JSON"),
+    ] {
+        expect_error(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            send(&r, "PUT", &format!("/api/v1/settings/{key}"), Some(body)),
+            what,
+        );
+    }
+    // 未知键：读和写都是 404（路径指向的资源不存在）
+    for (method, body) in [("GET", None), ("PUT", Some(r#"{"value":1}"#))] {
+        expect_error(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            send(&r, method, "/api/v1/settings/no_such_key", body),
+            "未知键",
+        );
+    }
+    // 被拒的写入一个都没落库
+    let (_, all) = send(&r, "GET", "/api/v1/settings", None);
+    assert_eq!(all["settings"]["diy_cap"], 3);
+    assert!(all["settings"].get("no_such_key").is_none());
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn write_endpoints_reject_non_json_bodies() {
+    let (st, dir) = state_with_store("non_json");
+    let r = router(st);
+    let targets = [
+        ("POST", "/api/v1/decks"),
+        ("PATCH", "/api/v1/decks/any"),
+        ("POST", "/api/v1/decks/any/cards"),
+        ("PUT", "/api/v1/settings/diy_cap"),
+    ];
+    for (method, uri) in targets {
+        // 浏览器跨站表单能发出来的类型；以及没带 Content-Type
+        for ct in [
+            Some("text/plain"),
+            Some("application/x-www-form-urlencoded"),
+            None,
+        ] {
+            let what = format!("{method} {uri}（Content-Type = {ct:?}）");
+            let message = expect_error(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "unsupported_media_type",
+                send_ct(&r, method, uri, ct, r#"{"value":1}"#),
+                &what,
+            );
+            assert!(!message.is_empty());
+        }
+    }
+    // 一个都没写进去
+    let (_, list) = send(&r, "GET", "/api/v1/decks", None);
+    assert_eq!(list["total"], 0);
+    let (_, all) = send(&r, "GET", "/api/v1/settings", None);
+    assert_eq!(all["settings"]["diy_cap"], 0);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn second_volume_needs_user_db_but_first_does_not() {
+    let st = state();
+    let iron = pick(&st.data, Nation::SovietUnion, Rarity::Iron);
+    let r = router(st);
+    let add = format!("{{\"card_id\":\"{iron}\"}}");
+    let second = [
+        ("GET", "/api/v1/decks", None),
+        ("GET", "/api/v1/decks/any", None),
+        (
+            "POST",
+            "/api/v1/decks",
+            Some(r#"{"main_nation":"苏联","ally_nation":"美国"}"#),
+        ),
+        (
+            "PATCH",
+            "/api/v1/decks/any",
+            Some(r#"{"highlighted":true}"#),
+        ),
+        ("DELETE", "/api/v1/decks/any", None),
+        ("POST", "/api/v1/decks/any/cards", Some(add.as_str())),
+        ("GET", "/api/v1/settings", None),
+        ("GET", "/api/v1/settings/diy_cap", None),
+        ("PUT", "/api/v1/settings/diy_cap", Some(r#"{"value":1}"#)),
+    ];
+    for (method, uri, body) in second {
+        expect_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "store_unavailable",
+            send(&r, method, uri, body),
+            &format!("{method} {uri}"),
+        );
+    }
+    // 第一册端点不依赖用户库
+    let (status, body) = get(&r, "/api/v1/health");
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "ok");
+    let (status, _) = get(&r, "/api/v1/cards?limit=1");
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[test]
+fn openapi_covers_second_volume() {
+    let r = router(state());
+    let (status, doc) = get(&r, "/api/v1/openapi.json");
+    assert_eq!(status, StatusCode::OK);
+    let paths = doc["paths"].as_object().expect("paths");
+    for (path, methods) in [
+        ("/api/v1/decks", ["get", "post"].as_slice()),
+        ("/api/v1/decks/{id}", ["get", "patch", "delete"].as_slice()),
+        ("/api/v1/decks/{id}/cards", ["post"].as_slice()),
+        ("/api/v1/settings", ["get"].as_slice()),
+        ("/api/v1/settings/{key}", ["get", "put"].as_slice()),
+    ] {
+        let item = paths
+            .get(path)
+            .unwrap_or_else(|| panic!("openapi 缺路径 {path}"));
+        for method in methods {
+            assert!(item.get(*method).is_some(), "openapi 缺 {method} {path}");
+        }
+    }
+    for schema in [
+        "DeckDto",
+        "DeckCardDto",
+        "CreateDeckRequest",
+        "SettingsResponse",
+        "SettingDto",
+    ] {
+        assert!(
+            doc["components"]["schemas"].get(schema).is_some(),
+            "openapi 缺 schema {schema}"
+        );
+    }
 }

@@ -134,6 +134,25 @@ impl Store {
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(next_default_name(&names, nation))
     }
+
+    /// 加 1 张卡（T31）：kz-core `can_add` 把关——违规 = [`Error::Rule`]，整次调用不写库
+    /// （「能不能加」只认这一个出口，界面置灰与将来接口都走它）。返回卡组名供提示。
+    pub fn deck_add_card(
+        &mut self,
+        id: &str,
+        card: &kz_core::Card,
+        data: &kz_core::OfficialData,
+        now: &str,
+    ) -> Result<String> {
+        let mut deck = self
+            .deck_get(id)?
+            .ok_or_else(|| Error::NotFound(format!("卡组 {id}")))?;
+        kz_core::deck::can_add(card, &deck, data, deck.card_count(&card.id))
+            .map_err(Error::Rule)?;
+        deck.add_card(&card.id, 1);
+        self.deck_update(&deck, now)?;
+        Ok(deck.name)
+    }
 }
 
 fn cards_json(deck: &Deck) -> Result<String> {

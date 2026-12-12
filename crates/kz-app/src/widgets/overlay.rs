@@ -27,11 +27,18 @@ impl Overlay {
         }
     }
 
-    /// 开始关闭（从当前进度原路缩回）。重复调用幂等。
+    /// 开始关闭（从当前进度原路缩回）。重复调用幂等。`t_now` = 此刻的可见进度——
+    /// 调用方一般走 [`Self::begin_close`]，自己算；传时长常量进来面板会先掉到那个数再淡出。
     pub fn close(&mut self, now: f64, t_now: f32) {
         if self.closing.is_none() {
             self.closing = Some((now, t_now));
         }
+    }
+
+    /// 开始关闭：从**当前**进度原路缩回（M-06「关闭反向、更快」）。关闭入口统一走这里。
+    pub fn begin_close(&mut self, now: f64, in_dur: f32, out_dur: f32) {
+        let (t, _) = self.progress_at(now, in_dur, out_dur);
+        self.close(now, t);
     }
 
     /// 纯时间函数：当前可见进度 0→1；`done` = 关闭动画已走完（调用方可移除浮层）。

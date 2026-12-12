@@ -1764,6 +1764,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "kz-core",
+ "kz-store",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

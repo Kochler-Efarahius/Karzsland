@@ -1,10 +1,94 @@
 //! T25 验收：新建、改名、改卡表、软删后不出现在列表；默认名称「苏联卡组 1」「苏联卡组 2」。
+//! T31：加卡走规则引擎（`deck_add_card`）。
 
 mod common;
 
 use common::{deck, temp_dir};
-use kz_core::{Nation, MODE_OFFICIAL};
+use kz_core::{Card, Nation, OfficialData, Rarity, MODE_OFFICIAL};
 use kz_store::{new_deck_id, Store};
+
+/// 官方数据（规则引擎要用；路径同 kz-core 的规则矩阵测试）。
+fn load_all() -> OfficialData {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let open = |rel: &str| std::fs::File::open(root.join(rel)).expect("打开数据文件");
+    OfficialData::build(
+        kz_core::load_official_from_reader(open("官方导出_official/cards.jsonl"))
+            .expect("解析 cards"),
+        kz_core::load_relations_from_reader(open("官方导出_official/relations.jsonl"))
+            .expect("解析 relations"),
+        kz_core::load_hq_placeholders_from_reader(open("AI索引_ai-index/hqs.json"))
+            .expect("解析 hqs"),
+    )
+    .expect("构建索引")
+}
+
+/// 官方数据里第一张满足「国家 + 稀有度」的可构筑卡（数据更新不破测试）。
+fn pick(data: &OfficialData, nation: Nation, rarity: Rarity) -> &Card {
+    data.cards
+        .iter()
+        .find(|c| c.nation == nation && c.rarity == rarity && c.buildable())
+        .expect("官方数据里有满足条件的卡")
+}
+
+/// T31 验收：苏联卡能加进苏美卡组，加到同名上限后被拒且不落库；英日卡组拒（国家不符）；
+/// 不存在的卡组 NotFound。
+#[test]
+fn add_card_goes_through_rules() {
+    const NOW: &str = "2026-12-13T00:00:00Z";
+    let dir = temp_dir("add_card");
+    let mut store = Store::open(&dir.join("user.db")).unwrap();
+    let data = load_all();
+    let su = new_deck_id(); // 苏 + 美
+    let uk = new_deck_id();
+    store
+        .deck_insert(&deck(&su, "苏联卡组 1", "2026-12-12T00:00:01Z"))
+        .unwrap();
+    let mut d = deck(&uk, "英国卡组 1", "2026-12-12T00:00:02Z");
+    d.main_nation = Nation::UnitedKingdom;
+    d.ally_nation = Nation::Japan;
+    store.deck_insert(&d).unwrap();
+    let count =
+        |store: &Store, id: &str, code: &str| store.deck_get(id).unwrap().unwrap().card_count(code);
+
+    // 铁卡同名上限 4：前 4 次都加进去，第 5 次拒、卡表不变
+    let iron = pick(&data, Nation::SovietUnion, Rarity::Iron);
+    for n in 1..=4 {
+        assert_eq!(
+            store.deck_add_card(&su, iron, &data, NOW).unwrap(),
+            "苏联卡组 1"
+        );
+        assert_eq!(count(&store, &su, &iron.id), n);
+    }
+    assert!(matches!(
+        store.deck_add_card(&su, iron, &data, NOW),
+        Err(kz_store::Error::Rule(_))
+    ));
+    assert_eq!(count(&store, &su, &iron.id), 4);
+
+    // 金卡同名上限 1
+    let gold = pick(&data, Nation::SovietUnion, Rarity::Gold);
+    store.deck_add_card(&su, gold, &data, NOW).unwrap();
+    assert!(matches!(
+        store.deck_add_card(&su, gold, &data, NOW),
+        Err(kz_store::Error::Rule(_))
+    ));
+    assert_eq!(count(&store, &su, &gold.id), 1);
+
+    // 英日卡组：苏联卡不属于主国 / 盟国 / 中立 → 拒，一张都不进
+    assert!(matches!(
+        store.deck_add_card(&uk, iron, &data, NOW),
+        Err(kz_store::Error::Rule(_))
+    ));
+    assert_eq!(store.deck_get(&uk).unwrap().unwrap().total_count(), 0);
+
+    // 不存在的卡组
+    assert!(matches!(
+        store.deck_add_card("nope", iron, &data, NOW),
+        Err(kz_store::Error::NotFound(_))
+    ));
+
+    std::fs::remove_dir_all(&dir).ok();
+}
 
 #[test]
 fn default_name_sequence_and_crud() {
@@ -59,7 +143,9 @@ fn default_name_sequence_and_crud() {
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].name, "苏联卡组 2");
 
-    // 删除不存在的卡组 = NotFound；软删行的名号不复用（回收站里同名卡组恢复时防撞名）
+    // 删除不存在的卡组 = NotFound。注意：下面的断言没验到「软删名号是否复用」——被删的 d
+    // 已改名为「我的第一套」，名号复用与否都得「苏联卡组 3」。现状（T32 实测）= 只看未删除
+    // 的行、名字会被复用；要不要改成不复用待拍板。
     assert!(matches!(
         store.deck_delete(&d.id, &now),
         Err(kz_store::Error::NotFound(_))

@@ -248,6 +248,8 @@ pub struct CardsPage {
     /// 组块进入视口（与 select: 同款双门；自绘滚动后为确定性两帧收敛）。
     dev_pin_sidebar_bottom: bool,
     /// 页面间跳转请求（DIY 空态「去 DIY 编辑器」等）；main.rs 每帧取走并清空。
+    /// 「加入卡组」请求（T31）：App 层取走后打开加入浮层（卡组数据在 App，页面不自持）。
+    pub requested_join: bool,
     pub requested_page: Option<Page>,
     branch_opts: Vec<(String, String)>,
     series_opts: Vec<String>,
@@ -336,12 +338,11 @@ impl CardsPage {
     /// 否则关详情面板。
     pub fn close_overlay(&mut self, now: f64) {
         if let Some(z) = &mut self.zoom {
-            let (t, _) = z.progress_at(
+            z.begin_close(
                 now,
                 style::MOTION_FOCUS.open_dur,
                 style::MOTION_FOCUS.close_dur,
             );
-            z.close(now, t);
         } else {
             self.selected = None;
         }
@@ -858,6 +859,7 @@ impl CardsPage {
             .collect();
         let selected = self.filter.nations.clone();
         NationGrid {
+            cell_h: crate::widgets::nation_grid::CELL_H,
             rows: vec![
                 NationRow {
                     nations: nations_all[..5].to_vec(),
@@ -1702,10 +1704,7 @@ impl CardsPage {
                     .add_sized(Vec2::new(ui.available_width(), 28.0), join)
                     .clicked()
                 {
-                    self.notice = Some((
-                        crate::widgets::toast::Kind::Warn,
-                        "加入卡组——后续里程碑接入".to_owned(),
-                    ));
+                    self.requested_join = true; // App 层开加入浮层（T31）
                 }
                 // 送入白板（1px ink 描边钮；T96 返工：宽度整宽对齐「加入卡组」——需求方）。
                 let send = egui::Button::new(

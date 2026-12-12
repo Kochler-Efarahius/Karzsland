@@ -1,5 +1,5 @@
 //! 通用二次确认浮层（T29；动效 M-06 同款：遮罩淡入 + 中央小面板）。
-//! 删除卡组 / 后续各处危险操作共用；确认结果走 `confirmed` 标志由调用方取走执行。
+//! 删除卡组 / 后续各处危险操作共用；确认结果 = [`ConfirmDialog::show`] 的返回值。
 
 use egui::{Align2, FontId, Id, Pos2, Rect, Sense, Vec2};
 
@@ -15,8 +15,6 @@ pub struct ConfirmDialog {
     pub open: bool,
     overlay: Option<Overlay>,
     pub message: String,
-    /// 确认请求（调用方 take 后执行动作并 close）。
-    pub confirmed: bool,
 }
 
 impl ConfirmDialog {
@@ -32,7 +30,7 @@ impl ConfirmDialog {
     pub fn close(&mut self, now: f64) {
         if self.open {
             if let Some(o) = self.overlay.as_mut() {
-                o.close(now, style::MOTION_MID.close_dur);
+                o.begin_close(now, style::MOTION_MID.open_dur, style::MOTION_MID.close_dur);
             }
             self.open = false;
         }
@@ -100,10 +98,13 @@ impl ConfirmDialog {
                         Pos2::new(panel.center().x + 12.0, panel.bottom() - 44.0),
                         Vec2::new(bw, 28.0),
                     );
-                    if ui
-                        .interact(cancel, Id::unique("cf_no"), Sense::click())
-                        .clicked()
-                    {
+                    // 两个钮是自绘的，无障碍树里没有名字——补标签（读屏 + kittest 按
+                    // 名字找得到；坑 #36：纯 painter 文本不进树）。
+                    let no = ui.interact(cancel, Id::unique("cf_no"), Sense::click());
+                    no.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, "取消")
+                    });
+                    if no.clicked() {
                         self.close(ui.ctx().time());
                     }
                     p.rect_stroke(
@@ -119,12 +120,12 @@ impl ConfirmDialog {
                         FontId::proportional(12.0),
                         style::INK,
                     );
-                    if ui
-                        .interact(ok, Id::unique("cf_yes"), Sense::click())
-                        .clicked()
-                    {
+                    let yes = ui.interact(ok, Id::unique("cf_yes"), Sense::click());
+                    yes.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, "确认")
+                    });
+                    if yes.clicked() {
                         confirm = true;
-                        self.confirmed = true;
                         self.close(ui.ctx().time());
                     }
                     p.rect_filled(ok, 0.0, style::INK);

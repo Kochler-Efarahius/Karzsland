@@ -49,11 +49,13 @@ fn serve_or_exit() -> ! {
             .and_then(|v| v.parse().ok())
             .unwrap_or(8787);
         let data_dir = kz_app::app::data_root();
+        // 第二册（T32）起 decks / settings 端点读写用户库——与界面同一个文件。
+        let user_dir = kz_app::app::user_root();
         println!(
             "[serve] 数据 = {}（KARZS_DATA_DIR 可改）",
             data_dir.display()
         );
-        match kz_api::run_serve(&data_dir, port) {
+        match kz_api::run_serve(&data_dir, &user_dir, port) {
             Ok(()) => std::process::exit(0),
             Err(e) => {
                 eprintln!("[serve] 失败：{e}");

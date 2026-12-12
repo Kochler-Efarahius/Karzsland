@@ -14,11 +14,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use egui_kittest::{kittest::Queryable, Harness, SnapshotOptions};
+use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::{Harness, SnapshotOptions};
 use kz_app::app::{build_app_ctx, load_official, App};
 use kz_app::pages::cards::{CardMode, CardView};
 use kz_app::state::AppState;
-use kz_core::OfficialData;
+use kz_core::{Nation, OfficialData, Rarity};
 
 /// 测试侧 App 句柄：with_context_setup 构造、build_ui_state 闭包每帧取用。
 type HeldApp = Arc<Mutex<Option<App>>>;
@@ -615,4 +616,505 @@ fn decks_grid_1920() {
     goto_decks(&mut h);
     h.run();
     h.snapshot("decks_grid_1920");
+}
+
+// ===== 交互测试（T29 起）：真用户库 + 真点击 / 按键 =====
+
+/// 带临时用户库的 harness：星标 / 删除 / 加入卡组要验证落库，快照用的 store=None 走不到
+/// 写路径。步长 1/60、步数上限放大——M-11 淡入 300ms、toast 3.4s，kittest 默认
+/// 「每步 0.25s × 最多 4 步」既拍不到中间帧也 settle 不了。落点直接是卡组库页。
+/// 临时库按（进程号, 标签）定名、开库前先清上次残留；断言失败会留下目录，下次同标签
+/// 测试启动时清掉。
+fn store_harness(tag: &str, decks: &[kz_core::Deck]) -> Harness<'static, HeldApp> {
+    let db = std::env::temp_dir().join(format!("kz-app-test-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&db);
+    let mut store = kz_store::Store::open(&db).expect("打开临时用户库");
+    for d in decks {
+        store.deck_insert(d).expect("写入样例卡组");
+    }
+    let data = load_official().expect("官方数据加载失败");
+    let holder: HeldApp = Default::default();
+    let setup_holder = holder.clone();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1440.0, 824.0))
+        .with_step_dt(1.0 / 60.0)
+        .with_max_steps(2000)
+        .with_context_setup(move |ctx| {
+            let app = build_app_ctx(
+                ctx,
+                data,
+                false,
+                Some(PathBuf::from(".kittest-no-media")),
+                AppState::default(),
+                Some(store),
+            );
+            *setup_holder.lock().unwrap() = Some(app);
+        })
+        .build_ui_state(
+            |ui, app: &mut HeldApp| {
+                app.lock()
+                    .unwrap()
+                    .as_mut()
+                    .expect("with_context_setup 未构造 App")
+                    .ui(ui);
+            },
+            holder,
+        );
+    goto_decks(&mut h);
+    h
+}
+
+/// 测试内直驱 App（读）。
+fn with_app<R>(h: &Harness<'static, HeldApp>, f: impl FnOnce(&App) -> R) -> R {
+    let g = h.state().lock().unwrap();
+    f(g.as_ref().expect("app"))
+}
+
+/// 测试内直驱 App（写）。句柄是 `Arc<Mutex<_>>`，`state().lock()` 就能改，不必 `&mut h`。
+fn with_app_mut<R>(h: &Harness<'static, HeldApp>, f: impl FnOnce(&mut App) -> R) -> R {
+    let mut g = h.state().lock().unwrap();
+    f(g.as_mut().expect("app"))
+}
+
+/// 当前卡组缓存的 id 序（断言重排结果）。
+fn deck_ids(h: &Harness<'static, HeldApp>) -> Vec<String> {
+    with_app(h, |a| a.decks.iter().map(|d| d.id.clone()).collect())
+}
+
+/// 按 Delete（卡组库页：删选中的卡组）并跑到画面稳定。
+fn press_delete(h: &mut Harness<'static, HeldApp>) {
+    h.key_press(egui::Key::Delete);
+    h.run();
+}
+
+/// 卡组卡信息条内一点的像素。星标 rect 反推：条顶下 12、距卡右缘 3——高亮★
+/// （右对齐留 6px）与左起文字都盖不到。
+fn bar_pixel(h: &mut Harness<'static, HeldApp>, star: egui::Rect) -> [u8; 4] {
+    let img = h.render().expect("渲染当前帧");
+    img.get_pixel((star.max.x - 1.0) as u32, (star.max.y - 10.0) as u32)
+        .0
+}
+
+/// T29 验收 1 + 4：点星标 → 库里 highlighted 翻转 + 卡片移到前排 + M-11 整片淡入；
+/// 彩蛋卡取消高亮 → 回普通黑条（像素探针，不另存黄金图）。
+#[test]
+fn decks_star_toggle_reorders_and_fades() {
+    let mut h = store_harness("star", &deck_sample());
+    // 启动即高亮在前：d3（彩蛋）/ d1（金条）同刻，保持库里新→旧的相对序。
+    assert_eq!(deck_ids(&h), ["d3", "d1", "d6", "d5", "d4", "d2", "d0"]);
+    h.run();
+    // 普通卡 d6（测试卡组 7）点星标 → 置高亮；刚写入 = 高亮组里最新 → 最前。
+    h.get_by_label("高亮 测试卡组 7").click();
+    h.run();
+    assert_eq!(deck_ids(&h), ["d6", "d3", "d1", "d5", "d4", "d2", "d0"]);
+    assert!(with_app(&h, |a| a
+        .store
+        .as_ref()
+        .unwrap()
+        .deck_get("d6")
+        .unwrap()
+        .unwrap()
+        .highlighted));
+    // M-11：切换后 300ms 内网格整片淡入。起点拨到「下一帧时过去 216ms」拍中间帧
+    // （不透明度 0.72）——动态效果免连续帧（#48），以该确定性帧为准。
+    let clicked_at = with_app(&h, |a| a.decks_page.reorder_at).expect("点星标后未触发重排淡入");
+    with_app_mut(&h, |a| {
+        a.decks_page.reorder_at = Some(clicked_at - 0.2 + 1.0 / 60.0)
+    });
+    h.run_steps(1);
+    h.snapshot("decks_reorder_fade");
+    h.run();
+    // 信息条三态各取一张卡读探针：彩蛋 d3（测试卡组 4）= 红、金条 d1（测试卡组 2）= 金、
+    // 普通 d5（测试卡组 6）= 黑。
+    let probe = |star: egui::Rect| ((star.max.x - 1.0) as u32, (star.max.y - 10.0) as u32);
+    let egg = h.get_by_label("取消高亮 测试卡组 4").rect();
+    let gold = h.get_by_label("取消高亮 测试卡组 2").rect();
+    let plain = h.get_by_label("高亮 测试卡组 6").rect();
+    let before = h.render().expect("渲染当前帧");
+    for (name, star, want) in [
+        ("彩蛋", egg, [0xC8, 0x10, 0x2E]),
+        ("金条", gold, [0xD4, 0xAF, 0x37]),
+        ("普通", plain, [0x00, 0x00, 0x00]),
+    ] {
+        let got = before.get_pixel(probe(star).0, probe(star).1).0;
+        assert!(near(got, want), "{name}条探针 {got:?}，期望 {want:?}");
+    }
+    h.get_by_label("取消高亮 测试卡组 4").click();
+    h.run();
+    with_app(&h, |a| {
+        let store = a.store.as_ref().unwrap();
+        let d3 = store.deck_get("d3").unwrap().unwrap();
+        assert!(!d3.highlighted, "库里 highlighted 没翻回");
+        assert!(!kz_core::deck::is_soviet_flag_egg(&d3));
+    });
+    // 不再高亮 → 排到高亮组（d6、d1）之后；同秒写入并列，稳定排序按现序落位。
+    assert_eq!(deck_ids(&h), ["d6", "d1", "d3", "d5", "d4", "d2", "d0"]);
+    let egg = h.get_by_label("高亮 测试卡组 4").rect();
+    assert!(near(bar_pixel(&mut h, egg), [0x00, 0x00, 0x00]));
+    // 淡入途中再次切换：从当前不透明度接着淡入（起点不拨回开头），不闪回全透明。
+    // kittest 一帧送一个事件（移动 / 按下 / 抬起），点一下 = 3 帧。
+    h.get_by_label("高亮 测试卡组 4").click();
+    h.run_steps(3);
+    let fresh = with_app(&h, |a| a.decks_page.reorder_at).expect("点星标后未触发重排淡入");
+    with_app_mut(&h, |a| a.decks_page.reorder_at = Some(fresh + 0.15)); // 相当于已淡到一半
+    h.get_by_label("取消高亮 测试卡组 4").click();
+    h.run_steps(3);
+    let resumed = with_app(&h, |a| a.decks_page.reorder_at).unwrap();
+    assert!(
+        (resumed - (fresh + 0.15)).abs() < 1e-3,
+        "重排淡入没有接着当前不透明度：{resumed}，期望 {}",
+        fresh + 0.15
+    );
+}
+
+/// 像素探针容差（wgpu sRGB 往返可能差 1）。
+fn near(got: [u8; 4], want: [u8; 3]) -> bool {
+    got[..3].iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 2)
+}
+
+/// T29 验收 2 + 5：Delete → 确认浮层；Esc / 取消都不删；确认 → 软删（deleted_at 落值，
+/// deck_list 不再返回）+ 选中态与定位描边清干净 + toast「已删除卡组」。
+#[test]
+fn decks_delete_confirm_flow() {
+    let mut h = store_harness("delete", &deck_sample());
+    // 选中 + 定位同一套（搜索跳转后立刻删的场景）。
+    with_app_mut(&h, |a| {
+        a.decks_page.selected = Some("d2".into());
+        a.decks_page.located = Some("d2".into());
+    });
+    h.run();
+    press_delete(&mut h);
+    assert!(
+        with_app(&h, |a| a.confirm.active()),
+        "按 Delete 没弹确认浮层"
+    );
+    assert_eq!(
+        with_app(&h, |a| a.confirm.message.clone()),
+        "删除「测试卡组 3」？"
+    );
+    h.snapshot("decks_delete_confirm");
+    // Esc：关浮层、不删（M-06：点遮罩 / × / Esc 走同一套）。
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(!with_app(&h, |a| a.confirm.active()), "Esc 没关掉确认浮层");
+    assert!(with_app(&h, |a| a
+        .store
+        .as_ref()
+        .unwrap()
+        .deck_get("d2")
+        .unwrap()
+        .is_some()));
+    // 取消钮：同样不删。
+    press_delete(&mut h);
+    h.get_by_label("取消").click();
+    h.run();
+    assert!(!with_app(&h, |a| a.confirm.active()));
+    assert!(with_app(&h, |a| a
+        .store
+        .as_ref()
+        .unwrap()
+        .deck_get("d2")
+        .unwrap()
+        .is_some()));
+    // 确认钮：软删。
+    press_delete(&mut h);
+    h.get_by_label("确认").click();
+    h.step();
+    assert_eq!(
+        with_app(&h, |a| a.toast.last_text().map(str::to_owned)).as_deref(),
+        Some("已删除卡组")
+    );
+    h.run();
+    assert_eq!(deck_ids(&h), ["d3", "d1", "d6", "d5", "d4", "d0"]);
+    with_app(&h, |a| {
+        let store = a.store.as_ref().unwrap();
+        assert!(
+            store.deck_get("d2").unwrap().is_none(),
+            "deck_list / deck_get 仍返回已删卡组"
+        );
+        let deleted_at: Option<String> = store
+            .conn()
+            .query_row("SELECT deleted_at FROM decks WHERE id = 'd2'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!(deleted_at.is_some(), "行没了：应是软删（deleted_at 落值）");
+        assert!(a.decks_page.selected.is_none(), "删除后选中态没清");
+        assert!(a.decks_page.located.is_none(), "删除后定位描边没清");
+    });
+}
+
+/// T29 验收 3：设置 confirm_delete_deck = false → Delete 直接删、不弹确认；
+/// 没选中卡组时 Delete 无动作。
+#[test]
+fn decks_delete_without_confirm_setting() {
+    let mut h = store_harness("delete-direct", &deck_sample());
+    h.run();
+    press_delete(&mut h);
+    assert!(!with_app(&h, |a| a.confirm.active()));
+    assert_eq!(deck_ids(&h).len(), 7, "没选中卡组时 Delete 不该删任何卡组");
+    with_app_mut(&h, |a| {
+        a.store
+            .as_mut()
+            .unwrap()
+            .setting_set(kz_core::settings::keys::CONFIRM_DELETE_DECK, "false")
+            .unwrap();
+        a.decks_page.selected = Some("d0".into());
+    });
+    press_delete(&mut h);
+    assert!(!with_app(&h, |a| a.confirm.active()), "关了确认还弹");
+    assert_eq!(
+        with_app(&h, |a| a.toast.last_text().map(str::to_owned)).as_deref(),
+        Some("已删除卡组")
+    );
+    assert_eq!(deck_ids(&h), ["d3", "d1", "d6", "d5", "d4", "d2"]);
+}
+
+// ===== T31 从卡牌库「加入卡组」 =====
+
+/// 加入卡组测试的两套卡组：苏美（能收苏联卡）、英日（收不了）。
+fn join_sample() -> Vec<kz_core::Deck> {
+    let mk = |id: &str, name: &str, main: kz_core::Nation, ally: kz_core::Nation| kz_core::Deck {
+        id: id.into(),
+        name: name.into(),
+        mode: kz_core::MODE_OFFICIAL.into(),
+        main_nation: main,
+        ally_nation: ally,
+        hq_name: None,
+        cards: Default::default(),
+        cover_card_id: None,
+        highlighted: false,
+        main_cap: None,
+        ally_cap: None,
+        ally_gold_allowed: None,
+        created_at: "2026-12-13T00:00:00Z".into(),
+        updated_at: "2026-12-13T00:00:00Z".into(),
+    };
+    vec![
+        mk(
+            "su",
+            "苏联卡组 1",
+            Nation::SovietUnion,
+            Nation::UnitedStates,
+        ),
+        mk("uk", "英国卡组 1", Nation::UnitedKingdom, Nation::Japan),
+    ]
+}
+
+/// 一张苏联铁卡，且无关联卡、无关键词：详情面板短，「加入卡组」钮落在可视区
+/// （关联卡列表会把按钮顶出滚动区）。
+fn soviet_iron_for_join(data: &kz_core::OfficialData) -> String {
+    data.cards
+        .iter()
+        .find(|c| {
+            c.nation == Nation::SovietUnion
+                && c.rarity == Rarity::Iron
+                && c.buildable()
+                && c.from_relations.is_empty()
+                && c.to_relations.is_empty()
+                && c.keywords.is_empty()
+        })
+        .expect("官方数据里有满足条件的苏联铁卡")
+        .id
+        .clone()
+}
+
+/// T31 验收：详情面板「加入卡组」→ 浮层列出全部卡组；英日卡组置灰并显示原因；
+/// 苏联卡能加进苏美卡组（落库 + 缓存 + toast「已加入 苏联卡组 1」）；Esc 只关浮层。
+#[test]
+fn cards_join_to_deck_lists_and_greys() {
+    let mut h = store_harness("join", &join_sample());
+    let card = with_app(&h, |a| soviet_iron_for_join(&a.data));
+    with_app_mut(&h, |a| {
+        a.route.switch_to(kz_app::pages::Page::Cards, 1.0);
+        a.cards.jump_to("", &card);
+    });
+    h.run();
+    h.get_by_label("加入卡组").click();
+    h.run();
+    assert!(
+        with_app(&h, |a| a.deck_join.active()),
+        "点「加入卡组」没开浮层"
+    );
+    h.snapshot("cards_join_overlay");
+    let why = "不属于主国/盟国/中立";
+    // 英日卡组：不可点，名字里带原因；悬停出原因提示。
+    {
+        let uk = h.get_by_label_contains("英国卡组 1");
+        assert!(uk.accesskit_node().is_disabled(), "英日卡组没置灰");
+        assert!(uk.accesskit_node().label().unwrap().contains(why));
+        uk.hover();
+    }
+    // egui 悬停提示延迟 0.5s 才出现（1/60 步长 = 30 帧）。
+    h.run_steps(45);
+    // 提示框要和这一行的卡组名同一条线、在名称右侧——默认贴在指针下方会盖到下一行，
+    // 看着像「下一行加不进」（需求方 2026-12-13）。
+    let tip = h
+        .root()
+        .children_recursive()
+        .find(|n| n.value().is_some_and(|v| v.contains(why)))
+        .expect("悬停置灰卡组没出原因提示")
+        .rect();
+    let row = h.get_by_label_contains("英国卡组 1").rect();
+    assert!(
+        (tip.center().y - row.center().y).abs() <= 8.0,
+        "提示框没和卡组名在同一行：提示中线 y={}，行中线 y={}",
+        tip.center().y,
+        row.center().y
+    );
+    assert!(
+        tip.left() >= row.left() + 200.0 && tip.left() < row.right(),
+        "提示框没接在卡组名右侧：x={}",
+        tip.left()
+    );
+    // 点置灰行：不落库。
+    h.get_by_label_contains("英国卡组 1").click();
+    h.run();
+    // 苏美卡组：加 1 张。
+    assert!(with_app(&h, |a| a.deck_join.open), "点置灰行把浮层关了");
+    assert_eq!(
+        with_app(&h, |a| {
+            a.store
+                .as_ref()
+                .unwrap()
+                .deck_get("uk")
+                .unwrap()
+                .unwrap()
+                .total_count()
+        }),
+        0,
+        "点置灰行居然写库了"
+    );
+    h.get_by_label("苏联卡组 1").click();
+    h.run();
+    assert_eq!(
+        with_app(&h, |a| a.toast.last_text().map(str::to_owned)).as_deref(),
+        Some("已加入 苏联卡组 1")
+    );
+    h.run();
+    assert!(!with_app(&h, |a| a.deck_join.active()), "加入后浮层没关");
+    with_app(&h, |a| {
+        let store = a.store.as_ref().unwrap();
+        let su = store.deck_get("su").unwrap().unwrap();
+        assert_eq!(su.card_count(&card), 1, "库里没加上");
+        assert_eq!(store.deck_get("uk").unwrap().unwrap().total_count(), 0);
+        let cached = a
+            .decks
+            .iter()
+            .find(|d| d.id == "su")
+            .expect("缓存里没有苏美卡组");
+        assert_eq!(cached.card_count(&card), 1, "卡组缓存没刷新");
+    });
+    // Esc：只关浮层，不动下面的选中卡。
+    h.get_by_label("加入卡组").click();
+    h.run();
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(
+        !with_app(&h, |a| a.deck_join.active()),
+        "Esc 没关掉加入浮层"
+    );
+    assert_eq!(
+        with_app(&h, |a| a.cards.selected_id().map(str::to_owned)),
+        Some(card)
+    );
+}
+
+// ===== 浮层关闭（M-06）：从当前进度原路缩回 =====
+
+/// M-06 关闭 = 从当前进度原路缩回：Esc 后头几帧面板仍近乎全显。曾经把时长常量当进度
+/// 传给 `Overlay::close`，面板先掉到 18% / 30% 再淡出——肉眼是跳一下。
+/// 判据 = 面板内空白点比面板外（遮罩上）空白点亮多少：全显 ≈ 0.55×255 ≈ 130 以上；
+/// 掉下去后两者几乎一样（< 20）。两个浮层都居中于内容区（中心 720,412）：
+/// 新建卡组 560×340、删除确认 360×150。
+#[test]
+fn overlays_close_from_current_progress() {
+    let mut h = store_harness("close-fade", &deck_sample());
+    // 面板内点 vs 面板外同一行的空白点（卡片区下方，没别的东西）。
+    let lead = |h: &mut Harness<'static, HeldApp>, inside: (u32, u32), outside: (u32, u32)| {
+        let img = h.render().unwrap();
+        img.get_pixel(inside.0, inside.1).0[0] as i32
+            - img.get_pixel(outside.0, outside.1).0[0] as i32
+    };
+    with_app_mut(&h, |a| a.decks_page.requested_new = true);
+    h.run();
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    let new_deck = lead(&mut h, (448, 510), (300, 510));
+    assert!(
+        new_deck >= 100,
+        "新建卡组浮层关闭瞬间跳了一下：面板只比遮罩亮 {new_deck}"
+    );
+    h.run();
+    with_app_mut(&h, |a| a.decks_page.selected = Some("d2".into()));
+    h.run();
+    press_delete(&mut h);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    let confirm = lead(&mut h, (548, 412), (300, 412));
+    assert!(
+        confirm >= 100,
+        "删除确认浮层关闭瞬间跳了一下：面板只比遮罩亮 {confirm}"
+    );
+    h.run();
+    // 加入卡组浮层（560 宽；7 套卡组 → 高 96+7×32+16 = 336）：取面板底边内 8px 的空白点。
+    // 曾经把「关闭」做成立刻不画，关闭动画整段消失——面板瞬间没了。
+    with_app_mut(&h, |a| {
+        a.route.switch_to(kz_app::pages::Page::Cards, 1.0);
+        let card = soviet_iron_for_join(&a.data);
+        a.cards.jump_to("", &card);
+    });
+    h.run();
+    h.get_by_label("加入卡组").click();
+    h.run();
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    let join = lead(&mut h, (448, 572), (300, 572));
+    assert!(
+        join >= 100,
+        "加入卡组浮层关闭时面板直接没了：面板只比遮罩亮 {join}"
+    );
+}
+
+/// 新建卡组两步点选（此前只有「初始态」一张图，没人点过）+ 需求方显示缩放 1.25 下的
+/// 浮层（物理 1440×824）：点苏联（主国）→ 点波兰（盟国）→ 创建键可用 → 点创建落库；
+/// 选齐后创建键黑底白字（填黑动效的终态）；按键四边一样实（widgets/pixel.rs）。
+#[test]
+fn deck_new_pick_then_create_at_125() {
+    let mut h = store_harness("deck-new-125", &deck_sample());
+    h.set_pixels_per_point(1.25);
+    with_app_mut(&h, |a| a.decks_page.requested_new = true);
+    h.run();
+    let create = h.get_by_label("创建并进入编辑器");
+    assert!(create.accesskit_node().is_disabled(), "没选国家就能创建");
+    h.get_by_label("苏联 0").click();
+    h.run();
+    with_app(&h, |a| {
+        assert_eq!(a.deck_new.main, Some(Nation::SovietUnion));
+        assert_eq!(a.deck_new.ally, None);
+    });
+    h.get_by_label("波兰 0").click();
+    h.run();
+    with_app(&h, |a| assert_eq!(a.deck_new.ally, Some(Nation::Poland)));
+    h.snapshot("deck_new_ready_125");
+    let create = h.get_by_label("创建并进入编辑器");
+    assert!(
+        !create.accesskit_node().is_disabled(),
+        "两国选齐了创建键还不可用"
+    );
+    create.click();
+    h.run();
+    with_app(&h, |a| {
+        assert!(!a.deck_new.open, "点创建后浮层没关");
+        let list = a.store.as_ref().unwrap().deck_list().unwrap();
+        assert_eq!(list.len(), 8, "没落库");
+        let made = list
+            .iter()
+            .find(|d| d.name == "苏联卡组 1")
+            .expect("新卡组不在库里");
+        assert_eq!(
+            (made.main_nation, made.ally_nation),
+            (Nation::SovietUnion, Nation::Poland)
+        );
+    });
 }

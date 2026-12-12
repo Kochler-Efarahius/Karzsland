@@ -9,6 +9,9 @@ workspace = true
 
 [dependencies]
 kz-core = { path = "../kz-core" }
+# 第二册（T32）：decks / settings 端点读写用户库——只经 kz-store 的出口（规则与界面同一份）。
+# 方向见架构手册 §2：kz-api → {kz-core, kz-store, kz-media}。
+kz-store = { path = "../kz-store" }
 # HTTP 可选适配层（决策 #21：不是骨架；#58① 由 kz-app「serve」feature 门控引入，
 # 默认 GUI 构建不编译本 crate、零增量）。版本基线 #20：axum 0.8 / utoipa 6。
 axum = "0.8"

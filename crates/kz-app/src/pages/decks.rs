@@ -140,13 +140,14 @@ impl DecksPage {
         let tile_h = tile_w * ART_RATIO;
         let row_h = tile_h + GAP;
 
-        // M-11 重排淡入：切换星标后 300ms 内网格整片透明度渐入（动画期自请重绘）。
+        // M-11 重排淡入：切换星标后网格整片透明度渐入（时长 = 中档；动画期自请重绘）。
+        let dur = style::MOTION_MID.open_dur;
         let reorder_t = self.reorder_at.map(|t0| {
             let e = (ui.ctx().time() - t0) as f32;
-            if e < 0.3 {
+            if e < dur {
                 ui.ctx().request_repaint();
             }
-            (e / 0.3).clamp(0.0, 1.0)
+            (e / dur).clamp(0.0, 1.0)
         });
 
         let located = self.located.clone();
@@ -288,14 +289,29 @@ impl DecksPage {
                                         Pos2::new(rect.right() - 26.0, rect.bottom() - 52.0 + 2.0),
                                         Vec2::new(24.0, 20.0),
                                     );
-                                    if ui
-                                        .interact(
-                                            star_rect,
-                                            resp.id.with("star"),
-                                            egui::Sense::click(),
+                                    let star = ui.interact(
+                                        star_rect,
+                                        resp.id.with("star"),
+                                        egui::Sense::click(),
+                                    );
+                                    // 星标位自绘无文字 → 补无障碍标签（动作 + 卡组名；
+                                    // 读屏与 kittest 都按它定位，坑 #36）。
+                                    star.widget_info(|| {
+                                        egui::WidgetInfo::labeled(
+                                            egui::accesskit::Role::Button,
+                                            true,
+                                            format!(
+                                                "{} {}",
+                                                if decks[di].highlighted {
+                                                    "取消高亮"
+                                                } else {
+                                                    "高亮"
+                                                },
+                                                decks[di].name
+                                            ),
                                         )
-                                        .clicked()
-                                    {
+                                    });
+                                    if star.clicked() {
                                         let cur = decks[di].highlighted;
                                         self.highlight_request = Some((want.clone(), !cur));
                                     }

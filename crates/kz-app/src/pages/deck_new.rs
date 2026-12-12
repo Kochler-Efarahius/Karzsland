@@ -1,24 +1,30 @@
 //! 新建卡组浮层（T28，动效 M-06 / M-10；对照 = 样机 07 交互源 `F.deckNew` + 点击处理）。
 //!
+//! 版式 = 需求方 2026-12-13 返工（原「卡组 · 新建 / 标题 / 说明灰字 / 默认名称 / HQ」全去掉）：
+//! - 头部一行：左 =「官方卡组 / DIY 卡组」切换钮，中 =「新建卡组」，右 = 红色 ×（同一高度）；
+//! - 5×2 国家格：格比卡牌库侧栏的更高（组件 `cell_h` 参数——需求方「按键高度太小了」）；
+//! - 底部一行：左 =「选择主国 / 选择盟国」提示，右 =「取消」+「创建并进入编辑器」；
+//! - 两国选齐后创建键自上而下填成黑底白字（首页页底按键同款动效，微档）。
+//!
 //! 交互口径按交互源 JS（2026-12-12 实读；产品文档 34「点主国无反应」与源不符，
 //! 按坑 #30 以交互源为准——再点主国 = 清空两国重选，即需求方「可更换主国」路径）：
 //! - 主国只能从 5 大国选；未选主国时盟国格（小国行）锁定灰淡，选定后解锁（M-10）；
 //! - 未选主国点大国 = 设主国；已选主国再点主国 = 清空两国（可换主国）；点其他国 = 盟国切换；
-//! - 底部默认名称 = [`kz_core::deck::next_default_name`]（现名序自动 +1，product-spec 35）、
-//!   总部名 = `data.hq_defaults` 国家映射；两国齐 → 「创建并进入编辑器」可用；
 //! - 「官方卡组」切换钮先在（DIY 模式 M9 启用）。
 //! - 创建动作本身由 app.rs 执行（写库 + 缓存刷新 + toast）；M4 前编辑器未实装，
 //!   创建后回卡组库提示（T28 任务卡口径）。
+//! - 所有描边矩形先对齐物理像素（widgets/pixel.rs：1.25 缩放下上下边不再发虚）。
 
 use std::collections::BTreeSet;
 
-use egui::{Align2, FontId, Id, Pos2, Rect, Sense, Vec2};
+use egui::{pos2, vec2, Align2, FontId, Id, Pos2, Rect, Sense, Stroke, Vec2};
 
-use kz_core::{deck::next_default_name, Nation, OfficialData};
+use kz_core::Nation;
 
 use crate::style;
 use crate::widgets::nation_grid::{NationGrid, NationRow};
 use crate::widgets::overlay::Overlay;
+use crate::widgets::{invert_mask, pixel};
 
 /// 主国候选（样机 MZ.MAJORS 实值序 = 卡牌库左栏第一行同源）。
 pub const MAJORS: [Nation; 5] = [
@@ -37,9 +43,20 @@ pub const MINORS: [Nation; 5] = [
     Nation::Anzac,
 ];
 
-/// 面板尺寸（样机 .kz-dn 观感：窄长面板；宽 560 高 420 手排不弯折）。
-const PANEL_W: f32 = 560.0;
-const PANEL_H: f32 = 340.0;
+/// 面板尺寸 / 内边距（需求方 2026-12-13「面板比较小，等比例放大」：宽 560 → 700）。
+const PANEL_W: f32 = 700.0;
+const PANEL_H: f32 = 420.0;
+const PAD: f32 = 20.0;
+/// 头部一行的中线（距面板顶）/ 切换钮宽 / 各键高度。
+const HEAD_CY: f32 = 36.0;
+const MODE_W: f32 = 108.0;
+const BTN_H: f32 = 40.0;
+/// 国家格起始（距面板顶）/ 格高（卡牌库侧栏是 50——需求方「按键高度太小了」）。
+const GRID_TOP: f32 = 68.0;
+const CELL_H: f32 = 80.0;
+/// 底部两个键的宽。
+const CANCEL_W: f32 = 104.0;
+const CREATE_W: f32 = 200.0;
 
 /// 新建卡组浮层状态（App 持有；内存态不落盘）。
 #[derive(Default)]
@@ -67,11 +84,13 @@ impl DeckNewPage {
         self.overlay.is_some()
     }
 
-    /// 关闭（Esc / × / 遮罩同链；原路缩回）。
+    /// 关闭（Esc / × / 遮罩 / 取消 / 创建同链）：从当前进度原路缩回（M-06），并立即
+    /// 停收点击——关闭动画那 0.18s 里再点「创建」会建出第二套同名卡组。
     pub fn close(&mut self, now: f64) {
         if self.open {
+            self.open = false;
             if let Some(o) = self.overlay.as_mut() {
-                o.close(now, style::MOTION_MID.open_dur);
+                o.begin_close(now, style::MOTION_MID.open_dur, style::MOTION_MID.close_dur);
             }
         }
     }
@@ -80,10 +99,8 @@ impl DeckNewPage {
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
-        data: &OfficialData,
         media: &mut kz_media::CardMedia,
         icon_dir: &std::path::Path,
-        existing_names: &[String],
     ) -> Option<(Nation, Nation)> {
         let ov = self.overlay.as_ref()?;
         let (t, done) = ov.progress(
@@ -98,24 +115,27 @@ impl DeckNewPage {
             self.ally = None;
             return None;
         }
-        if !self.open {
-            return None; // 关闭中不接收交互
-        }
+        // 关闭动画中照画、不收点击（点创建后的 0.18s 里再点会建出第二套同名卡组）。
+        let live = self.open;
 
-        // 遮罩（点击关闭）；面板位 = 居中 − M-06 上移量。
+        // 遮罩（点击关闭）；面板位 = 居中 − M-06 上移量，四边对齐物理像素。
         if Overlay::mask(ui, t) {
             self.close(ui.ctx().time());
             return None;
         }
         let avail = ui.max_rect();
-        let dy = Overlay::rise_offset(t);
-        let panel = Rect::from_center_size(
-            Pos2::new(avail.center().x, avail.center().y + dy),
-            Vec2::new(PANEL_W, PANEL_H),
+        let ppp = ui.ctx().pixels_per_point();
+        let panel = pixel::snap_rect(
+            Rect::from_center_size(
+                Pos2::new(avail.center().x, avail.center().y + Overlay::rise_offset(t)),
+                Vec2::new(PANEL_W, PANEL_H),
+            ),
+            ppp,
         );
         let alpha = t.clamp(0.0, 1.0);
 
-        let mut create = None;
+        let mut create = false;
+        let mut close = false;
         let mut pick: Option<Nation> = None;
         egui::Area::new(Id::unique("deck_new_panel"))
             .order(egui::Order::Foreground)
@@ -129,86 +149,65 @@ impl DeckNewPage {
                     p.rect_stroke(
                         panel,
                         0.0,
-                        egui::Stroke::new(1.0, style::INK),
+                        Stroke::new(1.0, style::INK),
                         egui::StrokeKind::Inside,
                     );
 
-                    // ── 头部：eyebrow / 标题 / 说明 / 「官方卡组」钮 / × ──
-                    let pad = 16.0;
-                    p.text(
-                        Pos2::new(panel.left() + pad, panel.top() + 22.0),
-                        Align2::LEFT_CENTER,
-                        "卡组 · 新建",
-                        FontId::proportional(11.0),
-                        style::DIM,
+                    // ── 头部：切换钮 / 标题 / ×，同一条中线 ──
+                    let head_cy = panel.top() + HEAD_CY;
+                    let mode_rect = pixel::snap_rect(
+                        Rect::from_center_size(
+                            Pos2::new(panel.left() + PAD + MODE_W * 0.5, head_cy),
+                            Vec2::new(MODE_W, BTN_H),
+                        ),
+                        ppp,
                     );
-                    p.text(
-                        Pos2::new(panel.left() + pad, panel.top() + 44.0),
-                        Align2::LEFT_CENTER,
-                        "新建卡组 · 选择主国与盟国",
-                        FontId::proportional(16.0),
-                        style::INK,
-                    );
-                    p.text(
-                        Pos2::new(panel.left() + pad, panel.top() + 66.0),
-                        Align2::LEFT_CENTER,
-                        "先点一个国家作主国，再点一国即作盟国。小国不能作主国。",
-                        FontId::proportional(10.5),
-                        style::DIM,
-                    );
-                    // 「官方卡组」切换钮（DIY M9 前 only 读）。
-                    let mode_rect = Rect::from_min_size(
-                        Pos2::new(panel.right() - pad - 84.0, panel.top() + 14.0),
-                        Vec2::new(84.0, 22.0),
-                    );
-                    let mode = ui
-                        .interact(mode_rect, Id::unique("dn_mode"), Sense::click())
-                        .clone();
-                    p.rect_stroke(
-                        mode_rect,
-                        0.0,
-                        egui::Stroke::new(1.0, style::LINE),
-                        egui::StrokeKind::Inside,
-                    );
-                    p.text(
-                        mode_rect.center(),
-                        Align2::CENTER_CENTER,
-                        if self.mode_official {
-                            "官方卡组"
-                        } else {
-                            "DIY 卡组"
-                        },
-                        FontId::proportional(11.0),
-                        style::INK,
-                    );
-                    if mode.clicked() {
+                    if live
+                        && outline_button(
+                            ui,
+                            mode_rect,
+                            Id::unique("dn_mode"),
+                            if self.mode_official {
+                                "官方卡组"
+                            } else {
+                                "DIY 卡组"
+                            },
+                        )
+                    {
                         self.mode_official = !self.mode_official; // DIY M9 前仅占位切换
                     }
-                    // ×（右上角，遮罩外最后一个元素，点击关闭）。
-                    let x_rect = Rect::from_center_size(
-                        Pos2::new(panel.right() - pad, panel.top() + 44.0),
-                        Vec2::splat(24.0),
+                    p.text(
+                        Pos2::new(panel.center().x, head_cy),
+                        Align2::CENTER_CENTER,
+                        "新建卡组",
+                        style::overlay_title_font(),
+                        style::INK,
                     );
-                    if ui
-                        .interact(x_rect, Id::unique("dn_close"), Sense::click())
-                        .clicked()
-                    {
-                        self.close(ui.ctx().time());
-                    }
+                    let x_rect = pixel::snap_rect(
+                        Rect::from_center_size(
+                            Pos2::new(panel.right() - PAD - BTN_H * 0.5, head_cy),
+                            Vec2::splat(BTN_H),
+                        ),
+                        ppp,
+                    );
+                    let x = ui.interact(x_rect, Id::unique("dn_close"), Sense::click());
+                    x.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, "关闭")
+                    });
+                    close = live && x.clicked();
                     p.text(
                         x_rect.center(),
                         Align2::CENTER_CENTER,
                         "×",
-                        FontId::proportional(16.0),
-                        style::INK,
+                        FontId::proportional(22.0),
+                        style::DANGER,
                     );
 
                     // ── 5×2 国家格（第一行大国 = 主国候选；第二行小国 = 盟国候选）──
-                    let grid_top = panel.top() + 84.0;
                     let mut child =
                         ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(
-                            Pos2::new(panel.left() + pad, grid_top),
-                            Vec2::new(PANEL_W - pad * 2.0, 210.0),
+                            Pos2::new(panel.left() + PAD, panel.top() + GRID_TOP),
+                            Vec2::new(PANEL_W - PAD * 2.0, CELL_H * 2.0 + 8.0),
                         )));
                     {
                         let selected: BTreeSet<Nation> =
@@ -239,114 +238,50 @@ impl DeckNewPage {
                                     None
                                 }
                             },
+                            cell_h: CELL_H,
                         };
                         grid.show(&mut child, media, icon_dir, &mut |n| pick = Some(n));
                     }
 
-                    // ── 底部：默认名称 / HQ / 提示 + 取消 / 创建 ──
-                    let foot = panel.bottom() - 62.0;
-                    let (name, hq, hint) = match self.main {
-                        None => ("先选主国".to_owned(), "—".to_owned(), "请选择主国"),
-                        Some(m) => {
-                            let name = next_default_name(existing_names, m);
-                            let hq = data
-                                .hq_defaults
-                                .get(&m)
-                                .cloned()
-                                .unwrap_or_else(|| "—".to_owned());
-                            let hint = if self.ally.is_none() {
-                                "请选择盟国"
-                            } else {
-                                ""
-                            };
-                            (name, hq, hint)
-                        }
+                    // ── 底部一行：提示（左）/ 取消 / 创建（右）──
+                    let foot_cy = panel.bottom() - PAD - BTN_H * 0.5;
+                    let ready = self.main.is_some() && self.ally.is_some();
+                    let hint = match self.main {
+                        None => "选择主国",
+                        Some(_) if self.ally.is_none() => "选择盟国",
+                        Some(_) => "",
                     };
                     p.text(
-                        Pos2::new(panel.left() + pad, foot + 10.0),
+                        Pos2::new(panel.left() + PAD, foot_cy),
                         Align2::LEFT_CENTER,
-                        format!("默认名称 {name}"),
-                        FontId::proportional(11.5),
-                        style::INK,
+                        hint,
+                        style::label(),
+                        style::DIM,
                     );
-                    p.text(
-                        Pos2::new(panel.left() + pad + 190.0, foot + 10.0),
-                        Align2::LEFT_CENTER,
-                        format!("HQ {hq}"),
-                        FontId::proportional(11.5),
-                        style::INK,
+                    let create_rect = pixel::snap_rect(
+                        Rect::from_min_size(
+                            Pos2::new(panel.right() - PAD - CREATE_W, foot_cy - BTN_H * 0.5),
+                            Vec2::new(CREATE_W, BTN_H),
+                        ),
+                        ppp,
                     );
-                    if !hint.is_empty() {
-                        p.text(
-                            Pos2::new(panel.left() + pad + 340.0, foot + 10.0),
-                            Align2::LEFT_CENTER,
-                            hint,
-                            FontId::proportional(11.0),
-                            style::DIM,
-                        );
+                    let cancel_rect = pixel::snap_rect(
+                        Rect::from_min_size(
+                            Pos2::new(create_rect.left() - 12.0 - CANCEL_W, create_rect.top()),
+                            Vec2::new(CANCEL_W, BTN_H),
+                        ),
+                        ppp,
+                    );
+                    if live && outline_button(ui, cancel_rect, Id::unique("dn_cancel"), "取消") {
+                        close = true;
                     }
-                    // 取消（描边钮）/ 创建并进入编辑器（黑底主钮；两国齐才可用）。
-                    let ready = self.main.is_some() && self.ally.is_some();
-                    let cancel = Rect::from_min_size(
-                        Pos2::new(panel.right() - pad - 220.0, foot + 24.0),
-                        Vec2::new(100.0, 28.0),
-                    );
-                    let ok = Rect::from_min_size(
-                        Pos2::new(panel.right() - pad - 112.0, foot + 24.0),
-                        Vec2::new(112.0, 28.0),
-                    );
-                    if ui
-                        .interact(cancel, Id::unique("dn_cancel"), Sense::click())
-                        .clicked()
-                    {
-                        self.close(ui.ctx().time());
-                    }
-                    p.rect_stroke(
-                        cancel,
-                        0.0,
-                        egui::Stroke::new(1.0, style::INK),
-                        egui::StrokeKind::Inside,
-                    );
-                    p.text(
-                        cancel.center(),
-                        Align2::CENTER_CENTER,
-                        "取消",
-                        FontId::proportional(12.0),
-                        style::INK,
-                    );
-                    if ready {
-                        if ui
-                            .interact(ok, Id::unique("dn_create"), Sense::click())
-                            .clicked()
-                        {
-                            create = Some((self.main.unwrap(), self.ally.unwrap()));
-                        }
-                        p.rect_filled(ok, 0.0, style::INK);
-                        p.text(
-                            ok.center(),
-                            Align2::CENTER_CENTER,
-                            "创建并进入编辑器",
-                            FontId::proportional(11.0),
-                            style::ON_INK,
-                        );
-                    } else {
-                        p.rect_stroke(
-                            ok,
-                            0.0,
-                            egui::Stroke::new(1.0, style::LINE),
-                            egui::StrokeKind::Inside,
-                        );
-                        p.text(
-                            ok.center(),
-                            Align2::CENTER_CENTER,
-                            "创建并进入编辑器",
-                            FontId::proportional(11.0),
-                            style::DIM,
-                        );
-                    }
+                    create = live && create_button(ui, create_rect, ready);
                 });
             });
 
+        if !live {
+            return None;
+        }
         // 国家格点选（交互源口径；组件回调送出，面板作用域外处理防借用叠加）。
         if let Some(n) = pick {
             if MAJORS.contains(&n) {
@@ -367,6 +302,81 @@ impl DeckNewPage {
                 self.ally = if self.ally == Some(n) { None } else { Some(n) };
             }
         }
-        create
+        if close {
+            self.close(ui.ctx().time());
+        }
+        if create {
+            self.main.zip(self.ally)
+        } else {
+            None
+        }
     }
+}
+
+/// 描边键（切换 / 取消共用）：1px ink 框 + 黑字，悬停淡灰底；返回是否点击。
+fn outline_button(ui: &mut egui::Ui, rect: Rect, id: Id, label: &str) -> bool {
+    let resp = ui.interact(rect, id, Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, label));
+    let p = ui.painter();
+    if resp.hovered() {
+        p.rect_filled(rect, 0.0, style::SURFACE2);
+    }
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0, style::INK),
+        egui::StrokeKind::Inside,
+    );
+    p.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        style::label(),
+        style::INK,
+    );
+    resp.clicked()
+}
+
+/// 创建键：两国齐 = 黑底白字自上而下填满（首页页底按键同款动效，微档），可点；
+/// 没齐 = 淡框灰字，不可点。返回是否点击。
+fn create_button(ui: &mut egui::Ui, rect: Rect, ready: bool) -> bool {
+    let resp = ui.interact(rect, Id::unique("dn_create"), Sense::click());
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::accesskit::Role::Button, ready, "创建并进入编辑器")
+    });
+    let v = invert_mask::mask_progress(ui.ctx(), Id::unique("dn_create_fill"), ready);
+    let fill = Rect::from_min_size(rect.left_top(), vec2(rect.width(), rect.height() * v));
+    let label = "创建并进入编辑器";
+    let font = style::label();
+    let p = ui.painter();
+    // 没填到的下半截：淡框灰字。
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0, style::LINE),
+        egui::StrokeKind::Inside,
+    );
+    p.with_clip_rect(Rect::from_min_max(
+        pos2(rect.left(), fill.bottom()),
+        rect.right_bottom(),
+    ))
+    .text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        font.clone(),
+        style::DIM,
+    );
+    // 填到的上半截：黑底白字。
+    if v > 0.0 {
+        p.rect_filled(fill, 0.0, style::INK);
+        p.with_clip_rect(fill).text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            label,
+            font,
+            style::ON_INK,
+        );
+    }
+    ready && resp.clicked()
 }
