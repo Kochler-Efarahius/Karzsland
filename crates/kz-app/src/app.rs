@@ -210,6 +210,10 @@ pub struct App {
     pub decks: Vec<kz_core::Deck>,
     /// 卡组库页（T27）。
     pub decks_page: pages::decks::DecksPage,
+    /// 新建卡组浮层（T28；内存态不落盘）。
+    pub deck_new: pages::deck_new::DeckNewPage,
+    /// 通用二次确认浮层（T29：删除卡组等危险操作共用）。
+    pub confirm: widgets::confirm::ConfirmDialog,
     /// T26 坏库自愈提示（决策 #22）：sw 宿主启动时赋值，首帧转 toast 后置 None。
     pub startup_recovery: Option<String>,
 }
@@ -328,6 +332,8 @@ pub fn build_app_ctx(
         dev_shot_frame: 0,
         window_hwnd: None,
         decks_page: pages::decks::DecksPage::default(),
+        deck_new: pages::deck_new::DeckNewPage::default(),
+        confirm: widgets::confirm::ConfirmDialog::default(),
         decks,
         store,
         startup_recovery: None,
@@ -644,8 +650,7 @@ impl App {
                     self.route.switch_to(pages::Page::Settings, ctx.time());
                 }
                 Some(widgets::hotkeys::Action::NewDeck) => {
-                    self.toast
-                        .show(&ctx, widgets::toast::Kind::Warn, "新建卡组——后续里程碑接入");
+                    self.open_deck_new(&ctx);
                 }
                 Some(widgets::hotkeys::Action::SendToBoard) => {
                     self.toast
@@ -654,6 +659,37 @@ impl App {
                 Some(widgets::hotkeys::Action::NewNote) => {
                     self.toast
                         .show(&ctx, widgets::toast::Kind::Warn, "新建便签——后续里程碑接入");
+                }
+                Some(widgets::hotkeys::Action::DeleteDeck)
+                    if self.route.current == pages::Page::Decks =>
+                {
+                    // T29：删除选中的卡组；confirm_delete_deck 设置（默认 true）决定是否二次确认。
+                    let confirm_first = self
+                        .store
+                        .as_ref()
+                        .and_then(|s| {
+                            s.setting_get_typed::<bool>(
+                                kz_core::settings::keys::CONFIRM_DELETE_DECK,
+                            )
+                            .ok()
+                        })
+                        .unwrap_or(true);
+                    let selected = self.decks_page.selected.clone().and_then(|id| {
+                        self.decks
+                            .iter()
+                            .find(|d| d.id == id)
+                            .map(|d| d.name.clone())
+                    });
+                    if let Some(name) = selected {
+                        if confirm_first {
+                            self.confirm.ask(ctx.time(), format!("删除「{name}」？"));
+                        } else {
+                            self.delete_selected_deck(&ctx);
+                        }
+                    }
+                }
+                Some(widgets::hotkeys::Action::CloseOverlay) if self.deck_new.active() => {
+                    self.deck_new.close(ctx.time());
                 }
                 Some(widgets::hotkeys::Action::CloseOverlay)
                     if self.route.current == pages::Page::Cards =>
@@ -701,11 +737,24 @@ impl App {
             } else if self.route.current == pages::Page::Decks {
                 self.decks_page
                     .show(ui, &self.decks, &self.data, &mut self.media);
-                // 虚线新建卡点击 → T28 新建浮层（未到前 toast 占位，与快捷键 N 同文案）。
+                // 星标切换（T29）：写库 + 高亮优先重排 + M-11 重排淡入。
+                if let Some((id, on)) = self.decks_page.highlight_request.take() {
+                    if let Some(store) = self.store.as_mut() {
+                        if let Ok(Some(mut d)) = store.deck_get(&id) {
+                            d.highlighted = on;
+                            let _ = store.deck_update(&d, &kz_store::now_iso());
+                        }
+                    }
+                    self.refresh_decks();
+                    self.decks_page.reorder_at = Some(ctx.time());
+                }
+                // 虚线新建卡点击：双筛 → 跳过浮层直接按筛选值建；否则开浮层（T28）。
+                if let Some((m, a)) = self.decks_page.direct_create.take() {
+                    self.create_deck(&ctx, m, a);
+                }
                 if self.decks_page.requested_new {
                     self.decks_page.requested_new = false;
-                    self.toast
-                        .show(&ctx, widgets::toast::Kind::Warn, "新建卡组——后续里程碑接入");
+                    self.open_deck_new(&ctx);
                 }
             } else if self.route.current == pages::Page::Home {
                 // T22-②③：一二三屏+页底（hero M-19 + 轮播 + 今日一卡 + 页底三列）。
@@ -723,6 +772,10 @@ impl App {
                 // 点中图/功能列 → 跳页（同 cards.rs requested_page 通道）。
                 if let Some(p) = self.home.requested_page.take() {
                     self.route.switch_to(p, ctx.time());
+                }
+                // 功能列「新建卡组」（T28 三入口之三）→ 打开新建浮层。
+                if std::mem::take(&mut self.home.requested_new_deck) {
+                    self.open_deck_new(&ctx);
                 }
                 // 点今日一卡 = 「查看」（product-spec 9）：跳卡牌库并选中（加入卡组/
                 // 送入白板随 M3/M7 接入）。
@@ -742,8 +795,121 @@ impl App {
             self.route.show_placeholder(ui);
         }
 
+        // 新建卡组浮层（T28）：画在页面内容之上（不随 M-01 淡入透明）；
+        // 「创建并进入编辑器」→ 关浮层 + 写库（M4 前编辑器未实装，回卡组库提示）。
+        if self.deck_new.active() {
+            let names: Vec<String> = self.decks.iter().map(|d| d.name.clone()).collect();
+            if let Some((m, a)) =
+                self.deck_new
+                    .show(ui, &self.data, &mut self.media, &self.icon_dir, &names)
+            {
+                self.deck_new.close(ctx.time());
+                self.create_deck(&ctx, m, a);
+            }
+        }
+
+        // 二次确认浮层（T29）：置顶；确认 → 执行待删动作。
+        if self.confirm.active() && self.confirm.show(ui) {
+            self.delete_selected_deck(&ctx);
+        }
+
         // 状态提示画在页面之上（M-03）。
         self.toast.draw(&ctx);
+    }
+
+    /// 从库刷新卡组缓存：高亮在前（T29 排序口径），其余按更新时间新→旧。
+    fn refresh_decks(&mut self) {
+        if let Some(store) = self.store.as_ref() {
+            if let Ok(mut list) = store.deck_list() {
+                list.sort_by(|a, b| {
+                    b.highlighted
+                        .cmp(&a.highlighted)
+                        .then_with(|| b.updated_at.cmp(&a.updated_at))
+                });
+                self.decks = list;
+            }
+        }
+    }
+
+    /// 删除当前选中的卡组（软删；T29。星标请求与确认浮层共用出口）。
+    fn delete_selected_deck(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.decks_page.selected.clone() else {
+            return;
+        };
+        let Some(store) = self.store.as_mut() else {
+            self.toast
+                .show(ctx, widgets::toast::Kind::Warn, "用户库未打开，无法删除");
+            return;
+        };
+        match store.deck_delete(&id, &kz_store::now_iso()) {
+            Ok(()) => {
+                self.refresh_decks();
+                self.decks_page.selected = None;
+                self.toast
+                    .show(ctx, widgets::toast::Kind::Success, "已删除卡组");
+            }
+            Err(e) => self
+                .toast
+                .show(ctx, widgets::toast::Kind::Error, format!("删除失败：{e}")),
+        }
+    }
+
+    /// 新建卡组入口统一走这里（虚线卡 / 快捷键 N / 首页功能列，T28 三入口）：
+    /// 双筛 → 直接按筛选主盟国建（跳过浮层）；只筛主国 → 浮层预选主国（可换）；
+    /// 无筛选 → 空浮层两步点选（需求方 2026-12-12 指令）。
+    fn open_deck_new(&mut self, ctx: &egui::Context) {
+        let f_main = self.decks_page.filter_main;
+        let f_ally = self.decks_page.filter_ally;
+        if let (Some(m), Some(a)) = (f_main, f_ally) {
+            self.create_deck(ctx, m, a);
+        } else {
+            self.deck_new.open_with(ctx.time(), f_main, f_ally);
+        }
+    }
+
+    /// 创建卡组：写库 + 缓存刷新 + toast（默认名序号自动 +1 = product-spec 35；
+    /// M4 前编辑器未实装，创建后停留卡组库并提示——T28 任务卡口径）。
+    fn create_deck(&mut self, ctx: &egui::Context, main: kz_core::Nation, ally: kz_core::Nation) {
+        let Some(store) = self.store.as_mut() else {
+            self.toast.show(
+                ctx,
+                widgets::toast::Kind::Warn,
+                "用户库未打开，无法创建卡组",
+            );
+            return;
+        };
+        let names: Vec<String> = self.decks.iter().map(|d| d.name.clone()).collect();
+        let deck = kz_core::Deck {
+            id: kz_store::new_deck_id(),
+            name: kz_core::deck::next_default_name(&names, main),
+            mode: kz_core::MODE_OFFICIAL.into(),
+            main_nation: main,
+            ally_nation: ally,
+            hq_name: None,
+            cards: Default::default(),
+            cover_card_id: None,
+            highlighted: false,
+            main_cap: None,
+            ally_cap: None,
+            ally_gold_allowed: None,
+            created_at: kz_store::now_iso(),
+            updated_at: kz_store::now_iso(),
+        };
+        match store.deck_insert(&deck) {
+            Ok(()) => {
+                if let Ok(list) = store.deck_list() {
+                    self.decks = list;
+                }
+                self.toast.show(
+                    ctx,
+                    widgets::toast::Kind::Success,
+                    format!("已创建 {}（编辑器随 M4 开放）", deck.name),
+                );
+            }
+            Err(e) => self
+                .toast
+                .show(ctx, widgets::toast::Kind::Error, format!("创建失败：{e}")),
+        }
     }
 
     /// 退出落盘（T22-①，决策 #56⑤：上次退出页 / 各页最后位置 / 动态列对象名）。

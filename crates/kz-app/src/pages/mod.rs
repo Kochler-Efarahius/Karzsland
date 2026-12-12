@@ -2,6 +2,7 @@
 //! main.rs 只做启动与顶层布局；新增页面改这里，不动外壳。
 
 pub mod cards;
+pub mod deck_new;
 pub mod decks;
 pub mod home;
 

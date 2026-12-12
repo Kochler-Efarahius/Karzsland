@@ -3,6 +3,7 @@
 pub mod anim;
 #[cfg(debug_assertions)]
 pub mod anim_lab;
+pub mod confirm;
 pub mod hotkeys;
 pub mod invert_mask;
 pub mod nation_grid;

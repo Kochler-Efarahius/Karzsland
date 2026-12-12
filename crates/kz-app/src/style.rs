@@ -22,6 +22,10 @@ pub const LINE: Color32 = Color32::from_rgb(0xCF, 0xCF, 0xCF);
 pub const LINE_SOFT: Color32 = Color32::from_rgb(0xE6, 0xE6, 0xE6);
 /// `--on-accent` #FFFFFF——黑底上的文字。
 pub const ON_INK: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
+/// 卡组库高亮金条 #D4AF37（决策 #69 示意值，需求方可调）。
+pub const DECK_GOLD: Color32 = Color32::from_rgb(0xD4, 0xAF, 0x37);
+/// 卡组库彩蛋红底 #C8102E（苏联国旗红，决策 #69 示意值，需求方可调）。
+pub const DECK_EGG_RED: Color32 = Color32::from_rgb(0xC8, 0x10, 0x2E);
 
 /// Medium 子集字族名（known-pitfalls #3：加粗走独立字族）。
 pub const MEDIUM: &str = "medium";

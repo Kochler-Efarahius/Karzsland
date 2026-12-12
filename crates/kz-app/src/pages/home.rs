@@ -223,6 +223,8 @@ pub struct HomePage {
     switch_dir: f32,
     /// 点中图 → 跳页请求（app.rs 取走 switch_to；cards.rs requested_page 同款通道）。
     pub requested_page: Option<Page>,
+    /// 功能列「新建卡组」点击（T28 三入口之三；app.rs 取走后开新建浮层）。
+    pub requested_new_deck: bool,
     /// 点今日一卡 → 「查看」请求（product-spec 9：跳卡牌库并选中；app.rs 取走）。
     pub requested_card: Option<String>,
     /// 点外链 → 系统浏览器请求（用户点击才开，#21 不破；app.rs 取走 spawn）。
@@ -954,6 +956,9 @@ impl HomePage {
                 FooterAction::Page(*page),
             );
         }
+        // ── 新建卡组（#40 顶栏按钮取消后，首页功能列带新建入口；T28 三入口之三）──
+        let new_rect = item_rect(col2, head_cy, col_w, Page::ALL.len() as f32);
+        self.footer_item(ui, p, ctx, new_rect, "新建卡组", FooterAction::NewDeck);
         // ── 动态（各页「上一次」对象名；设置=账号设置隐藏 → 5 项）──
         let col3 = left + (col_w + FOOTER_GAP) * 2.0;
         let max_item_w = col_w - ITEM_PAD_X * 2.0;
@@ -1021,6 +1026,7 @@ impl HomePage {
                 FooterAction::Page(pg) => self.requested_page = Some(pg),
                 FooterAction::PageOpt(Some(pg)) => self.requested_page = Some(pg),
                 FooterAction::PageOpt(None) => {}
+                FooterAction::NewDeck => self.requested_new_deck = true,
             }
         }
     }
@@ -1031,6 +1037,7 @@ enum FooterAction<'a> {
     External(&'a str),
     Page(Page),
     PageOpt(Option<Page>),
+    NewDeck,
 }
 
 /// 动态列/页底 item 矩形（列头下方第 row 个；列头白底线 pb10 + mt14 草图间距）。

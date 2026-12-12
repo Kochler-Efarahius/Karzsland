@@ -1,5 +1,5 @@
 ---
-最后核对：2026-12-12
+最后核对：2026-12-13
 状态：✅ 唯一事实入口（每轮收尾必更新）
 ---
 
@@ -7,7 +7,7 @@
 
 ## 一句话现状
 
-**M1 ✅ 关闭；M2 ✅ 关闭（2026-12-12 收口 6/6，需求方过目确认）；M3 🔨 开工——T24 ✅ → T25/T26 ✅（93/93）→ T27 🔨 主体完成（卡组库页 8 列网格/虚线新建卡第一行第一列/搜索卡组模式接线；workspace **97/97** + clippy 0；两条修订=新建卡左上/国家行条件化；[验收](07-验收/M3-卡组基础_decks/T27-卡组库页.md)；挂账=样机并排截图+空态草图过目+T49 筛选）**。目标 = Rust 全量复刻旧版 9 个页面（决策 #35），规划 11 个里程碑 / 106 条验收。M2 成果存档：删 glow/eframe 执行（决策 #66，sw 唯一渲染后端）+ 帧率优化实测 151-165fps（[补记四十四/四十五](05-进度/2026-12/2026-12-12.md)），四数字达标〔首帧 121ms / 私有 74.6MB / exe 8.47MB / 静止零重绘 ✓〕，[M2 收口验收](07-验收/M2-首页与外壳收口_home/M2-收口验收.md)。
+**M1 ✅ 关闭；M2 ✅ 关闭（2026-12-12 收口 6/6，需求方过目确认）；M3 🔨 开工——T24 ✅ → T25/T26 ✅（93/93）→ T27 ✅（布局终稿+彩蛋落码）→ **T28 ✅（新建卡组浮层：M-06/M-10 两步点选〔交互源口径=再点主国清空重选可换〕+ 三入口 + 双筛直建/主国预选联动 + 实机修封面池漏滤老兵；workspace 99/99 + clippy 0；[验收](07-验收/M3-卡组基础_decks/T28-新建卡组浮层.md)；55 随机卡组样例已入库供核对）**。目标 = Rust 全量复刻旧版 9 个页面（决策 #35），规划 11 个里程碑 / 106 条验收。M2 成果存档：删 glow/eframe 执行（决策 #66，sw 唯一渲染后端）+ 帧率优化实测 151-165fps（[补记四十四/四十五](05-进度/2026-12/2026-12-12.md)），四数字达标〔首帧 121ms / 私有 74.6MB / exe 8.47MB / 静止零重绘 ✓〕，[M2 收口验收](07-验收/M2-首页与外壳收口_home/M2-收口验收.md)。
 
 ## 关键数字与事实
 
@@ -16,13 +16,13 @@
 - 范围（#35–#37）：旧版 9 页全部功能；界面只按方案 A（#34，#49 细化为三层基准）；唯一的行为改动是编辑器里违规卡置灰；旧交互全部恢复
 - 修订（#39–#44）：动效 M-01–M-18；顶栏全局搜索框；卡组库一行 8 列；卡组图四处修订；快捷键可改；两个外部参照目录
 - **侧栏基准（#49 + T96）**：设计基准分三层——语言层 = YSL 四关键词（黑白灰 · 全直角 · 下划线输入 · 灰底卡池）永不作废；布局层 = 样机 02 / 03 / 04 左右侧边（排列区免对照，#47）；数值层 = **样机交互源 `redesign/src` 实值**（对照一律以交互源为准，PNG 目测仅旁证——坑 #30；live 版 `.pill` 9.5px/17px 规格作废）。**当前落地值（唯一落点 `kz-app/src/style.rs`）**：左右栏同宽 253（SIDE_FILTER_W = SIDE_DETAIL_W）、控件高 22（CHIP_H）、侧栏字 11px（side_font）、组内留白 10（GROUP_PAD_V）、国家格 50 高 22×22 contain、右栏图框 = 面板宽 × IMG_RATIO 撑满（≈229×322）、费用柱费用上张数下、hair=黑16% / dim=黑55%。样机对照 = 功能等价子集——新增组（页面行数 / 页面列数 / 列表形式 / 反选 / 左栏搜索框）不砍；四项拍板（费用柱按图 / 组内排列 2 列 / 套装剔除衍生物中立 / 关键词组不做）记录在 T96 验收文档
-- 代码：kz-core（模型 / 加载 / 索引 / filter：十维筛选 + 排序 + 搜索 + 套装顺序 + 12+ 费用桶 / diy 只读模型与条目域）+ kz-media（纹理池 + worker 池 + thumbs.zip 缓存 + 预热 + icon_texture 小图标）+ kz-app（**T95 lib 化：lib.rs + app.rs（App 本体 + build_app_with 构造）**；顶栏 6 导航 / 全局搜索框 / 收起态 / toast / 快捷键查表；卡牌库：卡片列表双视图（LIST_COLS 数据表 + 舒展紧凑双形式）/ 官方混合 DIY 三态 / 动态瓦片网格 / 国家格图标组件 nation_grid / 右详情面板 / 放大浮层 overlay.rs / 动效基建 anim.rs / 取证钩子 dev_shot.rs（决策 #50 通道 B：F11 + `KARZS_DEV_SHOT` 自动快照，PNG + meta.json 落 `用户数据_user/dev/shots/`，debug + dev-shot feature 双门，release 依赖图零新增）/ **kittest 快照 tests/snapshots.rs：4 张黄金文件入库 + 侧栏无障碍断言 + diff 可复现（决策 #50 通道 A）**）；**左右侧栏滚动 = 自绘 scroll_region**（视口裁剪 + 滚轮/拖把直改偏移 + 浮动滚动条，坑 #29 终案）；**窗口初始高钳制 = min(900, 屏逻辑高−40)（#55④，app.rs 首帧）**；**kz-store = 用户库骨架（T24：`Store::open` 建父目录/WAL/busy_timeout 5s + `write_tx` 事务封装 + `meta.schema_version` 顺序迁移，v1 三表 meta/settings/decks 按 tech-design §9.2 全量列；rusqlite 0.43 bundled 按 target 门控——android 走系统 libsqlite3 免 NDK）；**decks/settings 增删改查 + open_user_db（VACUUM INTO 启动副本 ×3 + 坏库自愈回报 recovered_from）+ kz-core deck/settings 纯函数层（T25/T26）**；kz-api = 接口骨架实装（T06：axum 六端点，serve feature 门控）；kz-ffi 仍是桩；nextest workspace **77/77** 全绿（快照串行化 .config/nextest.toml 后零偶发）
-- 性能（M2 收口口径，2026-12-12）：卡图浏览 0.2s 达标（zip 缓存 + 预热）；**渲染器 = 自写软渲染 sw（决策 #66，glow/eframe 已删出依赖树）**；exe **8.47MB**（T08 字体子集内嵌含在内）；release 首帧 **121ms**（目标 0.5s）；稳态私有 **74.6MB**（目标 100MB）；静止零重绘 ✓；动画期 **151-165fps**（60fps 达成，rayon 行带并行 + clip 裁剪）
+- 代码：kz-core（模型 / 加载 / 索引 / filter：十维筛选 + 排序 + 搜索 + 套装顺序 + 12+ 费用桶 / diy 只读模型与条目域）+ kz-media（纹理池 + worker 池 + thumbs.zip 缓存 + 预热 + icon_texture 小图标）+ kz-app（**T95 lib 化：lib.rs + app.rs（App 本体 + build_app_with 构造）**；顶栏 6 导航 / 全局搜索框 / 收起态 / toast / 快捷键查表；卡牌库：卡片列表双视图（LIST_COLS 数据表 + 舒展紧凑双形式）/ 官方混合 DIY 三态 / 动态瓦片网格 / 国家格图标组件 nation_grid / 右详情面板 / 放大浮层 overlay.rs / 动效基建 anim.rs / 取证钩子 dev_shot.rs（决策 #50 通道 B：F11 + `KARZS_DEV_SHOT` 自动快照，PNG + meta.json 落 `用户数据_user/dev/shots/`，debug + dev-shot feature 双门，release 依赖图零新增）/ **kittest 快照 tests/snapshots.rs：4 张黄金文件入库 + 侧栏无障碍断言 + diff 可复现（决策 #50 通道 A）**）；**左右侧栏滚动 = 自绘 scroll_region**（视口裁剪 + 滚轮/拖把直改偏移 + 浮动滚动条，坑 #29 终案）；**窗口初始高钳制 = min(900, 屏逻辑高−40)（#55④，app.rs 首帧）**；**kz-store = 用户库骨架（T24：`Store::open` 建父目录/WAL/busy_timeout 5s + `write_tx` 事务封装 + `meta.schema_version` 顺序迁移，v1 三表 meta/settings/decks 按 tech-design §9.2 全量列；rusqlite 0.43 bundled 按 target 门控——android 走系统 libsqlite3 免 NDK）；**decks/settings 增删改查 + open_user_db（VACUUM INTO 启动副本 ×3 + 坏库自愈回报 recovered_from）+ kz-core deck/settings 纯函数层（T25/T26）**；kz-api = 接口骨架实装（T06：axum 六端点，serve feature 门控）；kz-ffi 仍是桩；nextest workspace **106/106** 全绿（快照串行化 .config/nextest.toml 后零偶发）
+- 性能（M2 收口口径；exe 为 M3 现值 2026-12-12）：卡图浏览 0.2s 达标（zip 缓存 + 预热）；**渲染器 = 自写软渲染 sw（决策 #66，glow/eframe 已删出依赖树）**；exe **10.47MB**（M3 起 +rusqlite/tracing 约 1.85MB；T08 字体子集内嵌含在内）；release 首帧 **121ms**（目标 0.5s）；稳态私有 **74.6MB**（目标 100MB）；静止零重绘 ✓；动画期 **151-165fps**（60fps 达成，rayon 行带并行 + clip 裁剪）
 - 规模参照：旧版后端 5233 行 + 前端约 1.27 万行；**新仓 M1 收口盘点 = 7109 行**（kz-core 1055+测试 637 / kz-app 5000 / kz-media 386 / store·api·ffi 桩 31）
 
 ## 当前阶段与下一步
 
-- **单任务队列**（#49）：**T28 新建卡组浮层**（T27 主体 ✅；挂账见 T27 验收文档）——overlay.rs + NationGrid 两步点选；**程序优化原则**（决策 #67：磁盘占用小 / 内存占用小 / 响应快 / 极高帧率 60fps 硬目标）进整体规划，所有任务与依赖过此关；挂账 = 动效 release 连开浮层实机复测（KARZS_PERF 通道已就绪）、IME 中文输入实机验收（挂至 M3+ 交互任务）
+- **单任务队列**（#49）：**T31 加入卡组 + T32 接口契约**（**T29 🔨 代码已写未实测——下轮第一件事实测**；封面改造=封面区/黑条分离+cover-fit 不留白+列数自适应〔全屏10列/窄窗降列保可读〕；彩蛋=高32%中心y30%左9px〔需求方改稿〕；封面裁剪 ✅（COVER_CROP 需求方示范区域 13..403/84..392 + cover-fit 只作用卡组库封面）+ 留白线性适配 ✅（全宽/12）；挂账=半像素专项〔需求方已要求修其他 UI，线宽口径 1.25/1.5 待拍板〕）**程序优化原则**（决策 #67：磁盘占用小 / 内存占用小 / 响应快 / 极高帧率 60fps 硬目标）进整体规划，所有任务与依赖过此关；挂账 = 动效 release 连开浮层实机复测（KARZS_PERF 通道已就绪）、IME 中文输入实机验收（挂至 M3+ 交互任务）
 - **待需求方验证 / 拍板的现行挂账**：
   - 左右侧栏滚轮手感实机验证（scroll_region 拖把与钳底已实拍验证）
   - 窗口初始高钳制**已实施**（T95 轮：900→824 落屏实测，app.rs 首帧 GetSystemMetrics/÷ppp），待需求方实机复认

@@ -4,7 +4,7 @@ mod common;
 
 use common::{deck, temp_dir};
 use kz_core::{Nation, MODE_OFFICIAL};
-use kz_store::{new_deck_id, now_iso, Store};
+use kz_store::{new_deck_id, Store};
 
 #[test]
 fn default_name_sequence_and_crud() {
@@ -32,12 +32,13 @@ fn default_name_sequence_and_crud() {
     assert_eq!(got.main_nation, Nation::SovietUnion);
     assert_eq!(got.ally_nation, Nation::UnitedStates);
 
-    // 改名 + 改卡表
+    // 改名 + 改卡表（updated_at 用固定时序——不依赖真实时钟：now_iso() 若晚于
+    // 插入用的固定时间戳，排序断言就会随日期翻转，见时间炸弹坑）
     let mut d2 = got;
     d2.name = "我的第一套".into();
     d2.set_card("7Z", 2);
     d2.add_card("5K", 1);
-    let now = now_iso();
+    let now = "2026-12-12T00:00:03Z".to_string();
     store.deck_update(&d2, &now).unwrap();
     let got2 = store.deck_get(&d.id).unwrap().unwrap();
     assert_eq!(got2.name, "我的第一套");
@@ -45,10 +46,11 @@ fn default_name_sequence_and_crud() {
     assert_eq!(got2.total_count(), 3); // 2 + 1
     assert_eq!(got2.updated_at, now);
 
-    // 列表按 updated_at 新→旧：n2 那套在后插入应排前
+    // 列表按 updated_at 新→旧：d2 最后修改（00:00:03）在前，n2（00:00:02）在后
     let list = store.deck_list().unwrap();
     assert_eq!(list.len(), 2);
-    assert_eq!(list[0].name, "苏联卡组 2");
+    assert_eq!(list[0].name, "我的第一套");
+    assert_eq!(list[1].name, "苏联卡组 2");
 
     // 软删后：get/list 都不见
     store.deck_delete(&d.id, &now).unwrap();

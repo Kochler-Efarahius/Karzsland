@@ -1,11 +1,17 @@
-//! 卡组库页（T27）：页头（标题 / 提示 / N·N 套）+ 一行 8 列卡组卡网格（决策 #41）
-//! 及「新建卡组」虚线卡（**第一行第一列**，需求方 2026-12-12 拍板修订 K4——
-//! 卡组多时入口恒在左上可见，顶栏按钮取消后即新建主入口 #40）。
+//! 卡组库页（T27）：页头（标题 / 提示 / N·N 套）+ 卡组卡网格（**决策 #69 布局终稿**，
+//! 需求方五轮示意图迭代拍板 2026-12-12）：
+//! - 网格 = **10 列贴合留白禁止线**：卡宽 = (全宽 − 9·GAP) / 12，左右各留 1 列卡宽空白；
+//! - 行数 = **4 行完整 + 第五行露 20%**（卡牌库 PEEK 同款滚动暗示）；间隙 8px（卡牌库同款）；
+//! - 整卡比例 = 卡牌 416:585（黑条叠加在卡内底部，不额外占高）；
+//! - 「新建卡组」虚线卡恒**第一行第一列**（修订 K4，顶栏按钮取消后即新建主入口 #40），
+//!   四边虚线统一深灰；
+//! - 高亮态 = 黑条变金色 + ★ 黑色加大；彩蛋（kz-core [`kz_core::deck::is_soviet_flag_egg`]）
+//!   = 信息条整条苏联国旗（红底金锤镰★图案，无任何文字）。
 //!
-//! 对照 = 样机 05 交互源 `F.deckCards`（kz-dcard：封面 416:585 + 黑条 = 名称 /
-//! 国家行 / n·cap·日期 / 星标位）；国家行默认双名「苏联 + 美国」——只显盟国是
-//! 筛选主国后的条件态（#41 条件化拍板，接线在 T49 筛选面板，[kz-core nation_line]）。
-//! 悬停 / 选中按 M-04（描边透明度过渡，不位移不缩放）。
+//! 对照 = 样机 05 交互源 `F.deckCards`（kz-dcard：封面 + 黑条 = 名称 / 国家行 / n·cap·日期 /
+//! 星标位）；国家行默认双名「苏联 + 美国」——只显盟国是筛选主国后的条件态（#41 条件化拍板，
+//! 接线在 T49 筛选面板，[kz-core nation_line]）。悬停 / 选中按 M-04（描边透明度过渡，
+//! 不位移不缩放）。
 //!
 //! 纹理加载 = cards.rs 同款机制：未就绪画灰底占位，靠自然重绘捡回（kz-media poll 每帧
 //! 全局跑 app.rs:424；零重绘语义 = 稳定态不再请求）——快捷照固化首态（图标占位），实机
@@ -13,33 +19,83 @@
 
 use egui::{Align2, Color32, FontId, Id, Pos2, Rect, Stroke, Vec2};
 
-use kz_core::deck::{nation_line, DECK_CAP_TOTAL};
-use kz_core::{deck_cover_pick, Deck, OfficialData};
+use kz_core::deck::{is_soviet_flag_egg, nation_line, DECK_CAP_TOTAL};
+use kz_core::{deck_cover_pick, Deck, Nation, OfficialData};
 
 use crate::style;
 use crate::widgets::anim;
 
-/// 网格（K5 修订 8 列；列距 32 行距 24 = 样机 `.kz-dcards` gap 实值）。
-const COLS: usize = 8;
-const GAP_X: f32 = 32.0;
-const GAP_Y: f32 = 24.0;
-/// 封面比例 = 卡图同款 416:585（样机 `.kz-dcard::before` aspect-ratio 实值）。
+/// 网格列数上限（决策 #69②：全屏 10 列贴合留白禁止线，几何 = (MAX+2)·W + (MAX−1)·GAP = 全宽）。
+const COLS: usize = 10;
+/// 单卡最小宽（窗口自适应：卡宽低于此值降列数保文本可读——需求方 2026-12-12 指令；
+/// 120 = 「苏联 + 美国」+双图标+名称省略的可读下限示意值，可调）。
+const MIN_TILE_W: f32 = 120.0;
+/// 间隙 8px（决策 #69④，卡牌库 GAP 同款）。
+const GAP: f32 = 8.0;
+/// 整卡比例 = 卡图同款 416:585（样机 `.kz-dcard::before` aspect-ratio 实值；
+/// 信息条叠加在卡内底部不额外占高，#69①）。
 const ART_RATIO: f32 = 585.0 / 416.0;
-/// 信息条高（黑条；8 列窄卡两行文本 + 内边距）。
+/// 信息条高（黑条：名称 / 国家行 / 计数三行 + 内边距；8 列时代实值沿用）。
 const META_H: f32 = 52.0;
+/// 行数 = 4 行完整（决策 #69③）。
+const ROWS: f32 = 4.0;
+/// 第五行露出比例（滚动暗示，卡牌库 PEEK_FRACTION 同款口径）。
+const PEEK: f32 = 0.2;
+/// 封面裁剪区域（需求方 2026-12-12 裁剪示范定稿：原图 416×585 → x 13..403 / y 84..392，
+/// 归一化——去掉卡牌边框/名称栏/费用柱等 UI 元素，只留中部艺术区）。
+const COVER_CROP: (f32, f32, f32, f32) = (13.0 / 416.0, 84.0 / 585.0, 403.0 / 416.0, 392.0 / 585.0);
+/// 彩蛋金锤镰★图案（需求方成品图抠金 292×403 透明底，#69⑦；include_bytes 内嵌
+/// 零运行时 IO，#25 报备 ~4KB）。
+const EGG_IMG: &[u8] = include_bytes!("../../assets/hammer-sickle-gold.png");
+const EGG_RATIO: f32 = 292.0 / 403.0;
 
-/// 卡组库页状态（T27）：选中与定位均为内存态；操作面板随 T47、筛选随 T49。
+/// 卡组库页状态（T27）：选中与定位均为内存态；操作面板随 T47。
+/// 筛选态字段先立（面板 UI 随 T49）——新建卡条件化文案 / 浮层预选 / 双筛直建
+/// （需求方 2026-12-12 指令）按这两个字段分支；快照/测试可直设。
 #[derive(Default)]
 pub struct DecksPage {
     /// 选中卡组（边框 INK 常亮，再点取消——样机 is-open 语义的 T27 前身）。
     pub selected: Option<String>,
     /// 搜索跳转定位（product-spec 98）：顶栏点卡组结果 → 跳页 + 该卡描边高亮。
     pub located: Option<String>,
-    /// 点「新建卡组」虚线卡 → 请求新建浮层（T28 接管；先 toast 占位同快捷键 N）。
+    /// 点「新建卡组」虚线卡 → 请求新建浮层（T28 浮层接管）。
     pub requested_new: bool,
+    /// 筛选主国（T49 面板接线；Some = 已筛选）。
+    pub filter_main: Option<Nation>,
+    /// 筛选盟国（Some = 已筛选）。
+    pub filter_ally: Option<Nation>,
+    /// 双筛直建请求：主国+盟国都筛选时点新建卡 → 跳过浮层直接按筛选值建卡组
+    /// （app.rs 取走写库 + toast；M4 前编辑器未实装，创建后回卡组库）。
+    pub direct_create: Option<(Nation, Nation)>,
+    /// 星标切换请求（T29）：(卡组 id, 新状态)——app.rs 写库 + 重排缓存。
+    pub highlight_request: Option<(String, bool)>,
+    /// 重排淡入起点（T29 / M-11：星标切换触发网格整片淡入一次）。
+    pub reorder_at: Option<f64>,
+    /// 彩蛋图案纹理（页级持有 = kittest 多 Context 安全；首用解码一次）。
+    egg_tex: Option<egui::TextureHandle>,
+}
+
+/// 新建虚线卡副文案（三态，需求方 2026-12-12 指令）：未筛选 = 「主国+盟国」；
+/// 已筛主国 = 「补齐盟国」；双筛 = 「点击编辑卡组」。
+fn new_card_subtitle(f_main: Option<Nation>, f_ally: Option<Nation>) -> &'static str {
+    match (f_main, f_ally) {
+        (Some(_), Some(_)) => "点击编辑卡组",
+        (Some(_), None) => "补齐盟国",
+        (None, _) => "主国+盟国",
+    }
 }
 
 impl DecksPage {
+    /// 彩蛋纹理：首用解码走 kz-media（`texture_from_bytes`——kz-app 不直依赖 image，
+    /// 解码能力集中在 kz-media）；失败 None（内嵌文件 + 快照覆盖，正常路径不可达）。
+    fn egg_texture(&mut self, ctx: &egui::Context) -> Option<&egui::TextureHandle> {
+        if self.egg_tex.is_none() {
+            self.egg_tex =
+                kz_media::CardMedia::texture_from_bytes(ctx, "kz_egg_hammer_sickle", EGG_IMG);
+        }
+        self.egg_tex.as_ref()
+    }
+
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -73,71 +129,197 @@ impl DecksPage {
         });
         ui.add_space(8.0);
 
-        // 网格：8 列均匀铺满可用宽（无左右侧栏——卡组库无筛选/详情边，全宽内容区）。
-        let avail = ui.available_width();
-        let tile_w = ((avail - (COLS + 1) as f32 * GAP_X) / COLS as f32).max(80.0);
-        let tile_h = tile_w * ART_RATIO + META_H;
-        let per_row = (((avail - GAP_X) / (tile_w + GAP_X)).floor() as usize).clamp(1, COLS);
+        // 列数自适应 + 留白线性适配（需求方 2026-12-12）：全屏 = 10 列贴留白禁止线
+        // （#69②，留白 = 全宽/12 ≈ 1 列卡宽）；窗口缩小 → 留白按全宽/12 线性收窄 +
+        // 降列保单卡 ≥ MIN_TILE_W（文本可读）。
+        let avail_w = ui.available_width();
+        let margin = avail_w / 12.0;
+        let content_w = avail_w - margin * 2.0;
+        let cols = (((content_w - GAP) / (MIN_TILE_W + GAP)).floor() as usize).clamp(1, COLS);
+        let tile_w = ((content_w - (cols as f32 - 1.0) * GAP) / cols as f32).max(60.0);
+        let tile_h = tile_w * ART_RATIO;
+        let row_h = tile_h + GAP;
+
+        // M-11 重排淡入：切换星标后 300ms 内网格整片透明度渐入（动画期自请重绘）。
+        let reorder_t = self.reorder_at.map(|t0| {
+            let e = (ui.ctx().time() - t0) as f32;
+            if e < 0.3 {
+                ui.ctx().request_repaint();
+            }
+            (e / 0.3).clamp(0.0, 1.0)
+        });
 
         let located = self.located.clone();
         let icon_dir = crate::app::icon_dir();
+        // TextureHandle = Arc 克隆断开借用（闭包内还要写 selected/located）。
+        let egg_tex = self.egg_texture(ui.ctx()).cloned();
         let mut new_request = false;
-        egui::Grid::new(Id::unique("decks_grid"))
-            .min_col_width(tile_w)
-            .max_col_width(tile_w)
-            .spacing([GAP_X, GAP_Y])
-            .show(ui, |ui| {
-                for slot in 0..(decks.len() + 1).next_multiple_of(per_row) {
-                    for col in 0..per_row {
-                        let idx = slot * per_row + col;
-                        let Some(cell) = (match idx {
-                            // 新建卡恒第一行第一列（需求方 2026-12-12 修订 K4）。
-                            0 => Some(None),
-                            i if i <= decks.len() => Some(Some(i - 1)),
-                            _ => None,
-                        }) else {
-                            continue;
-                        };
-                        let (rect, resp) =
-                            ui.allocate_exact_size(Vec2::new(tile_w, tile_h), egui::Sense::click());
-                        match cell {
-                            None => new_request |= paint_new_card(ui, rect, &resp),
-                            Some(i) => {
-                                paint_deck_card(
-                                    ui, rect, &resp, &decks[i], i, data, &icon_dir, media,
-                                );
-                                let want = &decks[i].id;
-                                if resp.clicked() {
-                                    // 选中切换（样机 is-open 的 T27 前身；操作面板 T47 接）。
-                                    self.selected = if self.selected.as_deref() == Some(want) {
-                                        None
-                                    } else {
-                                        Some(want.clone())
-                                    };
-                                    self.located = None;
+
+        if decks.is_empty() {
+            // 空态（product-spec 30；样式参照旧版实装空态截图 30-decks.png：
+            // 左上虚线新建卡 + 中央「还没有卡组」标题 / 说明 / 黑色主按钮；
+            // 「粘贴卡组代码导入」说明与导入入口随 T40 一并补）。
+            let rest = ui.available_rect_before_wrap();
+            ui.horizontal(|ui| {
+                ui.add_space(margin);
+                let (rect, resp) =
+                    ui.allocate_exact_size(Vec2::new(tile_w, tile_h), egui::Sense::click());
+                new_request |= paint_new_card(
+                    ui,
+                    rect,
+                    &resp,
+                    new_card_subtitle(self.filter_main, self.filter_ally),
+                );
+            });
+            let cx = rest.center().x;
+            let cy = rest.top() + rest.height() * 0.30;
+            let p = ui.painter();
+            p.text(
+                Pos2::new(cx, cy),
+                Align2::CENTER_CENTER,
+                "还没有卡组",
+                FontId::proportional(16.0),
+                style::INK,
+            );
+            p.text(
+                Pos2::new(cx, cy + 24.0),
+                Align2::CENTER_CENTER,
+                "先新建一套卡组。",
+                FontId::proportional(12.0),
+                style::DIM,
+            );
+            let btn_rect = Rect::from_center_size(Pos2::new(cx, cy + 56.0), Vec2::new(96.0, 30.0));
+            let btn = ui.put(
+                btn_rect,
+                egui::Button::new(
+                    egui::RichText::new("新建卡组")
+                        .font(FontId::proportional(12.0))
+                        .color(style::ON_INK),
+                )
+                .fill(style::INK)
+                .corner_radius(0.0),
+            );
+            new_request |= btn.clicked();
+        } else {
+            // 网格视口 = 4 行完整 + 第五行露 20%（#69③）；窗高不足时收缩（露出 <20%）。
+            let viewport_h = (ROWS * tile_h + ROWS * GAP + PEEK * tile_h)
+                .min(ui.available_height())
+                .max(row_h);
+            let total_cells = decks.len() + 1; // 新建虚线卡占 idx 0（恒第一行第一列）
+            let total_rows = total_cells.div_ceil(cols);
+
+            // located → 滚动到目标卡组所在行（product-spec 98 跳转定位，用后不清——
+            // 描边保留至点击别处，同 cards.rs 口径）。
+            let mut scroll_row: Option<usize> = None;
+            if let Some(id) = located.as_deref() {
+                if let Some(i) = decks.iter().position(|d| d.id == id) {
+                    scroll_row = Some((i + 1) / cols);
+                }
+            }
+
+            // M-11：重排淡入期内网格整片透明（含滚动区），动画期自请重绘已由 reorder_t 侧处理。
+            let grid_opacity = reorder_t.unwrap_or(1.0);
+            let mut grid_ui =
+                ui.new_child(egui::UiBuilder::new().max_rect(ui.available_rect_before_wrap()));
+            grid_ui.set_opacity(grid_opacity);
+            let ui = &mut grid_ui;
+            let mut area = egui::ScrollArea::vertical()
+                .auto_shrink(false)
+                .max_height(viewport_h);
+            if let Some(r) = scroll_row {
+                area = area.scroll_offset(Vec2::new(0.0, r as f32 * row_h));
+            }
+            area.show_rows(ui, row_h, total_rows, |ui, row_range| {
+                ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
+                for row in row_range {
+                    // 顶对齐 + 左缩进 = 左留白禁止线（行尾自然留出右线，#69②）。
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::TOP), |ui| {
+                        ui.add_space(margin);
+                        let start = row * cols;
+                        let end = (start + cols).min(total_cells);
+                        for cell in start..end {
+                            let (rect, resp) = ui.allocate_exact_size(
+                                Vec2::new(tile_w, tile_h),
+                                egui::Sense::click(),
+                            );
+                            match cell {
+                                0 => {
+                                    new_request |= paint_new_card(
+                                        ui,
+                                        rect,
+                                        &resp,
+                                        new_card_subtitle(self.filter_main, self.filter_ally),
+                                    )
                                 }
-                                paint_state_border(
-                                    ui,
-                                    rect,
-                                    &resp,
-                                    self.selected.as_deref() == Some(want),
-                                    located.as_deref() == Some(want),
-                                );
+                                i => {
+                                    let di = i - 1;
+                                    paint_deck_card(
+                                        ui,
+                                        rect,
+                                        &resp,
+                                        &decks[di],
+                                        di,
+                                        data,
+                                        &icon_dir,
+                                        media,
+                                        egg_tex.as_ref(),
+                                    );
+                                    let want = &decks[di].id;
+                                    if resp.clicked() {
+                                        // 选中切换（样机 is-open 的 T27 前身；操作面板 T47 接）。
+                                        self.selected = if self.selected.as_deref() == Some(want) {
+                                            None
+                                        } else {
+                                            Some(want.clone())
+                                        };
+                                        self.located = None;
+                                    }
+                                    paint_state_border(
+                                        ui,
+                                        rect,
+                                        &resp,
+                                        self.selected.as_deref() == Some(want),
+                                        located.as_deref() == Some(want),
+                                    );
+                                    // 星标位点击（T29）：信息条右上 24×20——金条★取消 /
+                                    // 普通卡高亮 / 彩蛋卡取消（彩蛋要求高亮态）。切换后
+                                    // M-11 重排淡入（reorder_at 由 app.rs 置位）。
+                                    let star_rect = Rect::from_min_size(
+                                        Pos2::new(rect.right() - 26.0, rect.bottom() - 52.0 + 2.0),
+                                        Vec2::new(24.0, 20.0),
+                                    );
+                                    if ui
+                                        .interact(
+                                            star_rect,
+                                            resp.id.with("star"),
+                                            egui::Sense::click(),
+                                        )
+                                        .clicked()
+                                    {
+                                        let cur = decks[di].highlighted;
+                                        self.highlight_request = Some((want.clone(), !cur));
+                                    }
+                                }
                             }
                         }
-                    }
-                    ui.end_row();
+                    });
                 }
             });
+        }
 
-        // 虚线卡点击 → T28 新建浮层（未到前 toast 占位，与快捷键 N 同文案口径）。
+        // 虚线卡点击：双筛（主国+盟国）→ 跳过浮层直接按筛选值建（app.rs 取走写库）；
+        // 否则开新建浮层（T28；预选逻辑在 app.rs 按 filter_main 传）。
         if new_request {
-            self.requested_new = true;
+            if let (Some(m), Some(a)) = (self.filter_main, self.filter_ally) {
+                self.direct_create = Some((m, a));
+            } else {
+                self.requested_new = true;
+            }
         }
     }
 }
 
-/// 卡组卡（样机 kz-dcard）：封面 + 底部黑条。
+/// 卡组卡（样机 kz-dcard + 决策 #69）：封面铺满整卡（416:585），信息条叠加卡内底部。
 #[allow(clippy::too_many_arguments)]
 fn paint_deck_card(
     ui: &mut egui::Ui,
@@ -148,52 +330,113 @@ fn paint_deck_card(
     data: &OfficialData,
     icon_dir: &std::path::Path,
     media: &mut kz_media::CardMedia,
+    egg_tex: Option<&egui::TextureHandle>,
 ) {
     let painter = ui.painter();
-    let art = Rect::from_min_size(
-        rect.left_top(),
-        Vec2::new(rect.width(), rect.width() * ART_RATIO),
-    );
     // 封面：显式封面 > 主国卡池循环取（product-spec 42，deck_cover_pick 纯函数）。
     let cover_id = deck.cover_card_id.clone().or_else(|| {
+        // 池 = 主国**可构筑**卡（决策 #33：老兵 / 衍生物不可构筑——漏滤会抽到
+        // 老兵白底大字版卡图当封面，2026-12-12 实机抓到）。
         let mut pool: Vec<String> = data
             .cards
             .iter()
-            .filter(|c| c.nation == deck.main_nation)
+            .filter(|c| c.nation == deck.main_nation && c.buildable())
             .map(|c| c.id.clone())
             .collect();
         pool.sort();
         deck_cover_pick(&pool, index)
     });
+    // 封面走**缩略图**通道（grid_texture，thumbs.zip 缓存；与 cards.rs 网格同机制）——
+    // 全尺寸 full_texture 会让一页 55 张原图全部解码驻留（2026-12-12 实测私有内存暴涨
+    // 至 ~780MB、长时间停页帧率骤降），显示尺寸只有 ~114×160，缩略图足够。
     let loaded = cover_id
         .as_deref()
         .and_then(|id| data.by_id.get(id))
-        .and_then(|&idx| media.full_texture(&data.cards[idx].id, &data.cards[idx].image_rel))
+        .and_then(|&idx| media.grid_texture(&data.cards[idx].id, &data.cards[idx].image_rel))
         .cloned();
 
+    // 封面区 = 黑条**外**的上部（2026-12-12 需求方改造：原整卡铺底+黑条叠加在裁剪
+    // 源图下不可用）；图等比缩放 cover-fit 居中裁切填满封面区，不留白。
+    let art = Rect::from_min_size(
+        rect.left_top(),
+        Vec2::new(rect.width(), rect.height() - META_H),
+    );
     if let Some(tex) = loaded {
-        painter.image(
-            tex.id(),
-            art,
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            Color32::WHITE,
-        );
+        // cover-fit（需求方确认预览 2026-12-12）：先取 [`COVER_CROP`] 艺术区，区内按
+        // 封面区比例居中裁切——区更扁裁图上下、区更瘦裁图左右；不留白。
+        let (cx0, cy0, cx1, cy1) = COVER_CROP;
+        let crop_ratio = ((cy1 - cy0) * 585.0) / ((cx1 - cx0) * 416.0); // 裁剪区 h/w
+        let art_ratio = art.height() / art.width();
+        let (ux0, uy0, ux1, uy1) = if art_ratio < crop_ratio {
+            let keep = (art_ratio / crop_ratio).clamp(0.0, 1.0);
+            let off = (1.0 - keep) / 2.0;
+            (0.0, off, 1.0, off + keep)
+        } else {
+            let keep = (crop_ratio / art_ratio).clamp(0.0, 1.0);
+            let off = (1.0 - keep) / 2.0;
+            (off, 0.0, off + keep, 1.0)
+        };
+        let uv0 = Pos2::new(cx0 + (cx1 - cx0) * ux0, cy0 + (cy1 - cy0) * uy0);
+        let uv1 = Pos2::new(cx0 + (cx1 - cx0) * ux1, cy0 + (cy1 - cy0) * uy1);
+        painter.image(tex.id(), art, Rect::from_min_max(uv0, uv1), Color32::WHITE);
     } else {
         painter.rect_filled(art, 0.0, style::SURFACE2); // 加载中/空池灰底占位（坑 #35 确定性）
     }
 
-    // 黑色信息条（K3）：名称 / 国家行 / 张数·日期 / 星标位。
-    let meta = Rect::from_min_max(art.left_bottom(), rect.right_bottom());
-    painter.rect_filled(meta, 0.0, style::INK);
+    // 信息条（#69⑥⑦）：彩蛋 > 金条高亮 > 普通黑条。
+    let meta = Rect::from_min_size(
+        Pos2::new(rect.left(), rect.bottom() - META_H),
+        Vec2::new(rect.width(), META_H),
+    );
+    let egg = is_soviet_flag_egg(deck);
+    let gold = deck.highlighted && !egg;
+    painter.rect_filled(
+        meta,
+        0.0,
+        if egg {
+            style::DECK_EGG_RED
+        } else if gold {
+            style::DECK_GOLD
+        } else {
+            style::INK
+        },
+    );
+
+    if egg {
+        // 苏联国旗彩蛋：只贴金锤镰★图案，无任何文字信息（#69⑦；位置 = 需求方六稿
+        // 改稿 2026-12-12：高 = 条高 32%、中心 y = 条高 30%、x 距条左 9px）。
+        // 纹理未就绪（解码中）仅红底占位，下一帧自然就绪——同封面灰底口径。
+        let h = META_H * 0.32;
+        let w = h * EGG_RATIO;
+        if let Some(tex) = egg_tex {
+            painter.image(
+                tex.id(),
+                Rect::from_min_size(
+                    Pos2::new(meta.left() + 9.0, meta.top() + META_H * 0.30 - h / 2.0),
+                    Vec2::new(w, h),
+                ),
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+        return;
+    }
+
+    // 文字配色：金条 = 黑字；黑条 = 白字（#69⑥）。
+    let (txt_hi, txt_lo) = if gold {
+        (style::INK, style::DIM)
+    } else {
+        (style::ON_INK, style::DIMW)
+    };
     let pad = 6.0;
     let name_font = FontId::proportional(11.5);
-    let galley = painter.layout_no_wrap(deck.name.clone(), name_font, style::ON_INK);
+    let galley = painter.layout_no_wrap(deck.name.clone(), name_font, txt_hi);
     painter.galley(
         Pos2::new(meta.left() + pad, meta.top() + 4.0),
         galley,
-        style::ON_INK,
+        txt_hi,
     );
-    // 悬停看全名（8 列窄卡名称过长省略——任务卡步骤 2）。
+    // 悬停看全名（10 列窄卡名称过长省略——任务卡步骤 2；彩蛋卡无任何信息除外）。
     if resp.hovered() {
         if let Some(pos) = ui.ctx().input(|i| i.pointer.latest_pos()) {
             painter.text(
@@ -210,7 +453,7 @@ fn paint_deck_card(
     // 国家行：主国图标恒保留 + 盟国图标（#45）；文本默认双名（样机口径），
     // 筛选主国后的单名条件态随 T49（nation_line 的 only_ally 参数就绪）。
     for n in [deck.main_nation, deck.ally_nation] {
-        let icon_rect = Rect::from_min_size(Pos2::new(x, row_y - 1.0), Vec2::splat(13.0));
+        let icon_rect = Rect::from_min_size(Pos2::new(x, row_y - 2.0), Vec2::splat(16.0));
         if let Some(tex) = crate::widgets::nation_grid::stem_of(n, icon_dir, "_k", media) {
             painter.image(
                 tex.id(),
@@ -219,7 +462,7 @@ fn paint_deck_card(
                 Color32::WHITE,
             );
         }
-        x += 15.0;
+        x += 18.0;
     }
     let line = nation_line(deck.main_nation, deck.ally_nation, false);
     painter.text(
@@ -227,34 +470,30 @@ fn paint_deck_card(
         Align2::LEFT_CENTER,
         line,
         FontId::proportional(10.0),
-        style::DIMW,
+        txt_lo,
     );
-    if deck.highlighted {
+    if gold {
+        // 高亮★黑色加大（#69⑥，约条高 40%）；普通黑条与彩蛋不画星。
         painter.text(
-            Pos2::new(meta.right() - pad, meta.top() + 8.0),
+            Pos2::new(meta.right() - pad, meta.top() + 6.0),
             Align2::RIGHT_TOP,
             "★",
-            FontId::proportional(11.0),
-            style::ON_INK,
+            FontId::proportional(20.0),
+            style::INK,
         );
     }
     // n / 40（DECK_CAP_TOTAL）+ 日期（ISO8601 截日期段）。
-    let count_g = painter.layout_no_wrap(
-        deck.total_count().to_string(),
-        FontId::proportional(11.0),
-        style::ON_INK,
-    );
+    // 计数 galley 锚点 = 左上，按自身高回退半行与「/ 40」基线对齐。
+    let count_str = deck.total_count().to_string();
+    let count_g = painter.layout_no_wrap(count_str.clone(), FontId::proportional(11.0), txt_hi);
+    let count_h = count_g.size().y;
     painter.galley(
-        Pos2::new(meta.left() + pad, row_y + 16.0),
+        Pos2::new(meta.left() + pad, row_y + 16.0 - count_h * 0.5),
         count_g,
-        style::ON_INK,
+        txt_hi,
     );
     let cw = painter
-        .layout_no_wrap(
-            deck.total_count().to_string(),
-            FontId::proportional(11.0),
-            style::ON_INK,
-        )
+        .layout_no_wrap(count_str, FontId::proportional(11.0), txt_hi)
         .size()
         .x;
     painter.text(
@@ -262,29 +501,30 @@ fn paint_deck_card(
         Align2::LEFT_CENTER,
         format!("/ {}", DECK_CAP_TOTAL),
         FontId::proportional(10.0),
-        style::DIMW,
+        txt_lo,
     );
     painter.text(
         Pos2::new(meta.right() - pad, row_y + 16.0),
         Align2::RIGHT_CENTER,
         &deck.updated_at[..deck.updated_at.len().min(10)],
         FontId::proportional(9.5),
-        style::DIMW,
+        txt_lo,
     );
 }
 
-/// 虚线新建卡（K4 修订：第一行第一列）。虚线 = 4 边分段线段（egui 无原生 dash）。
-fn paint_new_card(ui: &mut egui::Ui, rect: Rect, resp: &egui::Response) -> bool {
+/// 虚线新建卡（K4 修订：第一行第一列；#69⑤ 四边虚线统一深灰）。虚线 = 4 边分段线段
+/// （egui 无原生 dash）。`subtitle` = 条件化副文案（筛选态三态，需求方 2026-12-12）。
+fn paint_new_card(ui: &mut egui::Ui, rect: Rect, resp: &egui::Response, subtitle: &str) -> bool {
     let painter = ui.painter();
-    painter.rect_filled(rect, 0.0, style::BG);
-    // M-04：悬停描边透明度过渡（hair → ink）。
+    // M-04：悬停过渡（背景白 → 淡灰 + 描边深灰 → ink，同 token 同步渐变）。
     let t = anim::toggle(
         ui.ctx(),
         Id::unique("decks_new_hover"),
         resp.hovered(),
         style::MOTION_SMALL,
     );
-    let color = blend(style::LINE, style::INK, t);
+    painter.rect_filled(rect, 0.0, blend(style::BG, style::SURFACE2, t));
+    let color = blend(style::DIM, style::INK, t);
     dashed_rect(painter, rect.shrink(1.0), color, 6.0, 5.0);
     let cx = rect.center();
     painter.text(
@@ -304,7 +544,7 @@ fn paint_new_card(ui: &mut egui::Ui, rect: Rect, resp: &egui::Response) -> bool 
     painter.text(
         Pos2::new(cx.x, cx.y + 28.0),
         Align2::CENTER_CENTER,
-        "选主国与盟国",
+        subtitle,
         FontId::proportional(10.0),
         style::DIM,
     );
@@ -348,9 +588,12 @@ fn blend(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()))
 }
 
-/// 虚线矩形：4 边各按 dash/gap 分段画线段。
+/// 虚线矩形：4 边各按 dash/gap 分段画线段。坐标取整（半像素对齐消 AA 稀释——
+/// 上下边曾因 y 落半像素被摊薄成两行各半强度，观感「太细太淡」）+ 线宽 1.5
+/// （贴五稿 t27-layout-proposal.png 虚线粗度，需求方 2026-12-12 指令）。
 fn dashed_rect(p: &egui::Painter, rect: Rect, color: Color32, dash: f32, gap: f32) {
-    let stroke = Stroke::new(1.0, color);
+    let rect = rect.round();
+    let stroke = Stroke::new(1.5, color);
     let (tl, tr, br, bl) = (
         rect.left_top(),
         rect.right_top(),

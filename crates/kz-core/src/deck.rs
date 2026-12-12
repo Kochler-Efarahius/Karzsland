@@ -148,6 +148,165 @@ pub fn deck_search_hits(decks: &[Deck], query: &str) -> Vec<usize> {
         .collect()
 }
 
+/// 卡组库高亮彩蛋（决策 #69，需求方 2026-12-12 逐轮拍板写死，勿参数化）：被高亮的
+/// 苏联主国卡组，卡表含「伟大的卫国战争」(great_patriotic_war) 或「小国成员」
+/// (minority_recruits) **任意 1 张**即触发（需求方明示：无数量叠加要求）。
+/// 触发后信息条整条 = 苏联国旗样式（红底 + 金色锤镰★图案，无任何文字信息）。
+pub fn is_soviet_flag_egg(deck: &Deck) -> bool {
+    deck.highlighted
+        && deck.main_nation == Nation::SovietUnion
+        && (deck.card_count("great_patriotic_war") >= 1
+            || deck.card_count("minority_recruits") >= 1)
+}
+
+// ===== 规则引擎（T30；决策 #30/#33 口径；DIY 自定义上限从 Deck 三个 Option 取，None = 默认）=====
+
+/// 同名上限：铁 4 / 铜 3 / 银 2 / 金 1。
+pub fn copy_cap(rarity: crate::model::Rarity) -> u8 {
+    use crate::model::Rarity::*;
+    match rarity {
+        Iron => 4,
+        Bronze => 3,
+        Silver => 2,
+        Gold => 1,
+    }
+}
+
+/// 违规项（UI 显示原因用；Display 中文）。
+#[derive(Debug, Clone, PartialEq)]
+pub enum Violation {
+    MainCap { count: u16, cap: u16 },
+    AllyCap { count: u16, cap: u16 },
+    CopyCap { code: String, count: u8, cap: u8 },
+    NationNotAllowed { code: String },
+    NotBuildable { code: String },
+    AllyGold { code: String },
+    AllyMissing,
+    AllyEqMain,
+}
+
+impl std::fmt::Display for Violation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MainCap { count, cap } => write!(f, "主卡 {count} 张超过上限 {cap}"),
+            Self::AllyCap { count, cap } => write!(f, "盟国卡 {count} 张超过上限 {cap}"),
+            Self::CopyCap { code, count, cap } => write!(f, "{code} {count} 张超过同名上限 {cap}"),
+            Self::NationNotAllowed { code } => write!(f, "{code} 不属于主国/盟国/中立"),
+            Self::NotBuildable { code } => write!(f, "{code} 不可构筑（衍生物/老兵）"),
+            Self::AllyGold { code } => write!(f, "{code} 是盟国金卡"),
+            Self::AllyMissing => write!(f, "尚未选择盟国"),
+            Self::AllyEqMain => write!(f, "盟国不能与主国相同"),
+        }
+    }
+}
+
+/// 整卡组违规列表（product-spec 39 口径基础上的 T30 实装；脏卡码跳过不崩）。
+pub fn validate_deck(deck: &Deck, data: &crate::index::OfficialData) -> Vec<Violation> {
+    let mut out = Vec::new();
+    if deck.ally_nation == deck.main_nation {
+        out.push(Violation::AllyEqMain);
+    }
+    let main_cap = deck.main_cap.unwrap_or(39);
+    let ally_cap = deck.ally_cap.unwrap_or(12);
+    let ally_gold_ok = deck.ally_gold_allowed.unwrap_or(false);
+    let (mut main_n, mut ally_n) = (0u16, 0u16);
+    for (code, &n) in &deck.cards {
+        let Some(&idx) = data.by_id.get(code) else {
+            continue;
+        };
+        let card = &data.cards[idx];
+        if !card.buildable() {
+            out.push(Violation::NotBuildable { code: code.clone() });
+        }
+        let ally_side = card.nation == deck.ally_nation && card.nation != deck.main_nation;
+        if card.nation != deck.main_nation
+            && card.nation != deck.ally_nation
+            && card.nation != crate::model::Nation::Neutral
+        {
+            out.push(Violation::NationNotAllowed { code: code.clone() });
+        }
+        if ally_side && card.rarity == crate::model::Rarity::Gold && !ally_gold_ok {
+            out.push(Violation::AllyGold { code: code.clone() });
+        }
+        let cap = copy_cap(card.rarity);
+        if n > cap {
+            out.push(Violation::CopyCap {
+                code: code.clone(),
+                count: n,
+                cap,
+            });
+        }
+        if ally_side {
+            ally_n += n as u16;
+        } else {
+            main_n += n as u16;
+        }
+    }
+    if main_n > main_cap {
+        out.push(Violation::MainCap {
+            count: main_n,
+            cap: main_cap,
+        });
+    }
+    if ally_n > ally_cap {
+        out.push(Violation::AllyCap {
+            count: ally_n,
+            cap: ally_cap,
+        });
+    }
+    out
+}
+
+/// 单张卡能否加入（can_add：加 1 张后的即时判定；Err = 中文原因）。
+/// 中立卡算主卡侧（39 总量内）。
+pub fn can_add(
+    card: &crate::model::Card,
+    deck: &Deck,
+    data: &crate::index::OfficialData,
+    current_count: u8,
+) -> Result<(), String> {
+    use crate::model::{Card, Nation, Rarity};
+    if !card.buildable() {
+        return Err("不可构筑（衍生物/老兵）".into());
+    }
+    let ally_side = card.nation == deck.ally_nation && card.nation != deck.main_nation;
+    if card.nation != deck.main_nation && !ally_side && card.nation != Nation::Neutral {
+        return Err("不属于主国/盟国/中立".into());
+    }
+    if ally_side && card.rarity == Rarity::Gold && !deck.ally_gold_allowed.unwrap_or(false) {
+        return Err("盟国金卡".into());
+    }
+    let cap = copy_cap(card.rarity);
+    if current_count + 1 > cap {
+        return Err(format!("同名上限 {cap} 张"));
+    }
+    let (mut main_n, mut ally_n) = (0u16, 0u16);
+    for (code, &n) in &deck.cards {
+        let Some(&idx) = data.by_id.get(code) else {
+            continue;
+        };
+        let c: &Card = &data.cards[idx];
+        if c.nation == deck.ally_nation && c.nation != deck.main_nation {
+            ally_n += n as u16;
+        } else {
+            main_n += n as u16;
+        }
+    }
+    let (total, cap) = if ally_side {
+        (ally_n, deck.ally_cap.unwrap_or(12))
+    } else {
+        (main_n, deck.main_cap.unwrap_or(39))
+    };
+    if total + 1 > cap {
+        return Err(if ally_side {
+            format!("盟国 {cap} 张上限")
+        } else {
+            format!("主卡 {cap} 张上限")
+        });
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,5 +404,31 @@ mod tests {
         assert_eq!(deck_search_hits(&decks, "防线").len(), 1);
         assert!(deck_search_hits(&decks, "").is_empty());
         assert!(deck_search_hits(&decks, "法国").is_empty());
+    }
+
+    #[test]
+    fn soviet_flag_egg() {
+        // 触发：高亮 + 苏联主国 + 两卡任意 1 张（无数量叠加）
+        let mut d = deck();
+        assert!(!is_soviet_flag_egg(&d));
+        d.highlighted = true;
+        assert!(!is_soviet_flag_egg(&d), "无触发卡不高亮彩蛋");
+        d.add_card("great_patriotic_war", 1);
+        assert!(is_soviet_flag_egg(&d));
+        d.remove_card("great_patriotic_war", 1);
+        d.add_card("minority_recruits", 1);
+        assert!(is_soviet_flag_egg(&d), "小国成员同样触发");
+        // 数量叠加不改变判定（1 张与 3 张同判）
+        d.add_card("minority_recruits", 2);
+        assert!(is_soviet_flag_egg(&d));
+        d.remove_card("minority_recruits", 3);
+        assert!(!is_soviet_flag_egg(&d));
+        // 非高亮 / 非苏联主国不触发
+        d.add_card("great_patriotic_war", 1);
+        d.highlighted = false;
+        assert!(!is_soviet_flag_egg(&d));
+        d.highlighted = true;
+        d.main_nation = Nation::UnitedKingdom;
+        assert!(!is_soviet_flag_egg(&d));
     }
 }

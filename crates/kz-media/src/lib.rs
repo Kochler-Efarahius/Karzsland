@@ -274,6 +274,24 @@ impl CardMedia {
     }
 
     /// 池占用查询（T23 内存拆账打印用）。
+    /// 内嵌图片字节 → egui 纹理（决策 #69⑦ 适配：彩蛋金锤镰★等 assets 小图；
+    /// kz-app 不直依赖 image——解码能力集中在 kz-media，正式依赖树零新增）。
+    pub fn texture_from_bytes(
+        ctx: &egui::Context,
+        id: &str,
+        bytes: &[u8],
+    ) -> Option<egui::TextureHandle> {
+        let rgba = image::load_from_memory(bytes).ok()?.to_rgba8();
+        Some(ctx.load_texture(
+            id,
+            egui::ColorImage::from_rgba_unmultiplied(
+                [rgba.width() as usize, rgba.height() as usize],
+                rgba.as_raw(),
+            ),
+            egui::TextureOptions::default(),
+        ))
+    }
+
     pub fn grid_len(&self) -> usize {
         self.grid.len()
     }

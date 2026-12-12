@@ -495,8 +495,10 @@ fn startup_recovery_shows_toast() {
     );
 }
 
-/// T27 卡组库快照：空态（只新建虚线卡）+ 7 套 8 列网格（1280 / 1920 两宽——
-/// 任务卡验收「8 列窄卡信息条不溢出」的截图证据即快照基线）。
+/// T27 卡组库快照：空态（只新建虚线卡）+ 7 套网格（1280 / 1920 两宽——
+/// 任务卡验收「窄卡信息条不溢出」的截图证据即快照基线）。
+/// 样例覆盖信息条三态：普通黑条（多数）/ 金条高亮（i==1）/ 苏联国旗彩蛋（i==3，
+/// 高亮 + 卡表含 great_patriotic_war 1 张 = 决策 #69 触发口径）。
 fn deck_sample() -> Vec<kz_core::Deck> {
     (0..7)
         .map(|i| {
@@ -513,7 +515,7 @@ fn deck_sample() -> Vec<kz_core::Deck> {
                 hq_name: None,
                 cards: Default::default(),
                 cover_card_id: None,
-                highlighted: i == 1,
+                highlighted: i == 1 || i == 3,
                 main_cap: None,
                 ally_cap: None,
                 ally_gold_allowed: None,
@@ -522,6 +524,9 @@ fn deck_sample() -> Vec<kz_core::Deck> {
             };
             for _ in 0..(9 + i * 3) {
                 d.add_card("7Z", 1);
+            }
+            if i == 3 {
+                d.add_card("great_patriotic_war", 1);
             }
             d
         })
@@ -589,6 +594,19 @@ fn decks_grid_1280() {
     goto_decks(&mut h);
     h.run();
     h.snapshot("decks_grid_1280");
+}
+
+/// T28 新建卡组浮层（product-spec 32 初始态：5×2 国家格 + 盟国格锁定灰淡）。
+#[test]
+fn deck_new_overlay() {
+    let mut h = decks_harness(egui::vec2(1440.0, 824.0), deck_sample(), "deck-new");
+    goto_decks(&mut h);
+    {
+        let mut g = h.state_mut().lock().unwrap();
+        g.as_mut().unwrap().decks_page.requested_new = true;
+    }
+    h.run();
+    h.snapshot("deck_new_overlay");
 }
 
 #[test]

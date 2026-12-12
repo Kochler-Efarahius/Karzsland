@@ -54,7 +54,7 @@ pub fn default_value_json(key: &str) -> Option<&'static str> {
         keys::FONT_PATH => "null",
         keys::WINDOW_SIZE => "null",
         keys::SHORTCUTS => {
-            r#"{"focus_search":["Ctrl+S"],"open_settings":["Ctrl+Comma"],"new_deck":["N"],"send_to_board":["B","Ctrl+B"],"new_note":["W"],"close_overlay":["Esc"]}"#
+            r#"{"focus_search":["Ctrl+S"],"open_settings":["Ctrl+Comma"],"new_deck":["N"],"send_to_board":["B","Ctrl+B"],"new_note":["W"],"close_overlay":["Esc"],"delete_deck":["Delete"]}"#
         }
         _ => return None,
     })
@@ -68,6 +68,7 @@ pub const SHORTCUT_ACTIONS: &[&str] = &[
     "send_to_board",
     "new_note",
     "close_overlay",
+    "delete_deck",
 ];
 
 /// 默认键位表（T15 步骤 5 原表；send_to_board 双键位 B / Ctrl+B）。

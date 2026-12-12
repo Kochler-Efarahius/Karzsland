@@ -18,6 +18,8 @@ pub enum Action {
     NewNote,
     /// Esc：关闭浮层 / 详情面板。
     CloseOverlay,
+    /// Delete：删除选中的卡组（T29；二次确认随 confirmDeleteDeck 设置）。
+    DeleteDeck,
 }
 
 /// 一条键位 = 主键 + 是否需要 Ctrl。单键（无 Ctrl）在文本输入聚焦时不触发。
@@ -38,6 +40,7 @@ impl Action {
             Action::SendToBoard => "send_to_board",
             Action::NewNote => "new_note",
             Action::CloseOverlay => "close_overlay",
+            Action::DeleteDeck => "delete_deck",
         }
     }
 
@@ -49,6 +52,7 @@ impl Action {
             "send_to_board" => Action::SendToBoard,
             "new_note" => Action::NewNote,
             "close_overlay" => Action::CloseOverlay,
+            "delete_deck" => Action::DeleteDeck,
             _ => return None,
         })
     }

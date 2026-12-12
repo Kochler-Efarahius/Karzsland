@@ -54,6 +54,8 @@ pub struct NationRow {
     pub nations: Vec<Nation>,
     /// 整行横排单格（中立独占一行——样机 04 同款；DIY 行接入后同款续排）。
     pub wide: bool,
+    /// 锁定灰淡（新建浮层 M-10：未选主国时盟国格未解锁；点击由调用方回调再保险）。
+    pub locked: bool,
 }
 
 /// 国家格组（构造时借调用方数据；`show` 时才碰 media / 修改回调，借用互不交叠）。
@@ -94,18 +96,38 @@ impl NationGrid<'_> {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing = vec2(CELL_GAP, CELL_GAP);
                 for n in &row.nations {
-                    let clicked = nation_cell(
-                        ui,
-                        media,
-                        icon_dir,
-                        *n,
-                        self.selected,
-                        self.count,
-                        self.tag,
-                        row.wide,
-                        cell_w,
-                        grid_w,
-                    );
+                    let clicked = if row.locked {
+                        // 锁定灰淡（M-10 未解锁态）；点击由调用方回调忽略（双保险）。
+                        ui.scope(|ui| {
+                            ui.set_opacity(0.35);
+                            nation_cell(
+                                ui,
+                                media,
+                                icon_dir,
+                                *n,
+                                self.selected,
+                                self.count,
+                                self.tag,
+                                row.wide,
+                                cell_w,
+                                grid_w,
+                            )
+                        })
+                        .inner
+                    } else {
+                        nation_cell(
+                            ui,
+                            media,
+                            icon_dir,
+                            *n,
+                            self.selected,
+                            self.count,
+                            self.tag,
+                            row.wide,
+                            cell_w,
+                            grid_w,
+                        )
+                    };
                     if clicked {
                         on_toggle(*n);
                     }

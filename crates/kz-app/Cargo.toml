@@ -41,7 +41,8 @@ kz-store = { path = "../kz-store" }
 # 5MB 大小轮转自写（tracing-appender 只有按时间轮转），见 logging.rs。
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
-# T94 取证钩子专用（dev-shot feature，默认关）：image 编 PNG（版本基线 #20）；
+# T94 取证钩子专用（dev-shot，默认关）：image 编 PNG（版本基线 #20；png 解码走
+# kz-media::texture_from_bytes——彩蛋图案 #69⑦ 适配，kz-app 不直依赖 image）；
 # raw-window-handle 取自身 HWND。release 依赖图零新增。
 image = { version = "0.25", optional = true }
 raw-window-handle = { version = "0.6", optional = true }

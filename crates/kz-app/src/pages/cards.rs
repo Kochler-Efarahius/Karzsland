@@ -862,14 +862,17 @@ impl CardsPage {
                 NationRow {
                     nations: nations_all[..5].to_vec(),
                     wide: false,
+                    locked: false,
                 },
                 NationRow {
                     nations: nations_all[5..10].to_vec(),
                     wide: false,
+                    locked: false,
                 },
                 NationRow {
                     nations: vec![Nation::Neutral],
                     wide: true,
+                    locked: false,
                 },
             ],
             selected: &selected,
