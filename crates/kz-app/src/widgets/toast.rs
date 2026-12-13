@@ -1,6 +1,7 @@
 //! 状态提示（T15 / M-03）：淡入并上移 8px 到位；3.4 秒后**原地**淡出（不再位移）。
 //! 三种样式（成功/警告/错误）为 agent 草图（P8 流程：样机没画的部分实机截图报需求方过目）。
 
+use super::pixel;
 use egui::{Align2, Context, Id};
 
 use crate::{style, widgets::anim};
@@ -100,9 +101,9 @@ impl ToastHost {
                 let painter = ui.painter().clone();
                 painter.rect_filled(rect, 0.0, anim::fade(fill, alpha));
                 if framed {
-                    painter.rect_stroke(
+                    pixel::stroke_rect(
+                        &painter,
                         rect,
-                        0.0,
                         egui::Stroke::new(1.0, anim::fade(style::INK, alpha)),
                         egui::StrokeKind::Middle,
                     );

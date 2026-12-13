@@ -9,6 +9,7 @@
 //!
 //! 新文案的字形要进字体子集（`脚本_scripts/subset-fonts.py`），否则 kittest 缺字 panic。
 
+use crate::widgets::pixel;
 use egui::{Align2, FontId, Id, Pos2, Rect, Sense, Stroke, Vec2};
 
 use kz_core::deck::{can_add, nation_line, DECK_CAP_TOTAL};
@@ -114,9 +115,9 @@ impl DeckJoinPage {
                     ui.set_opacity(alpha);
                     let p = ui.painter().clone(); // Painter 可克隆——后面 new_child 需 &mut ui
                     p.rect_filled(panel, 0.0, style::BG);
-                    p.rect_stroke(
+                    pixel::stroke_rect(
+                        &p,
                         panel,
-                        0.0,
                         egui::Stroke::new(1.0, style::INK),
                         egui::StrokeKind::Inside,
                     );
@@ -261,7 +262,8 @@ fn row(ui: &mut egui::Ui, card: &Card, deck: &Deck, data: &OfficialData, width: 
         style::label(),
         sub_c,
     );
-    p.line_segment(
+    pixel::line(
+        &p,
         [rect.left_bottom(), rect.right_bottom()],
         Stroke::new(1.0, style::HAIR),
     );

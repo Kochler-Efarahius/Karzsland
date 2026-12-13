@@ -5,6 +5,7 @@
 //! 列表样式 = 旧库 live.css 中性表 + 需求方拍板（核心三列 + 次要列按优先级收起；舒展 / 紧凑）。
 //! 筛选 / 排序 / 搜索逻辑在 kz-core::filter（T16 下沉，T91 / T22 复用）。
 
+use crate::widgets::pixel;
 use egui::{pos2, vec2, Align2, Color32, Id, Rect, ScrollArea, Sense, Stroke, Vec2};
 
 use super::Page;
@@ -1645,7 +1646,8 @@ impl CardsPage {
                             if resp.hovered() {
                                 p.rect_filled(rect, 0.0, style::SURFACE2);
                             }
-                            p.line_segment(
+                            pixel::line(
+                                &p,
                                 [rect.left_bottom(), rect.right_bottom()],
                                 Stroke::new(1.0, style::HAIR),
                             );
@@ -1714,7 +1716,11 @@ impl CardsPage {
                         .font(style::label()),
                 )
                 .fill(style::BG)
-                .stroke(Stroke::new(1.0, style::INK));
+                // egui 内部绘制：宽度物理像素化（决策 #79，同 top_bar 下拉框）。
+                .stroke(Stroke::new(
+                    pixel::phys_width(1.0, ui.ctx().pixels_per_point()),
+                    style::INK,
+                ));
                 if ui
                     .add_sized(Vec2::new(ui.available_width(), 28.0), send)
                     .clicked()
@@ -1849,7 +1855,8 @@ fn seg_btn(ui: &mut egui::Ui, id: Id, label: &str, selected: bool) -> egui::Resp
     if resp.hovered() && t < 1.0 {
         // hover = 内底 1px ink 线（样机 `box-shadow: inset 0 -1px 0 var(--ink)`）。
         let y = rect.bottom() - 1.0;
-        p.line_segment(
+        pixel::line(
+            &p,
             [pos2(rect.left() + 6.0, y), pos2(rect.right() - 6.0, y)],
             Stroke::new(1.0, anim::fade(style::INK, 1.0 - t)),
         );
@@ -1893,9 +1900,9 @@ fn series_row(
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 0.0, style::BG.lerp_to_gamma(style::INK, t));
     if resp.hovered() && t < 1.0 {
-        p.rect_stroke(
+        pixel::stroke_rect(
+            &p,
             rect,
-            0.0,
             Stroke::new(1.0, style::INK),
             egui::StrokeKind::Inside,
         );
@@ -1961,7 +1968,11 @@ fn chip(ui: &mut egui::Ui, label: &str) -> egui::Response {
             .font(style::pill_font()),
     )
     .fill(style::BG)
-    .stroke(Stroke::new(1.0, style::LINE));
+    // egui 内部绘制：宽度物理像素化（决策 #79）——筛选面板按键边线的根治点。
+    .stroke(Stroke::new(
+        pixel::phys_width(1.0, ui.ctx().pixels_per_point()),
+        style::LINE,
+    ));
     ui.scope(|ui| {
         ui.spacing_mut().button_padding = style::PILL_PAD;
         ui.add(btn)
@@ -1996,9 +2007,9 @@ fn tile(
     }
     if selected.as_deref() == Some(entry.id()) {
         // C14：粗黑边框 + 左上角黑底白勾小方块
-        painter.rect_stroke(
+        pixel::stroke_rect(
+            &painter,
             rect,
-            0.0,
             Stroke::new(2.0, style::INK),
             egui::StrokeKind::Inside,
         );
@@ -2052,7 +2063,8 @@ fn list_header_row(ui: &mut egui::Ui, layout: &[(ListCol, f32, f32)], w: f32) {
             style::INK2,
         );
     }
-    p.line_segment(
+    pixel::line(
+        &p,
         [
             egui::pos2(rect.left(), rect.bottom() - 0.5),
             egui::pos2(rect.right(), rect.bottom() - 0.5),
@@ -2082,7 +2094,8 @@ fn list_row(
         );
     }
     // 行分隔线（旧版 1px currentColor 10% ≈ LINE_SOFT #E6E6E6）
-    p.line_segment(
+    pixel::line(
+        &p,
         [
             egui::pos2(rect.left(), rect.bottom() - 0.5),
             egui::pos2(rect.right(), rect.bottom() - 0.5),
@@ -2224,7 +2237,8 @@ fn compact_row(
             egui::Color32::from_rgba_unmultiplied(0, 0, 0, 10),
         );
     }
-    p.line_segment(
+    pixel::line(
+        &p,
         [
             egui::pos2(rect.left(), rect.bottom() - 0.5),
             egui::pos2(rect.right(), rect.bottom() - 0.5),
@@ -2338,7 +2352,8 @@ fn attr_pair(ui: &mut egui::Ui, w: f32, label: &str, value: &str) {
         style::label(),
         style::INK,
     );
-    ui.painter().line_segment(
+    pixel::line(
+        ui.painter(),
         [rect.left_bottom(), rect.right_bottom()],
         Stroke::new(1.0, style::HAIR),
     );
@@ -2346,8 +2361,11 @@ fn attr_pair(ui: &mut egui::Ui, w: f32, label: &str, value: &str) {
 
 fn underline(ui: &egui::Ui, resp: &egui::Response, color: egui::Color32) {
     let r = resp.rect;
-    ui.painter()
-        .line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0, color));
+    pixel::line(
+        ui.painter(),
+        [r.left_bottom(), r.right_bottom()],
+        Stroke::new(1.0, color),
+    );
 }
 
 fn opt_str(v: Option<u8>) -> String {

@@ -1,6 +1,7 @@
 //! 通用二次确认浮层（T29；动效 M-06 同款：遮罩淡入 + 中央小面板）。
 //! 删除卡组 / 后续各处危险操作共用；确认结果 = [`ConfirmDialog::show`] 的返回值。
 
+use super::pixel;
 use egui::{Align2, FontId, Id, Pos2, Rect, Sense, Vec2};
 
 use crate::style;
@@ -76,9 +77,9 @@ impl ConfirmDialog {
                     ui.set_opacity(alpha);
                     let p = ui.painter().clone();
                     p.rect_filled(panel, 0.0, style::BG);
-                    p.rect_stroke(
+                    pixel::stroke_rect(
+                        &p,
                         panel,
-                        0.0,
                         egui::Stroke::new(1.0, style::INK),
                         egui::StrokeKind::Inside,
                     );
@@ -107,9 +108,9 @@ impl ConfirmDialog {
                     if no.clicked() {
                         self.close(ui.ctx().time());
                     }
-                    p.rect_stroke(
+                    pixel::stroke_rect(
+                        &p,
                         cancel,
-                        0.0,
                         egui::Stroke::new(1.0, style::INK),
                         egui::StrokeKind::Inside,
                     );

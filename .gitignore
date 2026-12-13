@@ -40,6 +40,7 @@ docs/07-验收/**/*.png
 # ---- kittest 快照临时产物（T95；黄金基线 *.png 入库 = 测试资产 #55②，diff/new 不入库）----
 **/tests/snapshots/**/*.diff.png
 **/tests/snapshots/**/*.new.png
+**/tests/snapshots/**/*.old.png
 
 # ---- IDE 配置与本机个人工作流入口（不入库，本地保留）----
 /.idea/

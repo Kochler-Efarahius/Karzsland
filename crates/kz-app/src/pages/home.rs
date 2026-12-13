@@ -11,6 +11,7 @@
 //! 硬边液体墨带**（0.15× 原尺度、快甩成丝、慢移成淤、1s 后向内消失）；白中文
 //! 「卡兹大陆」置于所有层最底（白底隐形）；标题垂直位 = 屏高 0.618；滚离首屏轨迹重置。
 
+use crate::widgets::pixel;
 use egui::{Color32, Context, FontId, Painter, Pos2, Rect, Sense, Stroke, TextureHandle, Ui, Vec2};
 use kz_media::CardMedia;
 
@@ -758,9 +759,9 @@ impl HomePage {
                 p.rect_filled(center_rect, 0.0, fade_pm(SHOT_PLACEHOLDER, mid_e));
             }
         }
-        p.rect_stroke(
+        pixel::stroke_rect(
+            p,
             center_rect,
-            0.0,
             Stroke::new(
                 1.0,
                 Color32::from_white_alpha((128.0 * mid_e).round() as u8),
@@ -834,9 +835,9 @@ impl HomePage {
         } else {
             p.rect_filled(card_rect, 0.0, SHOT_PLACEHOLDER);
         }
-        p.rect_stroke(
+        pixel::stroke_rect(
+            p,
             card_rect,
-            0.0,
             Stroke::new(1.0, Color32::from_white_alpha(89)), // 白 35%（.today .card outline）
             egui::StrokeKind::Inside,
         );
@@ -933,7 +934,8 @@ impl HomePage {
                 COL_HEAD_SPACING,
                 Color32::from_white_alpha(255),
             );
-            p.line_segment(
+            pixel::line(
+                p,
                 [
                     Pos2::new(col_left, head_cy + COL_HEAD_PX / 2.0 + 10.0),
                     Pos2::new(col_left + col_w, head_cy + COL_HEAD_PX / 2.0 + 10.0),

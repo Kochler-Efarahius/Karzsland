@@ -154,9 +154,9 @@ impl DeckNewPage {
                     ui.set_opacity(alpha);
                     let p = ui.painter().clone(); // Painter 可克隆——后面 new_child 需 &mut ui
                     p.rect_filled(panel, 0.0, style::BG);
-                    p.rect_stroke(
+                    pixel::stroke_rect(
+                        &p,
                         panel,
-                        0.0,
                         Stroke::new(1.0, style::INK),
                         egui::StrokeKind::Inside,
                     );
@@ -330,9 +330,9 @@ fn outline_button(ui: &mut egui::Ui, rect: Rect, id: Id, label: &str) -> bool {
     if resp.hovered() {
         p.rect_filled(rect, 0.0, style::SURFACE2);
     }
-    p.rect_stroke(
+    pixel::stroke_rect(
+        p,
         rect,
-        0.0,
         Stroke::new(1.0, style::INK),
         egui::StrokeKind::Inside,
     );
@@ -359,9 +359,9 @@ fn create_button(ui: &mut egui::Ui, rect: Rect, ready: bool) -> bool {
     let font = style::label();
     let p = ui.painter();
     // 没填到的下半截：淡框灰字。
-    p.rect_stroke(
+    pixel::stroke_rect(
+        p,
         rect,
-        0.0,
         Stroke::new(1.0, style::LINE),
         egui::StrokeKind::Inside,
     );

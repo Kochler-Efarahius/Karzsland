@@ -17,6 +17,7 @@
 //! 全局跑 app.rs:424；零重绘语义 = 稳定态不再请求）——快捷照固化首态（图标占位），实机
 //! 一两帧后到位。
 
+use crate::widgets::pixel;
 use egui::{Align2, Color32, FontId, Id, Pos2, Rect, Stroke, Vec2};
 
 use kz_core::deck::{is_soviet_flag_egg, nation_line, DECK_CAP_TOTAL};
@@ -576,9 +577,9 @@ fn paint_state_border(
     located: bool,
 ) {
     if selected || located {
-        ui.painter().rect_stroke(
+        pixel::stroke_rect(
+            ui.painter(),
             rect,
-            0.0,
             Stroke::new(2.0, style::INK),
             egui::StrokeKind::Inside,
         );
@@ -589,9 +590,9 @@ fn paint_state_border(
             resp.hovered(),
             style::MOTION_SMALL,
         );
-        ui.painter().rect_stroke(
+        pixel::stroke_rect(
+            ui.painter(),
             rect,
-            0.0,
             Stroke::new(1.0, blend(style::LINE, style::INK, t)),
             egui::StrokeKind::Inside,
         );

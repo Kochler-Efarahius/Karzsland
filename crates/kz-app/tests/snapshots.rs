@@ -58,8 +58,10 @@ fn harness(
         )
 }
 
-/// 1440×900 标准窗（T96 并排核验口径）+ 真数据 + 免预热 + 卡图指向空路径（瓦片全
+/// 1440×794 标准窗（T96 并排核验口径）+ 真数据 + 免预热 + 卡图指向空路径（瓦片全
 /// 灰底：headless 下卡图异步加载时序不定会让基线抖动，灰底 = 确定性布局骨架）。
+/// 高度 794 = 实机初始视口（#55④ 工作区钳制：993 物理 ÷ 1.25 ≈ 794.4，快照取 794；
+/// 2026-12-13 修复后口径，旧 824 = bug 期「屏高 −40」值作废）。
 /// T22 起手造 AppState（last_page = cards 锁落点；测试不碰真实 state.json——
 /// bin 侧启动落点随用户上次退出页变化，快照必须确定性）。
 fn harness_1440() -> Harness<'static, HeldApp> {
@@ -69,7 +71,7 @@ fn harness_1440() -> Harness<'static, HeldApp> {
         ..AppState::default()
     };
     harness(
-        egui::vec2(1440.0, 900.0),
+        egui::vec2(1440.0, 794.0),
         data,
         state,
         Some(PathBuf::from(".kittest-no-media")),
@@ -139,7 +141,7 @@ fn home_first_screen() {
         ..AppState::default()
     };
     let mut h = harness(
-        egui::vec2(1440.0, 900.0),
+        egui::vec2(1440.0, 794.0),
         data,
         state,
         Some(PathBuf::from(".kittest-no-media")),
@@ -194,7 +196,7 @@ fn home_ink_reveal() {
         .as_ref()
         .expect("context_setup 未执行")
         .time();
-    // 屏 0 局部坐标：标题带 y ≈ 792×0.382 ≈ 302；四滴对准「卡兹大陆」四字字形
+    // 屏 0 局部坐标：标题带 y ≈ 762×0.382 ≈ 291；四滴对准「卡兹大陆」四字字形
     // 中心（总宽 4×96+3×30 = 474，起点 720−237 = 483，字心 = 起点+48+i×126）。
     for x in [531.0, 657.0, 783.0, 909.0] {
         h.state_mut()
@@ -203,7 +205,7 @@ fn home_ink_reveal() {
             .as_mut()
             .expect("app")
             .home
-            .inject_ink_for_test(now - 0.5, egui::pos2(x, 302.0));
+            .inject_ink_for_test(now - 0.5, egui::pos2(x, 291.0));
     }
     // 墨滴存活期恒 request_repaint（home.rs 保活），run() 等 settle 会超步上限——
     // 固定步进 1 帧（age = 0.5s + 1×step_dt，仍在稳定显影段）。
@@ -221,17 +223,17 @@ fn home_second_screen() {
         ..AppState::default()
     };
     let mut h = harness(
-        egui::vec2(1440.0, 900.0),
+        egui::vec2(1440.0, 794.0),
         data,
         state,
         Some(PathBuf::from(".kittest-no-media")),
     );
-    // 滚到第二屏（实际窗 824 = #55④ 屏高钳制 → 视口 824−顶栏 32 = 792）
+    // 滚到第二屏（实际窗 794 = #55④ 工作区钳制 → 视口 794−顶栏 32 = 762）
     // + 图目录指空路径（恒占位）。
     {
         let mut g = h.state_mut().lock().unwrap();
         let a = g.as_mut().expect("app");
-        a.home.scroll = 792.0;
+        a.home.scroll = 762.0;
         a.shots_dir = PathBuf::from(".kittest-no-shots");
     }
     h.run();
@@ -240,7 +242,7 @@ fn home_second_screen() {
 
 /// 首页第三屏（T22-③，吸附点③）：今日一卡卡底占位（卡图走 media 空根路径 failed
 /// 集——恒占位确定性；today_card 固定首卡防随机漂移）+ 文本行 + 底缘分类词。
-/// scroll 直设按实际视口 792（824 窗 − 顶栏 32）的倍数——屏③ = 2×792。
+/// scroll 直设按实际视口 762（794 窗 − 顶栏 32）的倍数——屏③ = 2×762。
 #[test]
 fn home_third_screen() {
     let data = load_official().expect("测试加载官方数据失败");
@@ -250,7 +252,7 @@ fn home_third_screen() {
         ..AppState::default()
     };
     let mut h = harness(
-        egui::vec2(1440.0, 900.0),
+        egui::vec2(1440.0, 794.0),
         data,
         state,
         Some(PathBuf::from(".kittest-no-media")),
@@ -258,7 +260,7 @@ fn home_third_screen() {
     {
         let mut g = h.state_mut().lock().unwrap();
         let a = g.as_mut().expect("app");
-        a.home.scroll = 1584.0; // 目标屏③（2×实际视口高 792）
+        a.home.scroll = 1524.0; // 目标屏③（2×实际视口高 762）
         a.today_card = Some(today);
         a.shots_dir = PathBuf::from(".kittest-no-shots");
     }
@@ -276,7 +278,7 @@ fn home_footer() {
         ..AppState::default()
     };
     let mut h = harness(
-        egui::vec2(1440.0, 900.0),
+        egui::vec2(1440.0, 794.0),
         data,
         state,
         Some(PathBuf::from(".kittest-no-media")),
@@ -284,7 +286,7 @@ fn home_footer() {
     {
         let mut g = h.state_mut().lock().unwrap();
         let a = g.as_mut().expect("app");
-        a.home.scroll = 2376.0; // 目标屏④（3×实际视口高 792）
+        a.home.scroll = 2286.0; // 目标屏④（3×实际视口高 762）
         a.today_card = Some(today);
         a.shots_dir = PathBuf::from(".kittest-no-shots");
     }
@@ -302,7 +304,7 @@ fn home_evict_carousel_on_leave() {
         ..AppState::default()
     };
     let mut h = harness(
-        egui::vec2(1440.0, 900.0),
+        egui::vec2(1440.0, 794.0),
         data,
         state,
         None, // 真图目录 = 轮播真加载
@@ -313,7 +315,7 @@ fn home_evict_carousel_on_leave() {
         .as_mut()
         .expect("app")
         .home
-        .scroll = 792.0; // 第二屏：轮播画到即请求加载
+        .scroll = 762.0; // 第二屏：轮播画到即请求加载
     h.run();
     {
         let mut g = h.state_mut().lock().unwrap();
@@ -342,7 +344,7 @@ fn home_today_card_view_jumps_to_cards() {
         ..AppState::default()
     };
     let mut h = harness(
-        egui::vec2(1440.0, 900.0),
+        egui::vec2(1440.0, 794.0),
         data,
         state,
         Some(PathBuf::from(".kittest-no-media")),
@@ -350,7 +352,7 @@ fn home_today_card_view_jumps_to_cards() {
     {
         let mut app = h.state_mut().lock().unwrap();
         let app = app.as_mut().expect("app");
-        app.home.scroll = 1584.0;
+        app.home.scroll = 1524.0;
         app.today_card = Some(today.clone());
         app.shots_dir = PathBuf::from(".kittest-no-shots");
     }
@@ -383,7 +385,7 @@ fn topbar_t97_narrow_900() {
         ..AppState::default()
     };
     let mut h = harness(
-        egui::vec2(900.0, 900.0),
+        egui::vec2(900.0, 794.0),
         data,
         state,
         Some(PathBuf::from(".kittest-no-media")),
@@ -400,7 +402,7 @@ fn topbar_t97_narrow_720() {
         ..AppState::default()
     };
     let mut h = harness(
-        egui::vec2(720.0, 900.0),
+        egui::vec2(720.0, 794.0),
         data,
         state,
         Some(PathBuf::from(".kittest-no-media")),
@@ -417,7 +419,7 @@ fn topbar_t97_narrow_560() {
         ..AppState::default()
     };
     let mut h = harness(
-        egui::vec2(560.0, 900.0),
+        egui::vec2(560.0, 794.0),
         data,
         state,
         Some(PathBuf::from(".kittest-no-media")),
@@ -583,7 +585,7 @@ fn goto_decks(h: &mut Harness<'static, HeldApp>) {
 
 #[test]
 fn decks_empty_grid() {
-    let mut h = decks_harness(egui::vec2(1440.0, 824.0), Vec::new(), "empty");
+    let mut h = decks_harness(egui::vec2(1440.0, 794.0), Vec::new(), "empty");
     goto_decks(&mut h);
     h.run(); // settle：国家图标后台解码完成（run_steps(4) 不够，图标恒空）
     h.snapshot("decks_empty_grid");
@@ -591,7 +593,7 @@ fn decks_empty_grid() {
 
 #[test]
 fn decks_grid_1280() {
-    let mut h = decks_harness(egui::vec2(1280.0, 824.0), deck_sample(), "1280");
+    let mut h = decks_harness(egui::vec2(1280.0, 794.0), deck_sample(), "1280");
     goto_decks(&mut h);
     h.run();
     h.snapshot("decks_grid_1280");
@@ -600,7 +602,7 @@ fn decks_grid_1280() {
 /// T28 新建卡组浮层（product-spec 32 初始态：5×2 国家格 + 盟国格锁定灰淡）。
 #[test]
 fn deck_new_overlay() {
-    let mut h = decks_harness(egui::vec2(1440.0, 824.0), deck_sample(), "deck-new");
+    let mut h = decks_harness(egui::vec2(1440.0, 794.0), deck_sample(), "deck-new");
     goto_decks(&mut h);
     {
         let mut g = h.state_mut().lock().unwrap();
@@ -636,7 +638,7 @@ fn store_harness(tag: &str, decks: &[kz_core::Deck]) -> Harness<'static, HeldApp
     let holder: HeldApp = Default::default();
     let setup_holder = holder.clone();
     let mut h = Harness::builder()
-        .with_size(egui::vec2(1440.0, 824.0))
+        .with_size(egui::vec2(1440.0, 794.0))
         .with_step_dt(1.0 / 60.0)
         .with_max_steps(2000)
         .with_context_setup(move |ctx| {
@@ -720,6 +722,13 @@ fn decks_star_toggle_reorders_and_fades() {
     let clicked_at = with_app(&h, |a| a.decks_page.reorder_at).expect("点星标后未触发重排淡入");
     with_app_mut(&h, |a| {
         a.decks_page.reorder_at = Some(clicked_at - 0.2 + 1.0 / 60.0)
+    });
+    // 日期解耦（坑 #48）：星标写库 touch updated_at = 运行日，信息条随之显示运行日——
+    // 黄金图必须与运行日无关，快照前把 d6 的 updated_at 固定回样例值（只改渲染缓存）。
+    with_app_mut(&h, |a| {
+        if let Some(d) = a.decks.iter_mut().find(|d| d.id == "d6") {
+            d.updated_at = "2026-12-12T00:00:00Z".into();
+        }
     });
     h.run_steps(1);
     h.snapshot("decks_reorder_fade");
@@ -1020,12 +1029,38 @@ fn cards_join_to_deck_lists_and_greys() {
     );
 }
 
+/// 决策 #73 防复发：1.25 缩放下浮层面板顶边 1px 描边必须恰占 1 行物理像素。
+/// 摊薄时黑分到两行、各 ~50%（落不进深黑行）→ 测试失败。探针实测分布：
+/// 遮罩 115 / 描边 0 / stroke 1.25 物理宽的外缘过渡 191（视觉不可见，合格）。
+#[test]
+fn one_px_border_is_one_physical_row_at_125() {
+    let mut h = store_harness("deck-new-125", &deck_sample());
+    h.set_pixels_per_point(1.25);
+    with_app_mut(&h, |a| a.decks_page.requested_new = true);
+    h.run();
+    let img = h.render().unwrap();
+    let (w, _h) = (img.width(), img.height());
+    let px = |x: u32, y: u32| img.get_pixel(x, y).0[0];
+    let x_mid = w / 2;
+    let mut top = None;
+    for y in 40..500u32 {
+        if px(x_mid, y) > 200 {
+            top = Some(y);
+            break;
+        }
+    }
+    let top = top.expect("没找到面板顶边");
+    let rows = [px(x_mid, top - 3), px(x_mid, top - 2), px(x_mid, top - 1)];
+    let dark = rows.iter().filter(|&&r| r < 50).count();
+    assert_eq!(dark, 1, "1px 描边应恰占 1 行物理像素，实际分布 {rows:?}");
+}
+
 // ===== 浮层关闭（M-06）：从当前进度原路缩回 =====
 
 /// M-06 关闭 = 从当前进度原路缩回：Esc 后头几帧面板仍近乎全显。曾经把时长常量当进度
 /// 传给 `Overlay::close`，面板先掉到 18% / 30% 再淡出——肉眼是跳一下。
 /// 判据 = 面板内空白点比面板外（遮罩上）空白点亮多少：全显 ≈ 0.55×255 ≈ 130 以上；
-/// 掉下去后两者几乎一样（< 20）。两个浮层都居中于内容区（中心 720,412）：
+/// 掉下去后两者几乎一样（< 20）。两个浮层都居中于内容区（中心 720,397 = 视口 794）：
 /// 新建卡组 560×340、删除确认 360×150。
 #[test]
 fn overlays_close_from_current_progress() {
@@ -1040,7 +1075,7 @@ fn overlays_close_from_current_progress() {
     h.run();
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
-    let new_deck = lead(&mut h, (448, 510), (300, 510));
+    let new_deck = lead(&mut h, (448, 495), (300, 495));
     assert!(
         new_deck >= 100,
         "新建卡组浮层关闭瞬间跳了一下：面板只比遮罩亮 {new_deck}"
@@ -1051,7 +1086,7 @@ fn overlays_close_from_current_progress() {
     press_delete(&mut h);
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
-    let confirm = lead(&mut h, (548, 412), (300, 412));
+    let confirm = lead(&mut h, (548, 397), (300, 397));
     assert!(
         confirm >= 100,
         "删除确认浮层关闭瞬间跳了一下：面板只比遮罩亮 {confirm}"
@@ -1069,7 +1104,7 @@ fn overlays_close_from_current_progress() {
     h.run();
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
-    let join = lead(&mut h, (448, 572), (300, 572));
+    let join = lead(&mut h, (448, 557), (300, 557));
     assert!(
         join >= 100,
         "加入卡组浮层关闭时面板直接没了：面板只比遮罩亮 {join}"
@@ -1077,7 +1112,7 @@ fn overlays_close_from_current_progress() {
 }
 
 /// 新建卡组两步点选（此前只有「初始态」一张图，没人点过）+ 需求方显示缩放 1.25 下的
-/// 浮层（物理 1440×824）：点苏联（主国）→ 点波兰（盟国）→ 创建键可用 → 点创建落库；
+/// 浮层（1440×794）：点苏联（主国）→ 点波兰（盟国）→ 创建键可用 → 点创建落库；
 /// 选齐后创建键黑底白字（填黑动效的终态）；按键四边一样实（widgets/pixel.rs）；
 /// 国家格标签不带数量（需求方 2026-12-13：去掉国家下方的数字）。
 #[test]
@@ -1178,7 +1213,7 @@ fn home_recent_deck_jumps_back_and_clears_on_delete() {
     // 回首页页底：动态列显示卡组名，点它 = 回卡组库 + 定位（M4 前先进卡组库）。
     with_app_mut(&h, |a| {
         a.route.switch_to(kz_app::pages::Page::Home, 0.0);
-        a.home.scroll = 2376.0;
+        a.home.scroll = 2286.0;
     });
     h.run();
     // get_by_label 找不到会直接失败 = 动态列没显示上一次的卡组名。

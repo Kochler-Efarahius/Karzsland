@@ -210,12 +210,7 @@ fn nation_cell(
     } else {
         style::HAIR
     };
-    p.rect_stroke(
-        rect,
-        0.0,
-        Stroke::new(1.0, border),
-        egui::StrokeKind::Inside,
-    );
+    pixel::stroke_rect(&p, rect, Stroke::new(1.0, border), egui::StrokeKind::Inside);
     if resp.hovered() && !sel {
         p.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(0, 0, 0, 10));
     }
@@ -325,6 +320,10 @@ fn nation_cell(
 
 /// 虚线段（样机 `.kz-none` 的 dashed 边框；egui painter 无原生虚线，3px 画 3px 空手绘）。
 fn dashed_line(p: &egui::Painter, [a, b]: [egui::Pos2; 2], stroke: Stroke) {
+    // 端点先对齐物理像素（决策 #73）：虚线由 1px 短段组成，不齐同样摊薄。
+    let ppp = p.ctx().pixels_per_point();
+    let sp = |q: egui::Pos2| egui::Pos2::new(pixel::snap(q.x, ppp), pixel::snap(q.y, ppp));
+    let (a, b) = (sp(a), sp(b));
     let v = b - a;
     let len = v.length();
     let dir = v.normalized(); // 零长向量 = 零方向，段画在同点，无害

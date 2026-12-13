@@ -4,6 +4,7 @@
 //! T91：搜索框实装——卡牌 / 卡组模式切换、输入即出结果下拉（≤8 条，缩略图+卡名+K 费）、
 //! 焦点纪律（输入中全局单键不触发；Esc / 点框外收下拉）、框内右端淡字提示当前快捷键。
 
+use super::pixel;
 use egui::{Align2, Color32, Id, Key};
 use kz_core::{search_hits, OfficialData};
 use kz_media::CardMedia;
@@ -302,7 +303,8 @@ impl TopBar {
                     );
                 }
                 // 顶栏 1px 底线（line-soft / 反相白 hair）。
-                ui.painter().line_segment(
+                pixel::line(
+                    ui.painter(),
                     [rect.left_bottom(), rect.right_bottom()],
                     egui::Stroke::new(1.0, colors.line),
                 );
@@ -602,9 +604,14 @@ impl TopBar {
                     .order(egui::Order::Foreground);
                 // Area 的 response rect 是整屏——「点框外」判定必须用 Frame 实绘矩形（闭包内取回）。
                 let dd_out = area.show(ui.ctx(), |ui| {
+                    // egui 内部绘制的边框：宽度物理像素化（0.8pt@1.25 = 一行实，
+                    // 1.25pt 摊两行各 60% = 上下边线缺失，决策 #79）。
                     let frame_out = egui::Frame::default()
                         .fill(style::BG)
-                        .stroke(egui::Stroke::new(1.0, style::LINE))
+                        .stroke(egui::Stroke::new(
+                            pixel::phys_width(1.0, ui.ctx().pixels_per_point()),
+                            style::LINE,
+                        ))
                         .show(ui, |ui| {
                             ui.set_min_width(resp.rect.width());
                             if results.is_empty() {
@@ -755,7 +762,8 @@ fn text_w(ui: &egui::Ui, text: &str, font: &egui::FontId) -> f32 {
 /// 输入框下划线（与卡牌库左栏同款；色随顶栏配色——反相区白下划线）。
 fn underline(ui: &egui::Ui, resp: &egui::Response, color: Color32) {
     let r = resp.rect;
-    ui.painter().line_segment(
+    pixel::line(
+        ui.painter(),
         [r.left_bottom(), r.right_bottom()],
         egui::Stroke::new(1.0, color),
     );

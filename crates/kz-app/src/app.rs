@@ -412,29 +412,9 @@ impl App {
             if let Some(msg) = self.startup_recovery.take() {
                 self.toast.show(ui.ctx(), widgets::toast::Kind::Warn, msg);
             }
-            // 决策 #55④：初始窗高钳到屏幕逻辑高内（本机屏 864 逻辑 < 默认 900，底缘出屏
-            // 是第四十轮返工定位的实机缺陷）。像素高 / 缩放 = 逻辑高；无缩放信息时不钳。
-            // 钳制保留**当前宽**（只钳高）——写死 1440 会覆盖测试 harness 的窄窗
-            //（T97 缩窗快照三档全变 1440 实证）。
-            let (px_h, ppp, cur_w) = ui.ctx().input(|i| {
-                (
-                    screen_px_height(),
-                    i.viewport().native_pixels_per_point,
-                    i.raw.screen_rect.map(|r| r.width()).unwrap_or(1440.0),
-                )
-            });
-            if let (Some(px_h), Some(ppp)) = (px_h, ppp) {
-                let logical = px_h as f32 / ppp;
-                let max_h = logical - 40.0; // 任务栏 + 边缘余量
-                if 900.0 > max_h {
-                    let h = max_h.max(600.0);
-                    println!(
-                        "[kz] 窗口初始高钳制：900 → {h:.0}（屏 {px_h}px / ppp {ppp} = {logical:.0} 逻辑，#55④）"
-                    );
-                    ui.ctx()
-                        .send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(cur_w, h)));
-                }
-            }
+            // 决策 #55④ 初始窗高钳制已迁 sw.rs `clamp_initial_height`（建窗后显示前，
+            // 外框 ≤ 工作区口径）：首帧 InnerSize 旧口径「屏逻辑高 − 40」没算标题栏/边框
+            // 装饰，1.25 缩放下底边被任务栏盖 ≈36 逻辑像素（862 实测 > 824 目标，补记六十五）。
         }
         let ctx = ui.ctx().clone();
         self.media.poll();
@@ -636,7 +616,7 @@ impl App {
                             ));
                             self.dev_shot_pending = Some(name.to_owned());
                         } else if let Some(y) = tag.strip_prefix("home:") {
-                            // T22-②：首页带滚动拍（KARZS_DEV_SHOT=home:<y>；868 = 第二屏）。
+                            // T22-②：首页带滚动拍（KARZS_DEV_SHOT=home:<y>；762 = 第二屏）。
                             self.route.switch_to(pages::Page::Home, ctx.time());
                             self.home.scroll = y.parse::<f32>().unwrap_or(0.0);
                             ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(
@@ -1163,27 +1143,4 @@ impl App {
             eprintln!("[kz] state.json 落盘失败（不影响退出）: {e}");
         }
     }
-}
-
-/// 主屏像素高（决策 #55④ 窗口钳制用）：手写 extern（dev_shot.rs 同款纪律，不引
-/// windows crate）；SM_CYSCREEN = 1 = 主屏整屏像素高。非 Windows / 调用失败 → None 不钳。
-fn screen_px_height() -> Option<u32> {
-    #[cfg(target_os = "windows")]
-    {
-        let h = unsafe { GetSystemMetrics(1) }; // SM_CYSCREEN = 1
-        if h > 0 {
-            Some(h as u32)
-        } else {
-            None
-        }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        None
-    }
-}
-
-#[cfg(target_os = "windows")]
-extern "system" {
-    fn GetSystemMetrics(index: i32) -> i32;
 }
