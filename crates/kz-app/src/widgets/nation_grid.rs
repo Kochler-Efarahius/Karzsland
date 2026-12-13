@@ -33,24 +33,14 @@ const ICON_MAX_W_FRAC: f32 = 0.5;
 /// 空框尺寸（样机 `.kz-none { width: 20px; height: 20px; border: 1px dashed }`）。
 const NONE_BOX: f32 = 20.0;
 
-/// 国家 → 图标文件词干（中立无图标 → None = 空框）。
+/// 国家 → 图标文件词干（中立无图标 → None = 空框）。映射唯一事实源 = kz-core
+/// [`Nation::icon_stem`]（卡组图 / 接口导出同用）。
 pub fn icon_stem(n: Nation) -> Option<&'static str> {
-    match n {
-        Nation::Germany => Some("ger"),
-        Nation::UnitedKingdom => Some("eng"),
-        Nation::Japan => Some("jap"),
-        Nation::SovietUnion => Some("sov"),
-        Nation::UnitedStates => Some("usa"),
-        Nation::France => Some("fra"),
-        Nation::Italy => Some("ita"),
-        Nation::Poland => Some("pol"),
-        Nation::Finland => Some("fin"),
-        Nation::Anzac => Some("anz"),
-        Nation::Neutral => None,
-    }
+    n.icon_stem()
 }
 
 /// 一行国家格（行语义由调用方定：主国行 / 盟国行 / 中立整行 / DIY 行…）。
+#[derive(Clone, Debug)]
 pub struct NationRow {
     pub nations: Vec<Nation>,
     /// 整行横排单格（中立独占一行——样机 04 同款；DIY 行接入后同款续排）。

@@ -32,6 +32,9 @@ pub struct AppState {
     /// 各页「上一次」对象名（首页第三屏动态列，#56；机制先行，数据随 M3/M7/M8/M9 接入）。
     #[serde(default)]
     pub recents: BTreeMap<String, RecentEntry>,
+    /// 上次编辑的卡组 id（决策 #84「继续编辑」卡；只用于卡片显示，不恢复编辑器）。
+    #[serde(default)]
+    pub last_edited_deck: Option<String>,
 }
 
 /// 动态列一项：`object = None` 显示「无」（DIY 默认「新建卡」= 存常量名，#56）。
@@ -51,6 +54,7 @@ impl Default for AppState {
             last_function_page: None,
             positions: BTreeMap::new(),
             recents: BTreeMap::new(),
+            last_edited_deck: None,
         }
     }
 }

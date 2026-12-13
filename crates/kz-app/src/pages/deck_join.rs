@@ -98,9 +98,14 @@ impl DeckJoinPage {
         }
         let avail = ui.max_rect();
         let rows = decks.len().clamp(1, VISIBLE_ROWS);
-        let panel = Rect::from_center_size(
-            Pos2::new(avail.center().x, avail.center().y + Overlay::rise_offset(t)),
-            Vec2::new(PANEL_W, HEAD_H + rows as f32 * ROW_H + PAD),
+        // P1-4：panel 先对齐物理像素再画（deck_new 范式）——填充与描边同网格，
+        // 避免 1.25 缩放下填充贴边相对描边差 ≤0.4 逻辑 px。
+        let panel = pixel::snap_rect(
+            Rect::from_center_size(
+                Pos2::new(avail.center().x, avail.center().y + Overlay::rise_offset(t)),
+                Vec2::new(PANEL_W, HEAD_H + rows as f32 * ROW_H + PAD),
+            ),
+            ui.ctx().pixels_per_point(),
         );
         let alpha = t.clamp(0.0, 1.0);
 

@@ -16,16 +16,51 @@ pub struct ConfirmDialog {
     pub open: bool,
     overlay: Option<Overlay>,
     pub message: String,
+    /// 标题 / 说明行 / 确认钮文案（T36：「转为 DIY 卡组」多行确认；删除卡组仍用 ask）。
+    title: String,
+    lines: Vec<String>,
+    ok_label: String,
 }
 
 impl ConfirmDialog {
     /// 弹出询问（重复调用 = 替换消息，不重启动画——幂等）。
     pub fn ask(&mut self, now: f64, message: impl Into<String>) {
+        self.ask_detail(now, "", message, Vec::new(), "确认");
+    }
+
+    /// 带标题与说明行的确认（多行内容用；空 title 退化为 [`Self::ask`] 版式）。
+    pub fn ask_detail(
+        &mut self,
+        now: f64,
+        title: impl Into<String>,
+        message: impl Into<String>,
+        lines: Vec<String>,
+        ok_label: impl Into<String>,
+    ) {
+        self.title = title.into();
         self.message = message.into();
+        self.lines = lines;
+        self.ok_label = ok_label.into();
         if !self.open {
             self.overlay = Some(Overlay::open(None, now));
             self.open = true;
         }
+    }
+
+    /// 官方卡组 → DIY 确认（决策 #82；样机未画，2026-12-13 需求方确认版式）。
+    pub fn ask_diy(&mut self, now: f64) {
+        self.ask_detail(
+            now,
+            "转为 DIY 卡组",
+            "",
+            vec![
+                "切换后将转为 DIY 卡组模式：".to_owned(),
+                "· 候选卡放开所有国家".to_owned(),
+                "· 现有卡牌全部保留、不校验".to_owned(),
+                "· 不能切回官方模式".to_owned(),
+            ],
+            "确认切换",
+        );
     }
 
     pub fn close(&mut self, now: f64) {
@@ -62,9 +97,17 @@ impl ConfirmDialog {
         }
         let avail = ui.max_rect();
         let dy = Overlay::rise_offset(t);
-        let panel = Rect::from_center_size(
-            Pos2::new(avail.center().x, avail.center().y + dy),
-            Vec2::new(PANEL_W, PANEL_H),
+        // P1-4：panel 与两钮先对齐物理像素（deck_new 范式）——填充、描边、命中区同网格。
+        let ppp = ui.ctx().pixels_per_point();
+        let panel_h = PANEL_H
+            + if self.title.is_empty() { 0.0 } else { 16.0 }
+            + self.lines.len() as f32 * 20.0;
+        let panel = pixel::snap_rect(
+            Rect::from_center_size(
+                Pos2::new(avail.center().x, avail.center().y + dy),
+                Vec2::new(PANEL_W, panel_h),
+            ),
+            ppp,
         );
         let alpha = t.clamp(0.0, 1.0);
         let mut confirm = false;
@@ -83,21 +126,76 @@ impl ConfirmDialog {
                         egui::Stroke::new(1.0, style::INK),
                         egui::StrokeKind::Inside,
                     );
-                    p.text(
-                        Pos2::new(panel.center().x, panel.top() + 44.0),
-                        Align2::CENTER_CENTER,
-                        &self.message,
-                        FontId::proportional(13.0),
-                        style::INK,
-                    );
+                    // 多行版式（T36 DIY）：标题 + 左对齐说明行；空行/空标题自动省略。
+                    let mut y = panel.top() + 26.0;
+                    if !self.title.is_empty() {
+                        p.text(
+                            Pos2::new(panel.center().x, y),
+                            Align2::CENTER_CENTER,
+                            &self.title,
+                            FontId::proportional(14.0),
+                            style::INK,
+                        );
+                        y += 24.0;
+                    }
+                    if !self.message.is_empty() {
+                        p.text(
+                            Pos2::new(panel.center().x, y + 10.0),
+                            Align2::CENTER_CENTER,
+                            &self.message,
+                            FontId::proportional(13.0),
+                            style::INK,
+                        );
+                        y += 26.0;
+                    }
+                    for line in &self.lines {
+                        p.text(
+                            Pos2::new(panel.left() + 28.0, y),
+                            Align2::LEFT_CENTER,
+                            line,
+                            FontId::proportional(12.0),
+                            style::INK2,
+                        );
+                        y += 20.0;
+                    }
+                    // × 只给多行版（删除卡组旧版没有 ×，保持原样）。
+                    if !self.title.is_empty() {
+                        let x_rect = pixel::snap_rect(
+                            Rect::from_min_size(
+                                Pos2::new(panel.right() - 30.0, panel.top() + 8.0),
+                                Vec2::splat(22.0),
+                            ),
+                            ppp,
+                        );
+                        let xr = ui.interact(x_rect, Id::unique("cf_close"), Sense::click());
+                        xr.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, "关闭")
+                        });
+                        if xr.clicked() {
+                            self.close(ui.ctx().time());
+                        }
+                        p.text(
+                            x_rect.center(),
+                            Align2::CENTER_CENTER,
+                            "×",
+                            FontId::proportional(16.0),
+                            style::MUTED,
+                        );
+                    }
                     let bw = 108.0;
-                    let cancel = Rect::from_min_size(
-                        Pos2::new(panel.center().x - bw - 12.0, panel.bottom() - 44.0),
-                        Vec2::new(bw, 28.0),
+                    let cancel = pixel::snap_rect(
+                        Rect::from_min_size(
+                            Pos2::new(panel.center().x - bw - 12.0, panel.bottom() - 44.0),
+                            Vec2::new(bw, 28.0),
+                        ),
+                        ppp,
                     );
-                    let ok = Rect::from_min_size(
-                        Pos2::new(panel.center().x + 12.0, panel.bottom() - 44.0),
-                        Vec2::new(bw, 28.0),
+                    let ok = pixel::snap_rect(
+                        Rect::from_min_size(
+                            Pos2::new(panel.center().x + 12.0, panel.bottom() - 44.0),
+                            Vec2::new(bw, 28.0),
+                        ),
+                        ppp,
                     );
                     // 两个钮是自绘的，无障碍树里没有名字——补标签（读屏 + kittest 按
                     // 名字找得到；坑 #36：纯 painter 文本不进树）。
@@ -123,7 +221,11 @@ impl ConfirmDialog {
                     );
                     let yes = ui.interact(ok, Id::unique("cf_yes"), Sense::click());
                     yes.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, "确认")
+                        egui::WidgetInfo::labeled(
+                            egui::accesskit::Role::Button,
+                            true,
+                            &self.ok_label,
+                        )
                     });
                     if yes.clicked() {
                         confirm = true;
@@ -133,7 +235,7 @@ impl ConfirmDialog {
                     p.text(
                         ok.center(),
                         Align2::CENTER_CENTER,
-                        "确认",
+                        &self.ok_label,
                         FontId::proportional(12.0),
                         style::ON_INK,
                     );

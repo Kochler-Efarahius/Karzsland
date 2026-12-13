@@ -1,5 +1,5 @@
 ---
-最后核对：2026-12-13（第一册 = T06；第二册 = T32）
+最后核对：2026-12-14（第一册 = T06；第二册 = T32；第三册 = T46）
 状态：✅ 唯一事实来源（接口演进先改本文档再改代码；契约测试 = crates/kz-api/tests/contract.rs）
 ---
 
@@ -224,3 +224,105 @@ $ GET  /api/v1/openapi.json                            → paths 含 /api/v1/dec
 
 取证时踩到的一点：**脚本不能用 fetch 改 Host 头**（Fetch 规范里 `Host` 是禁止脚本设置的头，Node 的 fetch 会悄悄改回真实地址）——那次拿到 201 是因为假 Host 根本没发出去，不是校验失效。验证 Host 校验一律用 `curl -H`。
 
+# 接口契约 · 第三册（导入导出，T46）
+
+> 口径（需求方 2026-12-14 拍板）：单端点 + `format` 参数；导入失败 = `400 import_rejected` + `details` 逐行；
+> 导入成功后卡组名用文本里的名称行（导出→导入闭环，决策 #95①/#96）。
+
+## 通用约定（在第二册之上追加）
+
+| 项 | 约定 |
+|---|---|
+| 导出形状 | 一个端点 `GET /api/v1/decks/{id}/export?format=code\|text\|image`（缺省 `code`）。`code` / `text` 回 JSON `ExportDto`；`image` 直接回 `image/png` 字节（不是 JSON 包装） |
+| 导入形状 | 一个端点 `POST /api/v1/decks/import`，`content` 自动识别：纯卡组码（`%%…`）或文本卡表（含 `%%` 行时该行只做表头/兜底补充） |
+| 逐行问题 | 失败**不写库**；`{"error":{"code":"import_rejected","message":"导入内容有 N 处问题","details":["第 6 行无法匹配卡：…"]}}`。`details` 只在非空时出现（错误体新增可选字段，向后兼容） |
+| 新增错误码 | `import_rejected`(400) / `image_unavailable`(503) |
+| 导出排序 | 规范序（决策 #95①）：费用升序 → 卡名 → id；文本按国家分段、段内保持该序。与卡组图/清单默认排序同口径 |
+| 图片资源 | 装配了 `ImageAssets`（卡图根 + 国家图标目录 + 字体）才有图片端点；`karzsland serve` 由 bin 传入（`KARZS_ICON_DIR` / `KARZS_FONT_DIR` 可改） |
+
+## ExportDto
+
+```json
+{"format":"code","content":"%%45|7Z8C8i8O8Y919bDZg6iPiSiWjWlmo5pkqLqTrjvewqyX;bPiTj1of;g8ggmI;"}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `format` | `code` / `text` |
+| `content` | 卡组码（`build_code`，区内大小写不敏感字典序）或文本卡表（`format_text`，首行卡组名） |
+
+## 端点
+
+### POST /api/v1/decks/import（导入）
+
+请求 `{"content":"…"}`（`deny_unknown_fields`；空内容 / 超过 200000 字符 = `400 bad_request`）。
+
+→ `201` + DeckDto（`violations` 非空 = 内容违规但仍允许保存，产品 60 口径）。
+`400 import_rejected`：`details` 逐行原因（卡名匹配不到、未知国名、未知 HQ、卡组码坏、缺主/盟国、主 = 盟）。
+`503 store_unavailable`：没接用户库。
+
+规则：
+
+- 名称：文本首行名称行（trim 后 1–100 字）就用；没有或超长 → 自动编号「{主国}卡组 N」。
+- HQ：只有文本明确写 `HQ:` 才落库；纯卡组码导入保持 `null`（= 跟随主国默认总部）。
+- 卡表：`kz-core::parse_text` 的解析结果整表写入（**不过** `can_add`——导入允许违规，违规由 `violations` 报告）。
+
+### GET /api/v1/decks/{id}/export?format=code|text|image（导出）
+
+| format | 成功响应 |
+|---|---|
+| `code`（缺省） | `200` + `ExportDto{format:"code"}` |
+| `text` | `200` + `ExportDto{format:"text"}`（首行 = 卡组名；末行 = 卡组码；单个结尾换行） |
+| `image` | `200` + `Content-Type: image/png` + `Content-Disposition: attachment; filename=\"deck.png\"; filename*=UTF-8''<百分号编码>`；4 行 × 10 列 1620×974 |
+
+- `404 not_found`：卡组不存在或已删除；
+- `400 bad_request`：`format` 不认识；
+- `409 rule_rejected`：码生成失败（脏卡码 / 不可构筑卡）；
+- `503 store_unavailable` / `image_unavailable`。
+
+图片渲染在阻塞线程池里跑（`spawn_blocking`），不占接口工作线程；release 实测 ≈230ms/张。
+文件名 = `{卡组名}-{YYYY-MM-DD}.png`，日期取 `now_iso()` 的 **UTC** 日期（与 `created_at` 同口径）。
+
+## 契约测试
+
+`crates/kz-api/tests/contract.rs` 第三册 9 例（`cargo nextest run -p kz-api` → **30/30**）：
+
+- 码导入 → 201 / 39 张 / 自动名；再导出码 = **实样逐字节一致**；
+- 文本导入 → 名称「宇 宙 苏」/ HQ 布良斯克 / 29 行 39 张；导出文本首行名称、末行码、段内费用升序、回读同卡表；
+- 坏文本 → `400 import_rejected` + `details` 含行号，且不落库；
+- 空内容 / 超长 → 400；没接用户库 → 503；图片没接资源 → 503 `image_unavailable`；
+- 导出不存在卡组 404 / 未知 format 400；
+- 图片端点 → `image/png`、PNG 魔数、1620×974、`filename*=UTF-8''`；
+- openapi 含 `/decks/import`、`/decks/{id}/export` 与三个新 schema。
+
+## curl 实证记录（2026-12-14，KARZS_PORT=8799）
+
+环境：`cargo build -p kz-app --features serve`（调试版）；`KARZS_USER_DIR=%TEMP%\kz-t46-serve` 隔离目录，
+**没碰真档**；产物 PNG 另存 `07-验收/M5-导入导出与卡组图/shots/T46-api-export-宇 宙 苏.png`（本地）。
+
+```
+[serve] 数据就绪：1745 卡 / 403 关系（官方库版本 2026-12）
+[serve] 监听 http://127.0.0.1:8799/
+
+$ curl -X POST -H "Content-Type: application/json" --data-binary @import.json \
+       /api/v1/decks/import
+  → 201 {"id":"d000000000000000018f0f1e01ca69d3c0000","name":"宇 宙 苏","mode":"official",
+         "main_nation":"苏联","ally_nation":"美国","hq_name":"布良斯克",…,"total":39,"cards":[…29 项…]}
+
+$ curl "/api/v1/decks/{id}/export?format=code"
+  → 200 {"format":"code","content":"%%45|7Z8C8i8O8Y919bDZg6iPiSiWjWlmo5pkqLqTrjvewqyX;bPiTj1of;g8ggmI;"}
+
+$ curl -D headers.txt "/api/v1/decks/{id}/export?format=image" -o deck.png
+  → 200 bytes=2485336
+    content-type: image/png
+    content-disposition: attachment; filename="deck.png"; filename*=UTF-8''%E5%AE%87%20%E5%AE%99%20%E8%8B%8F-2026-12-13.png
+  → PIL：PNG (1620, 974) RGB
+请求日志：[serve] POST /api/v1/decks/import → 201（56ms）
+          [serve] GET  /api/v1/decks/{id}/export → 200（53ms，code）
+          [serve] GET  /api/v1/decks/{id}/export → 200（7.0s，image；调试构建，release ≈230ms）
+```
+
+## 遗留
+
+- `format=image` 的文件名日期 = **UTC**（与 `created_at` 同口径；需求方 2026-12-14 拍板保持，决策 #98）。
+- 导入暂不认 `|DIY|` 段里的 DIY 卡（T80 / M9）；现按未知卡码报 `import_rejected`。

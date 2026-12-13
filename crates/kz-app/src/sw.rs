@@ -963,3 +963,27 @@ mod clamp_tests {
         assert_eq!(h, 750);
     }
 }
+
+/// T40 选型验证（决策 #46③ 批准依赖前的事实核对）：egui 的剪贴板出口
+/// = egui-winit `Clipboard`（arboard），正是本仓 `draw()` 里
+/// `handle_platform_output_with_event_loop` 写剪贴板用的同一实现。
+/// 默认 #[ignore]（会真的动系统剪贴板）；手动跑：
+/// `cargo nextest run -p kz-app --lib clipboard -- --ignored`
+#[cfg(test)]
+mod clipboard_probe {
+    use egui_winit::clipboard::Clipboard as EguiClipboard;
+
+    #[test]
+    #[ignore = "读写真实系统剪贴板"]
+    fn chinese_roundtrip() {
+        // SAFETY: 不传显示句柄（Windows 的 arboard 不需要）。
+        let mut cb = unsafe { EguiClipboard::new(None) };
+        let before = cb.get();
+        let text = "卡兹大陆 · 中文剪贴板 %%45|7Z8C".to_owned();
+        cb.set_text(text.clone());
+        assert_eq!(cb.get().as_deref(), Some(text.as_str()), "中文写入再读回");
+        if let Some(prev) = before {
+            cb.set_text(prev); // 还原用户原有内容
+        }
+    }
+}

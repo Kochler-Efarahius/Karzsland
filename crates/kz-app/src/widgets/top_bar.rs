@@ -333,7 +333,8 @@ impl TopBar {
             ui.add_space(12.0);
             if !hide_nav {
                 for page in crate::pages::Page::ALL {
-                    let selected = route.current == page;
+                    // 编辑器归属卡组库（决策 #80）：顶栏高亮落在「卡组库」。
+                    let selected = route.current.nav_page() == page;
                     // 选中显式用 colors.text：override_text_color 恒 INK（scheme_a），反相区
                     // 不显式覆盖会黑字黑底（#56②）。
                     let text = if selected {

@@ -20,6 +20,9 @@ pub const MUTED2: Color32 = Color32::from_rgb(0x6E, 0x6E, 0x6E);
 pub const LINE: Color32 = Color32::from_rgb(0xCF, 0xCF, 0xCF);
 /// `--line-soft` #E6E6E6——更淡分隔。
 pub const LINE_SOFT: Color32 = Color32::from_rgb(0xE6, 0xE6, 0xE6);
+/// 编辑器清单的**盟国行底**（需求方 2026-12-14「SURFACE2 太淡、几乎察觉不到」→
+/// 取 `--line-soft` 同值加深；不改 `--surface-2` 免得连累瓦片未加载底）。
+pub const ROW_ALLY: Color32 = LINE_SOFT;
 /// `--on-accent` #FFFFFF——黑底上的文字。
 pub const ON_INK: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
 /// 卡组库高亮金条 #D4AF37（决策 #69 示意值，需求方可调）。

@@ -2,6 +2,7 @@
 //! main.rs 只做启动与顶层布局；新增页面改这里，不动外壳。
 
 pub mod cards;
+pub mod deck_edit;
 pub mod deck_join;
 pub mod deck_new;
 pub mod decks;
@@ -16,6 +17,8 @@ pub enum Page {
     Home,
     Cards,
     Decks,
+    /// 卡组编辑器（T35）：不在顶栏导航里，归属「卡组库」。
+    DeckEdit,
     Board,
     Analysis,
     Diy,
@@ -38,6 +41,7 @@ impl Page {
             Self::Home => "首页",
             Self::Cards => "卡牌库",
             Self::Decks => "卡组库",
+            Self::DeckEdit => "卡组库",
             Self::Board => "测评白板",
             Self::Analysis => "数据分析",
             Self::Diy => "DIY 编辑器",
@@ -51,6 +55,7 @@ impl Page {
             Self::Home => "home",
             Self::Cards => "cards",
             Self::Decks => "decks",
+            Self::DeckEdit => "deck-edit",
             Self::Board => "board",
             Self::Analysis => "analysis",
             Self::Diy => "diy",
@@ -72,9 +77,20 @@ impl Page {
         })
     }
 
-    /// 已实现页（其余进「建设中」空态，不崩——T15 步骤 3；卡组库/设置在 T24/T26 实现后加回）。
+    /// 已实现页（其余进「建设中」空态，不崩——T15 步骤 3）。
     pub fn implemented(self) -> bool {
-        matches!(self, Self::Home | Self::Cards | Self::Decks)
+        matches!(
+            self,
+            Self::Home | Self::Cards | Self::Decks | Self::DeckEdit
+        )
+    }
+
+    /// 顶栏高亮 / 退出落点用的归属页（编辑器属于卡组库，决策 #80/#84）。
+    pub fn nav_page(self) -> Self {
+        match self {
+            Self::DeckEdit => Self::Decks,
+            p => p,
+        }
     }
 }
 

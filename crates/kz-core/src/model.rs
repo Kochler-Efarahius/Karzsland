@@ -105,6 +105,26 @@ impl Card {
     }
 }
 
+impl Nation {
+    /// 国家图标的资源词干（`assets/nations/{词干}_k.png` 的命名契约；中立无图标）。
+    /// UI 组件（kz-app `nation_grid`）与卡组图/接口导出共用这一份映射。
+    pub fn icon_stem(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Germany => "ger",
+            Self::UnitedKingdom => "eng",
+            Self::Japan => "jap",
+            Self::SovietUnion => "sov",
+            Self::UnitedStates => "usa",
+            Self::France => "fra",
+            Self::Italy => "ita",
+            Self::Poland => "pol",
+            Self::Finland => "fin",
+            Self::Anzac => "anz",
+            Self::Neutral => return None,
+        })
+    }
+}
+
 /// 「显示名|id|类型」管道串 → (id, 类型)。显示名丢弃（名字可改，id 才是契约）。
 fn relations<'de, D>(deserializer: D) -> Result<Vec<(String, String)>, D::Error>
 where

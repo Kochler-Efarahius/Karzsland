@@ -18,6 +18,8 @@ pub struct OfficialData {
     pub by_import_code: HashMap<String, String>,
     /// 国家 → 默认总部名（决策 #30：总部 v1 只是占位符，无 HQ 实体）。
     pub hq_defaults: HashMap<Nation, String>,
+    /// 全部总部（hqs.json 15 条）——文本卡表 `HQ:` 名解析用（T42）。
+    pub hqs: Vec<Hq>,
     /// 各维度预排序下标（排序键 = 费用、名称、id）。
     by_nation: HashMap<Nation, Vec<usize>>,
     by_cost: HashMap<u8, Vec<usize>>,
@@ -62,10 +64,10 @@ impl OfficialData {
             }
         }
         let mut hq_defaults = HashMap::new();
-        for hq in hqs {
+        for hq in &hqs {
             if hq.is_default {
                 let nation = hq.nation;
-                if hq_defaults.insert(nation, hq.name).is_some() {
+                if hq_defaults.insert(nation, hq.name.clone()).is_some() {
                     return Err(KzError::Data(format!("国家 {nation:?} 有多个默认总部")));
                 }
             }
@@ -101,6 +103,7 @@ impl OfficialData {
             by_id,
             by_import_code,
             hq_defaults,
+            hqs,
             by_nation,
             by_cost,
             by_rarity,

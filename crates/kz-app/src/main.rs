@@ -55,7 +55,12 @@ fn serve_or_exit() -> ! {
             "[serve] 数据 = {}（KARZS_DATA_DIR 可改）",
             data_dir.display()
         );
-        match kz_api::run_serve(&data_dir, &user_dir, port) {
+        // 第三册（T46）：卡组图导出资源（国家图标 + 兜底字体目录）由 bin 交给接口层。
+        let assets = kz_api::ServeAssets {
+            icon_dir: &kz_app::app::icon_dir(),
+            font_dir: &kz_app::app::font_dir(),
+        };
+        match kz_api::run_serve(&data_dir, &user_dir, port, assets) {
             Ok(()) => std::process::exit(0),
             Err(e) => {
                 eprintln!("[serve] 失败：{e}");

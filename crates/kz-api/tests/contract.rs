@@ -824,3 +824,220 @@ fn openapi_covers_second_volume() {
         );
     }
 }
+
+// ════════════════════════════════════════════════════════════════════
+// 第三册（T46）：导入 / 导出（码 / 文本 / 图片）
+// ════════════════════════════════════════════════════════════════════
+
+const SAMPLE_CODE: &str = "%%45|7Z8C8i8O8Y919bDZg6iPiSiWjWlmo5pkqLqTrjvewqyX;bPiTj1of;g8ggmI;";
+
+fn data_dir() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data")
+}
+
+/// 实样文本卡表「宇 宙 苏」（802 字节 / 39 张）。
+fn sample_text() -> String {
+    std::fs::read_to_string(data_dir().join("卡牌数据库_cards-md/卡组/宇 宙 苏.txt"))
+        .expect("实样文本")
+}
+
+/// 带卡组图资源的装配（卡图/图标/字体都是仓库里的真实文件）。
+fn state_with_images(tag: &str) -> ApiState {
+    let (st, _dir) = state_with_store(tag);
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let assets = kz_api::ImageAssets::load(
+        &root.join("../../data/卡牌图片_images"),
+        &root.join("../kz-app/assets/nations"),
+        &root.join("../kz-app/assets/fonts"),
+    )
+    .expect("卡组图资源装配");
+    st.with_image_assets(assets)
+}
+
+fn import(router: &axum::Router, content: &str) -> (StatusCode, Value) {
+    let body = serde_json::json!({ "content": content }).to_string();
+    send(router, "POST", "/api/v1/decks/import", Some(&body))
+}
+
+#[test]
+fn import_code_roundtrips_to_same_code() {
+    let (st, _dir) = state_with_store("io-code");
+    let r = router(st);
+    let (status, deck) = import(&r, SAMPLE_CODE);
+    assert_eq!(status, StatusCode::CREATED, "{deck}");
+    assert_eq!(deck["total"], 39);
+    assert_eq!(deck["main_nation"], "苏联");
+    assert_eq!(deck["ally_nation"], "美国");
+    assert_eq!(deck["name"], "苏联卡组 1", "码无名称行 → 自动编号");
+    assert!(deck["hq_name"].is_null(), "码不含 HQ");
+    assert_eq!(deck["violations"].as_array().map(Vec::len), Some(0));
+
+    let id = deck["id"].as_str().expect("id");
+    let (status, out) = get(&r, &format!("/api/v1/decks/{id}/export?format=code"));
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(out["format"], "code");
+    assert_eq!(out["content"], SAMPLE_CODE, "导出码与实样逐字节一致");
+}
+
+#[test]
+fn import_text_keeps_name_hq_and_count() {
+    let (st, _dir) = state_with_store("io-text");
+    let r = router(st);
+    let (status, deck) = import(&r, &sample_text());
+    assert_eq!(status, StatusCode::CREATED, "{deck}");
+    assert_eq!(deck["name"], "宇 宙 苏", "名称行保留（决策 #96 口径延伸）");
+    assert_eq!(deck["hq_name"], "布良斯克");
+    assert_eq!(deck["total"], 39);
+    assert_eq!(deck["cards"].as_array().map(Vec::len), Some(29));
+
+    let id = deck["id"].as_str().expect("id");
+    let (status, out) = get(&r, &format!("/api/v1/decks/{id}/export?format=text"));
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let content = out["content"].as_str().expect("content");
+    assert!(
+        content.starts_with("宇 宙 苏\nMajor power: Soviet\n"),
+        "{content}"
+    );
+    assert!(content.trim_end().ends_with(SAMPLE_CODE), "{content}");
+    // 回读：导出文本再解析 = 同一份卡表（顺序 = 规范序，费用升序）。
+    let data = state().data;
+    let reparsed = kz_core::parse_text(content, &data);
+    assert!(reparsed.errors.is_empty(), "{:?}", reparsed.errors);
+    assert_eq!(reparsed.cards.len(), 29);
+    let total: u16 = reparsed.cards.iter().map(|(_, n)| *n as u16).sum();
+    assert_eq!(total, 39);
+    // 文本按国家分段，段内费用升序（决策 #95① 规范序）。
+    let mut prev: Option<(kz_core::Nation, Option<u8>)> = None;
+    for (id, _) in &reparsed.cards {
+        let card = data.card(id).expect("官方卡");
+        if let Some((pn, pc)) = prev {
+            if pn == card.nation {
+                assert!(pc <= card.cost, "段内费用升序：{id}");
+            }
+        }
+        prev = Some((card.nation, card.cost));
+    }
+}
+
+#[test]
+fn import_rejects_bad_text_with_line_details() {
+    let (st, _dir) = state_with_store("io-bad");
+    let r = router(st);
+    let bad = "测试名\nMajor power: Soviet\nAlly: USA\n\nSoviet:\n1x (1K) 不存在的卡\n";
+    let (status, body) = import(&r, bad);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"]["code"], "import_rejected");
+    let details = body["error"]["details"].as_array().expect("details");
+    assert_eq!(details.len(), 1, "{body}");
+    assert!(details[0].as_str().unwrap().contains("第 6 行"), "{body}");
+    // 不写库
+    let (_, list) = get(&r, "/api/v1/decks");
+    assert_eq!(list["total"], 0, "{list}");
+}
+
+#[test]
+fn import_empty_and_too_long_rejected() {
+    let (st, _dir) = state_with_store("io-empty");
+    let r = router(st);
+    let (status, body) = import(&r, "   ");
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"]["code"], "bad_request");
+    let huge = "x".repeat(200_001);
+    let (status, body) = import(&r, &huge);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+#[test]
+fn import_without_store_is_503() {
+    let r = router(state());
+    let (status, body) = import(&r, SAMPLE_CODE);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["error"]["code"], "store_unavailable");
+}
+
+#[test]
+fn export_errors_shape() {
+    let (st, _dir) = state_with_store("io-err");
+    let r = router(st);
+    let (status, body) = get(&r, "/api/v1/decks/nope/export?format=code");
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+
+    let (_, deck) = import(&r, SAMPLE_CODE);
+    let id = deck["id"].as_str().unwrap();
+    let (status, body) = get(&r, &format!("/api/v1/decks/{id}/export?format=pdf"));
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"]["code"], "bad_request");
+}
+
+#[test]
+fn export_image_returns_png() {
+    let r = router(state_with_images("io-img"));
+    let (_, deck) = import(&r, &sample_text());
+    let id = deck["id"].as_str().unwrap();
+
+    let res = rt().block_on(async {
+        r.clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/decks/{id}/export?format=image"))
+                    .body(Body::empty())
+                    .expect("请求构造"),
+            )
+            .await
+            .expect("oneshot")
+    });
+    assert_eq!(res.status(), StatusCode::OK);
+    let ct = res
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    assert_eq!(ct, "image/png");
+    let cd = res
+        .headers()
+        .get("content-disposition")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    assert!(cd.contains("filename*=UTF-8''"), "{cd}");
+    let bytes = rt()
+        .block_on(async { axum::body::to_bytes(res.into_body(), 32 * 1024 * 1024).await })
+        .expect("响应体");
+    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "PNG 魔数");
+    let img = image::load_from_memory(&bytes).expect("PNG 可解码");
+    assert_eq!((img.width(), img.height()), (1620, 974), "4×10 卡组图");
+}
+
+#[test]
+fn export_image_without_assets_is_503() {
+    let (st, _dir) = state_with_store("io-noimg");
+    let r = router(st);
+    let (_, deck) = import(&r, SAMPLE_CODE);
+    let id = deck["id"].as_str().unwrap();
+    let (status, body) = get(&r, &format!("/api/v1/decks/{id}/export?format=image"));
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["error"]["code"], "image_unavailable");
+}
+
+#[test]
+fn openapi_has_third_volume_paths() {
+    let r = router(state());
+    let (status, doc) = get(&r, "/api/v1/openapi.json");
+    assert_eq!(status, StatusCode::OK);
+    let paths = doc["paths"].as_object().expect("paths");
+    assert!(
+        paths.get("/api/v1/decks/import").is_some(),
+        "缺 decks/import"
+    );
+    assert!(
+        paths.get("/api/v1/decks/{id}/export").is_some(),
+        "缺 decks/{{id}}/export"
+    );
+    for schema in ["ImportRequest", "ExportQuery", "ExportDto"] {
+        assert!(
+            doc["components"]["schemas"].get(schema).is_some(),
+            "缺 schema {schema}"
+        );
+    }
+}

@@ -1763,7 +1763,9 @@ name = "kz-api"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "image",
  "kz-core",
+ "kz-media",
  "kz-store",
  "serde",
  "serde_json",
@@ -1815,6 +1817,7 @@ version = "0.1.0"
 name = "kz-media"
 version = "0.1.0"
 dependencies = [
+ "ab_glyph",
  "egui",
  "image",
  "zip",

@@ -63,3 +63,6 @@ kz-core = { path = "../kz-core" }
 # build_ui_state + with_context_setup 构造 App，eframe 彻底出局）。
 # 黄金文件入库 = 测试资产（决策 #55②），diff/new 临时产物 gitignore。
 egui_kittest = { version = "0.38", features = ["snapshot", "wgpu"] }
+# T34 拖拽可行性取证：把 kittest 渲染帧落成 PNG（本地证据，docs/07-验收/**/*.png 已
+# gitignore）。image 0.25 已在正式依赖图（kz-media），此处仅测试构建直接引用，不新增 crate。
+image = "0.25"

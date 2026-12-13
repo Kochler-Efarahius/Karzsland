@@ -17,12 +17,22 @@ use egui::{Context, TextureHandle, TextureOptions};
 use image::ImageEncoder;
 use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
+/// 卡组图 PNG 合成（T45）：纯像素层，输入 = 槽位描述 + 字体字节（路径与字体由调用方给）。
+pub mod deck_image;
+
 /// 内存 FIFO 缓存上限。
 /// grid 瓦片池上界（T23 内存拆账口径：160 × 瓦片纹理 ~244KB ≈ 39MB 上界）。
 pub const CACHE_MAX: usize = 160;
 
 /// blurw:* 高斯模糊 sigma（首页卡牌墙模糊层，#60；半尺寸像素）。
 const BLUR_SIGMA: f32 = 2.5;
+
+/// 纯卡图缩略（T39）：旧库 `cards.py::art_crop` 裁切框 横向 7%–93%、纵向 14.5%–57.5%，
+/// 再取居中正方形、不拉伸；缓存 40×40（1.25 缩放下清单行显示 28×28）。
+pub const ART_W: u32 = 40;
+pub const ART_H: u32 = 40;
+/// art 纹理 FIFO 上限（每张 40×40×4 ≈ 6.4KB；清单行只用到当前卡组的几十张）。
+const ART_MAX: usize = 128;
 
 /// zip 条目压缩方法：Stored——JPEG 已压缩，二次压缩白费 CPU。
 fn zip_options() -> SimpleFileOptions {
@@ -57,6 +67,8 @@ pub struct CardMedia {
     icon_txs: Vec<Sender<(String, PathBuf)>>,
     icon_next: usize,
     rx_icons: Receiver<(String, Option<TextureHandle>)>,
+    /// art:* 缩略的 FIFO 顺序（存于 icons 通道；超上限逐出最旧）。
+    art_order: Vec<String>,
 }
 
 impl CardMedia {
@@ -87,34 +99,46 @@ impl CardMedia {
         let (tx_icons_done, rx_icons) = channel::<(String, Option<TextureHandle>)>();
         let icon_ctx = ctx.clone();
         let (icon_tx, icon_rx_job) = channel::<(String, PathBuf)>();
+        let icon_cache_zip = cache_zip.clone();
         std::thread::spawn(move || {
             while let Ok((key, path)) = icon_rx_job.recv() {
                 // key 前缀承载语义（"full:" 先例）：homeg:* = 首页宣传侧图（T22）落灰度
                 //（草图 grayscale(1) 口径）；home:* 同文件彩色版供中图；blurw:* =
-                // 首页卡牌墙高斯模糊版（#60：半尺寸+高斯——真模糊替代重影）。
+                // 首页卡牌墙高斯模糊版（#60：半尺寸+高斯——真模糊替代重影）；
+                // art:* = 清单行纯卡图缩略（T39，优先读 thumbs.zip 免逐文件刷盘）。
                 let grayscale = key.starts_with("homeg:");
                 let blur = key.starts_with("blurw:");
-                let tex = image::open(&path)
-                    .map_err(|e| eprintln!("[kz-media] 图标解码失败 {key}: {e}"))
-                    .ok()
-                    .map(|img| {
-                        let img = if grayscale { img.grayscale() } else { img };
-                        // blurw:*：先半尺寸到瓦片同口径（208×293）再高斯——与墙卡显示尺寸一致。
-                        let img = if blur {
-                            let w = (img.width() / 2).max(1);
-                            let h = (img.height() / 2).max(1);
-                            let half =
-                                img.resize_exact(w, h, image::imageops::FilterType::Triangle);
-                            image::DynamicImage::from(image::imageops::blur(&half, BLUR_SIGMA))
-                        } else {
-                            img
-                        };
-                        let color = egui::ColorImage::from_rgba_unmultiplied(
-                            [img.width() as usize, img.height() as usize],
-                            img.to_rgba8().as_raw(),
-                        );
-                        icon_ctx.load_texture(key.clone(), color, TextureOptions::default())
-                    });
+                let art = key.starts_with("art:");
+                let loaded = if art {
+                    art_source(&icon_cache_zip, &key, &path)
+                } else {
+                    image::open(&path)
+                        .map_err(|e| eprintln!("[kz-media] 图标解码失败 {key}: {e}"))
+                        .ok()
+                };
+                let tex = loaded.map(|img| {
+                    let img = if art {
+                        art_of(&img)
+                    } else if grayscale {
+                        img.grayscale()
+                    } else {
+                        img
+                    };
+                    // blurw:*：先半尺寸到瓦片同口径（208×293）再高斯——与墙卡显示尺寸一致。
+                    let img = if blur {
+                        let w = (img.width() / 2).max(1);
+                        let h = (img.height() / 2).max(1);
+                        let half = img.resize_exact(w, h, image::imageops::FilterType::Triangle);
+                        image::DynamicImage::from(image::imageops::blur(&half, BLUR_SIGMA))
+                    } else {
+                        img
+                    };
+                    let color = egui::ColorImage::from_rgba_unmultiplied(
+                        [img.width() as usize, img.height() as usize],
+                        img.to_rgba8().as_raw(),
+                    );
+                    icon_ctx.load_texture(key.clone(), color, TextureOptions::default())
+                });
                 let _ = tx_icons_done.send((key, tex));
             }
         });
@@ -135,6 +159,7 @@ impl CardMedia {
             icon_txs: vec![icon_tx],
             icon_next: 0,
             rx_icons,
+            art_order: Vec::new(),
         }
     }
 
@@ -212,6 +237,38 @@ impl CardMedia {
             self.icon_next = self.icon_next.wrapping_add(1);
         }
         None
+    }
+
+    /// 纯卡图缩略（T39）：裁卡面中段插画（7%–93% × 14.5%–57.5%，原比例）→ 48×34 纹理。
+    /// 走图标通道（key = `art:{id}`，单 worker）；命中返回 Some，未命中触发加载返回 None。
+    /// FIFO 上限 [`ART_MAX`]：超限逐出最旧（清单行只用到当前卡组的几十张）。
+    pub fn art_texture(&mut self, id: &str, image_rel: &str) -> Option<&TextureHandle> {
+        let key = format!("art:{id}");
+        if self.icons.contains_key(&key) {
+            return self.icons.get(&key);
+        }
+        if !self.icons_pending.contains(&key) && !self.icons_failed.contains(&key) {
+            while self.art_order.len() >= ART_MAX {
+                let old = self.art_order.remove(0);
+                self.icons.remove(&old);
+            }
+            self.art_order.push(key.clone());
+            self.icons_pending.insert(key.clone());
+            let path = self.root.join(image_rel);
+            if self.icon_txs[self.icon_next % self.icon_txs.len()]
+                .send((key, path))
+                .is_err()
+            {
+                eprintln!("[kz-media] art job 发送失败: {id}");
+            }
+            self.icon_next = self.icon_next.wrapping_add(1);
+        }
+        None
+    }
+
+    /// art 通道已就绪的张数（测试 / 取证用）。
+    pub fn art_len(&self) -> usize {
+        self.icons.keys().filter(|k| k.starts_with("art:")).count()
     }
 
     /// 收割后台加载完成项（每帧调用一次）。
@@ -462,10 +519,132 @@ fn decode_or_cache(
     Some(tex)
 }
 
+/// 缩略源图：优先 thumbs.zip（半尺寸 JPEG，避免逐文件读盘——审计 finding 2），
+/// 未命中 / 缓存未打开回落源图。
+fn art_source(
+    cache_zip: &Arc<Mutex<Option<ZipArchive<std::fs::File>>>>,
+    key: &str,
+    path: &Path,
+) -> Option<image::DynamicImage> {
+    let id = key.strip_prefix("art:")?;
+    let bytes = {
+        let mut guard = cache_zip.lock().ok()?;
+        guard.as_mut().and_then(|z| {
+            let mut f = z.by_name(&format!("{id}.jpg")).ok()?;
+            let mut buf = Vec::with_capacity(32 * 1024);
+            f.read_to_end(&mut buf).ok()?;
+            Some(buf)
+        })
+    };
+    match bytes {
+        Some(b) => image::load_from_memory(&b).ok(),
+        None => image::open(path)
+            .map_err(|e| eprintln!("[kz-media] art 源图解码失败 {key}: {e}"))
+            .ok(),
+    }
+}
+
 /// 源图 → 半尺寸图（瓦片纹理口径 208×293）。
 fn half_rgba(path: &Path) -> Option<image::DynamicImage> {
     let img = image::open(path).ok()?;
     let w = (img.width() / 2).max(1);
     let h = (img.height() / 2).max(1);
     Some(img.resize_exact(w, h, image::imageops::FilterType::Triangle))
+}
+
+/// 纯卡图裁切（旧库 `cards.py::art_crop` 数值）：横向 7%–93%、纵向 14.5%–57.5%，
+/// 保持原比例缩到 [`ART_W`]×[`ART_H`]（1.417 vs 1.412，肉眼无变形——旧库 152×160 的压扁不再沿袭）。
+fn art_of(img: &image::DynamicImage) -> image::DynamicImage {
+    let (w, h) = (img.width() as f32, img.height() as f32);
+    let x0 = (w * 0.07) as u32;
+    let y0 = (h * 0.145) as u32;
+    let x1 = ((w * 0.93) as u32).min(img.width());
+    let y1 = ((h * 0.575) as u32).min(img.height());
+    let crop = img.crop_imm(
+        x0,
+        y0,
+        x1.saturating_sub(x0).max(1),
+        y1.saturating_sub(y0).max(1),
+    );
+    // 居中正方形（需求方 2026-12-14：清单缩略用方图，避免过宽挤掉后面的信息）。
+    let side = crop.width().min(crop.height());
+    let square = crop.crop_imm(
+        (crop.width() - side) / 2,
+        (crop.height() - side) / 2,
+        side.max(1),
+        side.max(1),
+    );
+    square.resize_exact(ART_W, ART_H, image::imageops::FilterType::Lanczos3)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// T39：裁切框 = 7%–93% × 14.5%–57.5% 后取居中正方形 → 40×40（方图、不拉伸）。
+    #[test]
+    fn art_crop_is_centered_square() {
+        let src = image::DynamicImage::new_rgb8(416, 585);
+        let art = art_of(&src);
+        assert_eq!((art.width(), art.height()), (ART_W, ART_H));
+        assert_eq!(ART_W, ART_H, "清单缩略 = 正方形");
+        // 横长 / 竖长源图都出方图（取短边居中裁）。
+        for (w, h) in [(400, 100), (100, 400)] {
+            let art = art_of(&image::DynamicImage::new_rgb8(w, h));
+            assert_eq!((art.width(), art.height()), (ART_W, ART_H));
+        }
+        // 小图/空图不 panic（脏数据防线）。
+        let tiny = art_of(&image::DynamicImage::new_rgb8(1, 1));
+        assert_eq!((tiny.width(), tiny.height()), (ART_W, ART_H));
+    }
+
+    /// T39：缩略优先读 thumbs.zip（生产路径 = 免逐文件刷盘），未命中回落源图。
+    #[test]
+    fn art_source_prefers_zip_then_file() {
+        let dir = std::env::temp_dir().join(format!("kz-media-art-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut png = Vec::new();
+        image::DynamicImage::new_rgb8(208, 293)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let zip_path = dir.join("thumbs.zip");
+        {
+            let mut zw = ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+            zw.start_file("demo.jpg", zip_options()).unwrap();
+            zw.write_all(&png).unwrap();
+            zw.finish().unwrap();
+        }
+        let zip = Arc::new(Mutex::new(Some(
+            ZipArchive::new(std::fs::File::open(&zip_path).unwrap()).unwrap(),
+        )));
+        let hit = art_source(&zip, "art:demo", &dir.join("missing.jpg")).expect("zip 命中");
+        assert_eq!((hit.width(), hit.height()), (208, 293));
+        // 未命中 → 源图；两者都没有 → None（不 panic）。
+        let src = dir.join("plain.png");
+        std::fs::write(&src, &png).unwrap();
+        assert!(art_source(&zip, "art:plain", &src).is_some());
+        assert!(art_source(&zip, "art:none", &dir.join("none.png")).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// T40 选型验证：zip 压含中文文件名的条目再解开，名字与内容原样（M6 卡组库 zip 前置）。
+    #[test]
+    fn zip_roundtrips_chinese_names() {
+        let mut buf = std::io::Cursor::new(Vec::new());
+        let mut zw = ZipWriter::new(&mut buf);
+        zw.start_file("卡组/苏联卡组 1.json", zip_options())
+            .unwrap();
+        zw.write_all(b"{}").unwrap();
+        zw.finish().unwrap();
+
+        let mut zip = ZipArchive::new(std::io::Cursor::new(buf.into_inner())).unwrap();
+        assert_eq!(zip.len(), 1);
+        let mut f = zip
+            .by_name("卡组/苏联卡组 1.json")
+            .expect("中文名按 UTF-8 原样读回");
+        let mut s = String::new();
+        std::io::Read::read_to_string(&mut f, &mut s).unwrap();
+        assert_eq!(s, "{}");
+    }
 }

@@ -26,7 +26,10 @@ use std::{
 
 use axum::{
     extract::{rejection::JsonRejection, DefaultBodyLimit, Path as AxPath, Query, State},
-    http::{header::HOST, StatusCode},
+    http::{
+        header::{CONTENT_DISPOSITION, CONTENT_TYPE, HOST},
+        StatusCode,
+    },
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -37,6 +40,7 @@ use utoipa::{OpenApi, ToSchema};
 use utoipa_swagger_ui::SwaggerUi;
 
 use kz_core::{
+    deckcode::{build_code, format_text, parse_text, DeckText},
     error::KzError,
     filter::{
         nation_from_label, nation_label, rarity_from_label, rarity_label, sort_hits,
@@ -49,6 +53,7 @@ use kz_core::{
     model::{Card, Nation},
     random::{random_buildable_sample, Rng},
 };
+use kz_media::deck_image::{self as deck_img, DeckImageSpec, FontBytes, ImageSlot};
 
 /// 用户库句柄（axum 多线程共享）：`Store` 是单连接句柄，一把互斥锁把接口线程的访问
 /// 串行化；界面进程另开的连接由 SQLite（WAL + busy_timeout）串行。
@@ -62,6 +67,38 @@ pub struct ApiState {
     pub official_version: String,
     /// 用户库（第二册 decks / settings 用）。`None` = 只读装配，这些端点一律 503。
     pub store: Option<SharedStore>,
+    /// 卡组图导出的静态资源（第三册）。`None` = 图片端点 503（只读装配 / 测试）。
+    pub images: Option<ImageAssets>,
+}
+
+/// 卡组图导出资源（T46）：卡图根 + 国家图标目录 + 字体。装配一次、请求间共享。
+#[derive(Clone)]
+pub struct ImageAssets {
+    /// `data/卡牌图片_images`（卡 id → `image_rel` 拼在下面）。
+    pub images_root: PathBuf,
+    /// 国家图标目录（`{词干}_k.png`；词干映射 = kz-core [`Nation::icon_stem`]）。
+    pub icon_dir: PathBuf,
+    pub fonts: deck_img::FontSet,
+}
+
+impl ImageAssets {
+    /// 从目录装配：字体走 kz-media 的来源链（系统微软雅黑 → 目录里的内嵌子集兜底，
+    /// 决策 #95②）。`font_dir` 里需有 `SourceHanSansSC-{Regular,Medium}.subset.ttf`。
+    ///
+    /// # Errors
+    /// 字体文件读不到。
+    pub fn load(images_root: &Path, icon_dir: &Path, font_dir: &Path) -> Result<Self, String> {
+        let read = |name: &str| {
+            std::fs::read(font_dir.join(name)).map_err(|e| format!("读字体 {name} 失败：{e}"))
+        };
+        let regular = read("SourceHanSansSC-Regular.subset.ttf")?;
+        let bold = read("SourceHanSansSC-Medium.subset.ttf")?;
+        Ok(Self {
+            images_root: images_root.to_owned(),
+            icon_dir: icon_dir.to_owned(),
+            fonts: deck_img::resolve_fonts(None, &regular, &bold),
+        })
+    }
 }
 
 impl ApiState {
@@ -83,6 +120,13 @@ impl ApiState {
         self.store = Some(Arc::new(Mutex::new(report.store)));
         Ok((self, report.recovered_from))
     }
+
+    /// 接上卡组图导出资源（第三册图片端点用）；不调 = 图片端点 503。
+    #[must_use]
+    pub fn with_image_assets(mut self, assets: ImageAssets) -> Self {
+        self.images = Some(assets);
+        self
+    }
 }
 
 // ── 错误体（桩定稿口径） ──────────────────────────────────────────────
@@ -91,6 +135,9 @@ impl ApiState {
 pub struct ErrorDetail {
     pub code: String,
     pub message: String,
+    /// 逐条明细（第三册导入失败 = 逐行问题）；空时不出现。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub details: Vec<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -112,9 +159,15 @@ pub enum ApiError {
     /// 请求体不是 application/json（415）。
     #[error("请求体必须是 application/json")]
     UnsupportedMediaType,
+    /// 导入内容解析失败（400，`details` = 逐行问题）。
+    #[error("导入内容有 {} 处问题", .0.len())]
+    ImportRejected(Vec<String>),
     /// 本装配没接用户库（503）。
     #[error("本接口实例未接用户库，卡组与设置端点不可用")]
     StoreUnavailable,
+    /// 本装配没接卡组图资源（503）。
+    #[error("本接口实例未接卡组图资源（卡图 / 图标 / 字体）")]
+    ImageUnavailable,
     #[error("用户库错误：{0}")]
     Store(String),
 }
@@ -129,13 +182,20 @@ impl IntoResponse for ApiError {
             ApiError::UnsupportedMediaType => {
                 (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type")
             }
+            ApiError::ImportRejected(_) => (StatusCode::BAD_REQUEST, "import_rejected"),
             ApiError::StoreUnavailable => (StatusCode::SERVICE_UNAVAILABLE, "store_unavailable"),
+            ApiError::ImageUnavailable => (StatusCode::SERVICE_UNAVAILABLE, "image_unavailable"),
             ApiError::Store(_) => (StatusCode::INTERNAL_SERVER_ERROR, "store_error"),
+        };
+        let details = match &self {
+            ApiError::ImportRejected(items) => items.clone(),
+            _ => Vec::new(),
         };
         let body = ErrorBody {
             error: ErrorDetail {
                 code: code.into(),
                 message: self.to_string(),
+                details,
             },
         };
         (status, Json(body)).into_response()
@@ -962,6 +1022,260 @@ async fn settings_put(
     Ok(Json(SettingDto { key, value }))
 }
 
+// ── 第三册（T46）：导入 / 导出（码 / 文本 / 图片） ─────────────────────
+
+/// 导入请求：卡组码或文本卡表（自动识别——文本里的 `%%` 行按卡组码补充）。
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImportRequest {
+    /// 卡组码（`%%…`）或文本卡表全文。
+    pub content: String,
+}
+
+/// 导出查询：`format` ∈ `code`（缺省）/ `text` / `image`。
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExportQuery {
+    pub format: Option<String>,
+}
+
+/// 码 / 文本导出的 JSON 形态（图片直接回 `image/png` 字节）。
+#[derive(Serialize, ToSchema)]
+pub struct ExportDto {
+    /// `code` / `text`。
+    pub format: String,
+    pub content: String,
+}
+
+/// 导入内容长度上限（字符；旧版同口径 200000）。
+const IMPORT_MAX_CHARS: usize = 200_000;
+
+#[utoipa::path(
+    post, path = "/api/v1/decks/import", tag = "export",
+    request_body = ImportRequest,
+    responses(
+        (status = 201, body = DeckDto),
+        (status = 400, body = ErrorBody),
+        (status = 503, body = ErrorBody),
+    )
+)]
+async fn decks_import(
+    State(st): State<ApiState>,
+    body: Result<Json<ImportRequest>, JsonRejection>,
+) -> ApiStatusResult<DeckDto> {
+    let req = json_body(body)?;
+    let content = req.content.trim();
+    if content.is_empty() {
+        return Err(ApiError::BadRequest("content 不能为空".into()));
+    }
+    if content.chars().count() > IMPORT_MAX_CHARS {
+        return Err(ApiError::BadRequest(format!(
+            "导入内容过长（超过 {IMPORT_MAX_CHARS} 字符）"
+        )));
+    }
+    let parsed = parse_text(content, &st.data);
+    if !parsed.errors.is_empty() {
+        let details: Vec<String> = parsed.errors.iter().map(ToString::to_string).collect();
+        return Err(ApiError::ImportRejected(details));
+    }
+    let (Some(main), Some(ally)) = (parsed.main_nation, parsed.ally_nation) else {
+        // 防御：解析无错时必有主/盟国（缺 = MissingNation 错误）。
+        return Err(ApiError::BadRequest("缺少主国或盟国信息".into()));
+    };
+    // HQ 只在文本明确写了才落库；码导入保持 `null`（= 跟随主国默认总部，与契约一致）。
+    let cards: std::collections::BTreeMap<String, u8> = parsed.cards.into_iter().collect();
+    let deck = with_store(&st, |store| {
+        // 名称行（决策 #95① 导出会写）：1–100 字就用，否则走自动编号。
+        let name = match parsed.name.as_deref().map(str::trim) {
+            Some(raw) if !raw.is_empty() && raw.chars().count() <= 100 => raw.to_owned(),
+            _ => store.deck_next_default_name(main)?,
+        };
+        let mut deck = fresh_deck(name, main, ally, &kz_store::now_iso());
+        deck.hq_name = parsed.hq_name.clone();
+        deck.cards = cards;
+        store.deck_insert(&deck)?;
+        Ok(deck)
+    })?;
+    Ok((StatusCode::CREATED, Json(deck_dto(&deck, &st.data))))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/decks/{id}/export", tag = "export",
+    params(
+        ("id" = String, Path, description = "卡组 id"),
+        ("format" = Option<String>, Query, description = "code（缺省）/ text / image"),
+    ),
+    responses(
+        (status = 200, description = "code/text = ExportDto；image = image/png 字节",
+         body = ExportDto),
+        (status = 400, body = ErrorBody),
+        (status = 404, body = ErrorBody),
+        (status = 409, body = ErrorBody),
+        (status = 503, body = ErrorBody),
+    )
+)]
+async fn decks_export(
+    State(st): State<ApiState>,
+    AxPath(id): AxPath<String>,
+    Query(q): Query<ExportQuery>,
+) -> Result<Response, ApiError> {
+    let deck = with_store(&st, |store| {
+        store
+            .deck_get(&id)?
+            .ok_or_else(|| ApiError::NotFound(format!("卡组 {id}")))
+    })?;
+    let format = q.format.as_deref().unwrap_or("code");
+    let entries = kz_core::deck::ordered_entries(&deck, &st.data);
+    let hq = deck
+        .hq_name
+        .clone()
+        .or_else(|| st.data.hq_default(deck.main_nation).map(str::to_owned));
+    match format {
+        "code" => {
+            let code = build_code(deck.main_nation, deck.ally_nation, &entries, &st.data)
+                .map_err(|e| ApiError::Rule(format!("卡组码生成失败：{e}")))?;
+            Ok(Json(ExportDto {
+                format: "code".into(),
+                content: code,
+            })
+            .into_response())
+        }
+        "text" => {
+            let text = format_text(
+                &DeckText {
+                    name: &deck.name,
+                    main: deck.main_nation,
+                    ally: deck.ally_nation,
+                    hq_name: hq.as_deref(),
+                    cards: &entries,
+                },
+                &st.data,
+            );
+            Ok(Json(ExportDto {
+                format: "text".into(),
+                content: text,
+            })
+            .into_response())
+        }
+        "image" => {
+            let assets = st.images.clone().ok_or(ApiError::ImageUnavailable)?;
+            let data = st.data.clone();
+            let name = deck.name.clone();
+            let png = tokio::task::spawn_blocking(move || render_deck_png(&deck, &data, &assets))
+                .await
+                .map_err(|e| ApiError::Data(format!("卡组图渲染线程失败：{e}")))??;
+            let date = kz_store::now_iso();
+            let file = deck_img::image_file_name(&name, &date[..10.min(date.len())]);
+            Ok(png_response(png, &file))
+        }
+        other => Err(ApiError::BadRequest(format!(
+            "format 只支持 code / text / image（收到「{other}」）"
+        ))),
+    }
+}
+
+/// 卡组 → PNG 字节：core 规划 40 格，这里拼图片/图标路径并交给 kz-media 合成。
+fn render_deck_png(
+    deck: &kz_core::Deck,
+    data: &OfficialData,
+    assets: &ImageAssets,
+) -> Result<Vec<u8>, ApiError> {
+    let core_slots = kz_core::deck_image::deck_image_slots(deck, data);
+    let owned: Vec<(Option<PathBuf>, Option<PathBuf>)> = core_slots
+        .iter()
+        .map(|s| match s {
+            kz_core::DeckImageSlot::Card(id) => {
+                let card = data.card(id);
+                // 未知卡码（DIY / 脏数据）：图标回落主国（M9 接 DIY 库后换）。
+                let nation = card.map(|c| c.nation).unwrap_or(deck.main_nation);
+                (
+                    card.map(|c| assets.images_root.join(&c.image_rel)),
+                    icon_path(assets, nation),
+                )
+            }
+            kz_core::DeckImageSlot::Hq { nation, .. }
+            | kz_core::DeckImageSlot::Blank { nation } => (None, icon_path(assets, *nation)),
+        })
+        .collect();
+    let slots: Vec<ImageSlot<'_>> = core_slots
+        .iter()
+        .zip(&owned)
+        .map(|(s, (image, icon))| match s {
+            kz_core::DeckImageSlot::Card(_) => ImageSlot::Card {
+                image: image.as_deref(),
+                icon: icon.as_deref(),
+            },
+            kz_core::DeckImageSlot::Hq { label, .. } => ImageSlot::Frame {
+                icon: icon.as_deref(),
+                label,
+            },
+            kz_core::DeckImageSlot::Blank { .. } => ImageSlot::Frame {
+                icon: icon.as_deref(),
+                label: "",
+            },
+        })
+        .collect();
+    let entries = kz_core::deck::ordered_entries(deck, data);
+    let code = build_code(deck.main_nation, deck.ally_nation, &entries, data).unwrap_or_default();
+    let subtitle = kz_core::nation_line(deck.main_nation, deck.ally_nation, false);
+    let spec = DeckImageSpec {
+        title: &deck.name,
+        subtitle: &subtitle,
+        code: &code,
+        slots: &slots,
+    };
+    deck_img::render_png(
+        &spec,
+        &FontBytes {
+            regular: &assets.fonts.regular,
+            bold: &assets.fonts.bold,
+        },
+    )
+    .map_err(|e| ApiError::Data(format!("卡组图渲染失败：{e}")))
+}
+
+/// 国家图标路径（`{词干}_k.png` → `_w` → 无后缀，旧版同序）。
+fn icon_path(assets: &ImageAssets, nation: Nation) -> Option<PathBuf> {
+    let stem = nation.icon_stem()?;
+    ["_k", "_w", ""]
+        .iter()
+        .map(|s| assets.icon_dir.join(format!("{stem}{s}.png")))
+        .find(|p| p.is_file())
+}
+
+/// PNG 响应：`Content-Type: image/png` + RFC 6266 文件名（中文走 `filename*`）。
+fn png_response(bytes: Vec<u8>, file_name: &str) -> Response {
+    let mut res = Response::new(axum::body::Body::from(bytes));
+    res.headers_mut()
+        .insert(CONTENT_TYPE, "image/png".parse().expect("静态头"));
+    // ASCII 兜底名 + RFC 5987 百分号编码的 UTF-8 名（中文卡组名）。
+    let ascii: String = if file_name.is_ascii() {
+        file_name.to_owned()
+    } else {
+        "deck.png".to_owned()
+    };
+    let encoded = percent_encode(file_name);
+    let cd = format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}");
+    res.headers_mut().insert(
+        CONTENT_DISPOSITION,
+        cd.parse().expect("文件名已编码为 ASCII"),
+    );
+    res
+}
+
+/// RFC 5987 百分号编码（非 unreserved 字节一律 `%XX`）。
+fn percent_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 3);
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 // ── OpenAPI / Swagger ────────────────────────────────────────────────
 
 #[derive(OpenApi)]
@@ -974,6 +1288,7 @@ async fn settings_put(
     paths(
         health, meta, stats, cards, card_detail, random_cards,
         decks_list, decks_create, decks_detail, decks_update, decks_delete, decks_add_card,
+        decks_import, decks_export,
         settings_list, settings_get, settings_put
     ),
     components(
@@ -981,12 +1296,14 @@ async fn settings_put(
                 RelationDto, CardListResponse, CardDetailResponse, RandomResponse,
                 ErrorBody, ErrorDetail,
                 DeckCardDto, DeckDto, DeckListResponse, CreateDeckRequest, UpdateDeckRequest,
-                AddCardRequest, SettingValueRequest, SettingsResponse, SettingDto)
+                AddCardRequest, SettingValueRequest, SettingsResponse, SettingDto,
+                ImportRequest, ExportQuery, ExportDto)
     ),
     tags(
         (name = "cards", description = "官方卡查询（第一册，只读）"),
         (name = "decks", description = "卡组：列表 / 新建 / 详情 / 改名 / 高亮 / 软删 / 加卡（第二册）"),
-        (name = "settings", description = "设置：读 / 整键覆盖（第二册）")
+        (name = "settings", description = "设置：读 / 整键覆盖（第二册）"),
+        (name = "export", description = "导入 / 导出：卡组码、文本卡表、卡组图 PNG（第三册）")
     )
 )]
 struct ApiDoc;
@@ -1004,6 +1321,9 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/v1/cards/{id}", get(card_detail))
         // 第二册（T32）：decks / settings。
         .route("/api/v1/decks", get(decks_list).post(decks_create))
+        // 第三册（T46）：导入 + 导出（code / text / image）。
+        .route("/api/v1/decks/import", post(decks_import))
+        .route("/api/v1/decks/{id}/export", get(decks_export))
         .route(
             "/api/v1/decks/{id}",
             get(decks_detail).patch(decks_update).delete(decks_delete),
@@ -1033,6 +1353,7 @@ pub fn load_data(data_dir: &Path) -> Result<ApiState, KzError> {
         data: Arc::new(OfficialData::build(cards, relations, hqs)?),
         official_version: read_official_version(data_dir),
         store: None,
+        images: None,
     })
 }
 
@@ -1062,6 +1383,7 @@ async fn host_guard(req: axum::extract::Request, next: axum::middleware::Next) -
             error: ErrorDetail {
                 code: "forbidden".into(),
                 message: "Host 不在允许列表（127.0.0.1/localhost）".into(),
+                details: Vec::new(),
             },
         };
         return (StatusCode::FORBIDDEN, Json(body)).into_response();
@@ -1072,15 +1394,32 @@ async fn host_guard(req: axum::extract::Request, next: axum::middleware::Next) -
 /// `karzsland serve` 入口（阻塞；自建 tokio 运行时）。永不弹窗（#28）：
 /// 失败返回 Err 文本，由调用方 stderr + 退出码处理。
 ///
+/// serve 的静态资源目录（第三册卡组图导出用；`kz-app` 的 bin 负责给）。
+pub struct ServeAssets<'a> {
+    pub icon_dir: &'a Path,
+    pub font_dir: &'a Path,
+}
+
 /// `data_dir` = 官方数据根（只读）；`user_dir` = 用户数据根（里面的 `user.db` / `backups/`，
 /// 与界面同一个文件——第二册端点读写它，由 SQLite 串行）。
 ///
 /// # Errors
-/// 数据加载失败 / 用户库打不开且无副本可恢复 / 端口绑定失败。
-pub fn run_serve(data_dir: &Path, user_dir: &Path, port: u16) -> Result<(), String> {
+/// 数据加载失败 / 用户库打不开且无副本可恢复 / 卡组图资源读不到 / 端口绑定失败。
+pub fn run_serve(
+    data_dir: &Path,
+    user_dir: &Path,
+    port: u16,
+    assets: ServeAssets<'_>,
+) -> Result<(), String> {
+    let images = ImageAssets::load(
+        &data_dir.join("卡牌图片_images"),
+        assets.icon_dir,
+        assets.font_dir,
+    )?;
     let (state, recovered_from) = load_data(data_dir)
         .map_err(|e| format!("数据加载失败：{e}"))?
         .with_user_db(&user_dir.join("user.db"), &user_dir.join("backups"))?;
+    let state = state.with_image_assets(images);
     println!(
         "[serve] 数据就绪：{} 卡 / {} 关系（官方库版本 {}）",
         state.data.cards.len(),

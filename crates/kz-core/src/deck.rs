@@ -15,6 +15,9 @@ use crate::model::Nation;
 /// 卡组模式：官方卡组（M9 增加 diy，§9.2）。
 pub const MODE_OFFICIAL: &str = "official";
 
+/// 卡组模式：DIY（决策 #82——编辑器里官方卡组确认后转 DIY；候选放开任意国家）。
+pub const MODE_DIY: &str = "diy";
+
 /// 卡组行 ↔ 数据库列的国家表示 = 中文标签（「苏联」），与 UI / 接口口径一致；
 /// 双向转换走 [`nation_label`] / [`nation_from_label`]，不用官方 JSON 的「04苏联」前缀键。
 pub fn nation_to_col(n: Nation) -> &'static str {
@@ -104,6 +107,25 @@ pub fn next_default_name(existing: &[String], nation: Nation) -> String {
 
 /// 卡组总上限 = 39 主卡 + 总部占位 1（决策 #30 规则口径；规则引擎 T30 细化）。
 pub const DECK_CAP_TOTAL: u16 = 40;
+
+/// 导出/展示规范顺序（决策 #95①）：费用升序 → 卡名 → id；未知卡码（DIY / 脏数据）排末尾。
+/// 卡组图（T45）、文本卡表（T42/T46）共用同一排序；界面清单默认「费用升序」同口径。
+pub fn ordered_entries(deck: &Deck, data: &crate::index::OfficialData) -> Vec<(String, u8)> {
+    let mut v: Vec<(String, u8)> = deck.cards.iter().map(|(id, &n)| (id.clone(), n)).collect();
+    v.sort_by(|a, b| entry_key(data, &a.0).cmp(&entry_key(data, &b.0)));
+    v
+}
+
+/// 排序键：费用 → 卡名 → id（未知卡码费用记 `u8::MAX`、名称记 id）。
+fn entry_key<'d, 'i: 'd>(
+    data: &'d crate::index::OfficialData,
+    id: &'i str,
+) -> (u8, &'d str, &'i str) {
+    match data.card(id) {
+        Some(c) => (c.cost.unwrap_or(0), c.name.as_str(), id),
+        None => (u8::MAX, id, id),
+    }
+}
 
 /// 国家行文本。默认双名「苏联 + 美国」（样机 05 交互源 F.deckCards 口径）；`only_ally = true` 只显盟国名
 /// （决策 #41 条件化，需求方 2026-12-12 拍板：筛选面板点了主国后才只显盟国，
@@ -198,7 +220,7 @@ pub enum Violation {
 impl std::fmt::Display for Violation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::MainCap { count, cap } => write!(f, "主卡 {count} 张超过上限 {cap}"),
+            Self::MainCap { count, cap } => write!(f, "卡组 {count} 张超过总数上限 {cap}"),
             Self::AllyCap { count, cap } => write!(f, "盟国卡 {count} 张超过上限 {cap}"),
             Self::CopyCap { code, count, cap } => write!(f, "{code} {count} 张超过同名上限 {cap}"),
             Self::NationNotAllowed { code } => write!(f, "{code} 不属于主国/盟国/中立"),
@@ -216,10 +238,11 @@ pub fn validate_deck(deck: &Deck, data: &crate::index::OfficialData) -> Vec<Viol
     if deck.ally_nation == deck.main_nation {
         out.push(Violation::AllyEqMain);
     }
+    // main_cap 语义 = 卡组**总卡数**上限（默认 39，HQ 不计）；ally 12 是它的子集。
     let main_cap = deck.main_cap.unwrap_or(39);
     let ally_cap = deck.ally_cap.unwrap_or(12);
     let ally_gold_ok = deck.ally_gold_allowed.unwrap_or(false);
-    let (mut main_n, mut ally_n) = (0u16, 0u16);
+    let mut ally_n = 0u16;
     for (code, &n) in &deck.cards {
         let Some(&idx) = data.by_id.get(code) else {
             continue;
@@ -248,13 +271,13 @@ pub fn validate_deck(deck: &Deck, data: &crate::index::OfficialData) -> Vec<Viol
         }
         if ally_side {
             ally_n += n as u16;
-        } else {
-            main_n += n as u16;
         }
     }
-    if main_n > main_cap {
+    // 总数按卡表全部张数（含未知/DIY 码，不能被脏码少算）；HQ 不在卡表。
+    let total = deck.total_count();
+    if total > main_cap {
         out.push(Violation::MainCap {
-            count: main_n,
+            count: total,
             cap: main_cap,
         });
     }
@@ -267,52 +290,159 @@ pub fn validate_deck(deck: &Deck, data: &crate::index::OfficialData) -> Vec<Viol
     out
 }
 
+/// 主卡 / 盟国卡张数（编辑器底部「主国 n · 盟国 n」；中立算主卡侧，与 [`can_add`]
+/// 和 [`validate_deck`] 同口径）。未知卡码跳过不崩。
+pub fn side_counts(deck: &Deck, data: &crate::index::OfficialData) -> (u16, u16) {
+    let (mut main_n, mut ally_n) = (0u16, 0u16);
+    for (code, &n) in &deck.cards {
+        let Some(&idx) = data.by_id.get(code) else {
+            continue;
+        };
+        let card = &data.cards[idx];
+        if card.nation == deck.ally_nation && card.nation != deck.main_nation {
+            ally_n += n as u16;
+        } else {
+            main_n += n as u16;
+        }
+    }
+    (main_n, ally_n)
+}
+
+/// 费用曲线（产品 54；旧库 `deck-edit.js::costCurveData` 口径）：0–6 费各一桶、
+/// 7 费及以上并入末桶；同时统计单位 / 指令 / 反制张数。未知卡码（DIY / 脏数据）跳过，
+/// 总部占位不在卡表、天然不计。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CostCurve {
+    /// `bins[0..=6]` = 该费用张数，`bins[7]` = 7 费及以上。
+    pub bins: [u16; 8],
+    pub unit: u16,
+    pub order: u16,
+    pub counter: u16,
+}
+
+impl CostCurve {
+    /// 峰值（柱高缩放用；空卡组 = 0）。
+    pub fn peak(&self) -> u16 {
+        self.bins.iter().copied().max().unwrap_or(0)
+    }
+}
+
+/// 类型排序档：单位 0 / 反制 1 / 指令 2 / 其他 3。旧库按 `localeCompare("zh")` 拼音序
+/// （单 dan < 反 fan < 指 zhi），无拼音库故取同序固定档；同档内由调用方按费用 + 卡名兜底。
+pub fn card_kind_rank(card_type: &str) -> u8 {
+    if card_type.ends_with("单位") {
+        0
+    } else if card_type == "反制" {
+        1
+    } else if card_type == "指令" {
+        2
+    } else {
+        3
+    }
+}
+
+pub fn cost_curve(deck: &Deck, data: &crate::index::OfficialData) -> CostCurve {
+    let mut curve = CostCurve::default();
+    for (code, &n) in &deck.cards {
+        if n == 0 {
+            continue;
+        }
+        let Some(card) = data.card(code) else {
+            continue;
+        };
+        let bucket = card.cost.unwrap_or(0).min(7) as usize;
+        curve.bins[bucket] = curve.bins[bucket].saturating_add(n as u16);
+        let n = n as u16;
+        match card_kind_rank(&card.card_type) {
+            0 => curve.unit = curve.unit.saturating_add(n),
+            1 => curve.counter = curve.counter.saturating_add(n),
+            2 => curve.order = curve.order.saturating_add(n),
+            _ => {}
+        }
+    }
+    curve
+}
+
 /// 单张卡能否加入（can_add：加 1 张后的即时判定；Err = 中文原因）。
-/// 中立卡算主卡侧（39 总量内）。
+/// 中立卡算主卡侧（39 总量内）。DIY 模式（[`MODE_DIY`]）放开国家限制。
 pub fn can_add(
     card: &crate::model::Card,
     deck: &Deck,
     data: &crate::index::OfficialData,
     current_count: u8,
 ) -> Result<(), String> {
-    use crate::model::{Card, Nation, Rarity};
     if !card.buildable() {
         return Err("不可构筑（衍生物/老兵）".into());
     }
-    let ally_side = card.nation == deck.ally_nation && card.nation != deck.main_nation;
-    if card.nation != deck.main_nation && !ally_side && card.nation != Nation::Neutral {
+    can_add_side(
+        card.nation,
+        card.rarity,
+        deck,
+        data,
+        current_count,
+        deck.mode == MODE_DIY,
+    )
+}
+
+/// 卡片视图（官方 / DIY）版的 can_add：候选区两种条目共用一套规则
+/// （决策 #81 编辑器 = 卡牌库同款数据源，DIY 三态保留）。
+pub fn can_add_entry(
+    entry: &crate::diy::CardEntry<'_>,
+    deck: &Deck,
+    data: &crate::index::OfficialData,
+    current_count: u8,
+) -> Result<(), String> {
+    match entry {
+        crate::diy::CardEntry::Official(c) => can_add(c, deck, data, current_count),
+        crate::diy::CardEntry::Diy(d) => {
+            // shortcut: DIY 卡码不在官方索引里，主/盟侧张数只统计官方卡；M9 接 DIY 库时补。
+            can_add_side(
+                d.nation,
+                d.rarity,
+                deck,
+                data,
+                current_count,
+                deck.mode == MODE_DIY,
+            )
+        }
+    }
+}
+
+/// 国家 / 稀有度维度规则（官方卡与 DIY 卡共用）。`unrestricted_nation` = DIY 模式。
+fn can_add_side(
+    nation: crate::model::Nation,
+    rarity: crate::model::Rarity,
+    deck: &Deck,
+    data: &crate::index::OfficialData,
+    current_count: u8,
+    unrestricted_nation: bool,
+) -> Result<(), String> {
+    use crate::model::{Nation, Rarity};
+    let ally_side = nation == deck.ally_nation && nation != deck.main_nation;
+    if !unrestricted_nation && nation != deck.main_nation && !ally_side && nation != Nation::Neutral
+    {
         return Err("不属于主国/盟国/中立".into());
     }
-    if ally_side && card.rarity == Rarity::Gold && !deck.ally_gold_allowed.unwrap_or(false) {
+    if ally_side && rarity == Rarity::Gold && !deck.ally_gold_allowed.unwrap_or(false) {
         return Err("盟国金卡".into());
     }
-    let cap = copy_cap(card.rarity);
+    let cap = copy_cap(rarity);
     if current_count + 1 > cap {
         return Err(format!("同名上限 {cap} 张"));
     }
-    let (mut main_n, mut ally_n) = (0u16, 0u16);
-    for (code, &n) in &deck.cards {
-        let Some(&idx) = data.by_id.get(code) else {
-            continue;
-        };
-        let c: &Card = &data.cards[idx];
-        if c.nation == deck.ally_nation && c.nation != deck.main_nation {
-            ally_n += n as u16;
-        } else {
-            main_n += n as u16;
+    // 盟国子上限（≤12）先判，再判卡组总数上限（39，含盟国；HQ 不占）。
+    // 旧库 `deck-rules.json`：total 40 含 HQ = 39 张卡 + HQ 1；allyMax 12 是 39 的子集。
+    let (_, ally_n) = side_counts(deck, data);
+    if ally_side {
+        let ally_cap = deck.ally_cap.unwrap_or(12);
+        if ally_n + 1 > ally_cap {
+            return Err(format!("盟国 {ally_cap} 张上限"));
         }
     }
-    let (total, cap) = if ally_side {
-        (ally_n, deck.ally_cap.unwrap_or(12))
-    } else {
-        (main_n, deck.main_cap.unwrap_or(39))
-    };
-    if total + 1 > cap {
-        return Err(if ally_side {
-            format!("盟国 {cap} 张上限")
-        } else {
-            format!("主卡 {cap} 张上限")
-        });
+    let total_cap = deck.main_cap.unwrap_or(39);
+    let total = deck.total_count();
+    if total + 1 > total_cap {
+        return Err(format!("卡组总数 {total_cap} 张上限"));
     }
     Ok(())
 }

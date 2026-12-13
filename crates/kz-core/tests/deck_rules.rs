@@ -4,9 +4,12 @@
 use std::{fs::File, path::PathBuf};
 
 use kz_core::{
-    deck::{can_add, copy_cap, next_default_name, validate_deck, Violation, DECK_CAP_TOTAL},
+    deck::{
+        can_add, can_add_entry, copy_cap, cost_curve, next_default_name, side_counts,
+        validate_deck, Violation, DECK_CAP_TOTAL,
+    },
     load_hq_placeholders_from_reader, load_official_from_reader, load_relations_from_reader, Card,
-    Deck, Nation, OfficialData, Rarity, MODE_OFFICIAL,
+    CardEntry, Deck, DiyCard, Nation, OfficialData, Rarity, MODE_DIY, MODE_OFFICIAL,
 };
 use std::collections::BTreeMap;
 
@@ -260,4 +263,129 @@ fn can_add_matrix() {
     // 脏码不计入总量（卡表含未知码不 panic）
     d.cards.insert("not_a_card".into(), 3);
     assert!(can_add(sov_iron, &d, &data, 0).is_ok());
+}
+
+/// 决策 #82：DIY 模式放开国家限制；官方卡与 DIY 卡共用同名/上限规则。
+#[test]
+fn diy_mode_unrestricted_nation_and_diy_entries() {
+    let data = load_all();
+    let french = find(&data, &|c: &Card| {
+        c.nation == Nation::France && c.buildable()
+    });
+    let mut ofic = deck_of(Nation::SovietUnion, Nation::UnitedStates);
+    assert!(
+        can_add(french, &ofic, &data, 0).is_err(),
+        "官方模式禁别国卡"
+    );
+    ofic.mode = MODE_DIY.into();
+    assert!(can_add(french, &ofic, &data, 0).is_ok(), "DIY 放开国家");
+
+    // DIY 卡：官方模式下仍受国家限制，DIY 模式下可入；同名上限按稀有度。
+    let diy = DiyCard {
+        code: "202612131200TEST".into(),
+        name: "测试 DIY".into(),
+        nation: Nation::France,
+        cost: Some(2),
+        action_cost: None,
+        attack: None,
+        defense: None,
+        rarity: Rarity::Iron,
+        card_type: "指令".into(),
+        series: "DIY".into(),
+        text: String::new(),
+        keywords: Vec::new(),
+        thumb_rel: String::new(),
+        layout: serde_json::Value::Null,
+    };
+    let entry = CardEntry::Diy(&diy);
+    assert!(
+        can_add_entry(&entry, &ofic, &data, 0).is_ok(),
+        "DIY 模式 DIY 卡可入"
+    );
+    assert!(can_add_entry(
+        &entry,
+        &deck_of(Nation::SovietUnion, Nation::UnitedStates),
+        &data,
+        0
+    )
+    .is_err());
+    assert!(
+        can_add_entry(&entry, &ofic, &data, 4).is_err(),
+        "铁卡同名上限 4"
+    );
+}
+
+#[test]
+fn side_counts_neutral_on_main_side() {
+    let data = load_all();
+    let mut d = deck_of(Nation::SovietUnion, Nation::UnitedStates);
+    let sov = find(&data, &|c| c.nation == Nation::SovietUnion).id.clone();
+    let us = find(&data, &|c| c.nation == Nation::UnitedStates)
+        .id
+        .clone();
+    let neu = find(&data, &|c| c.nation == Nation::Neutral).id.clone();
+    d.add_card(&sov, 2);
+    d.add_card(&us, 3);
+    d.add_card(&neu, 1);
+    assert_eq!(side_counts(&d, &data), (3, 3), "中立算主卡侧");
+    d.cards.insert("not_a_card".into(), 5);
+    assert_eq!(side_counts(&d, &data), (3, 3), "脏码跳过不崩");
+}
+
+/// T39 费用曲线：0–6 分桶 + 7 费及以上并末桶；单位 / 指令 / 反制按张数统计；
+/// 未知卡码与无费用卡的处理（产品 54）。
+#[test]
+fn cost_curve_buckets_and_kinds() {
+    let data = load_all();
+    let mut d = deck_of(Nation::SovietUnion, Nation::UnitedStates);
+    let unit = find(&data, &|c| {
+        c.buildable() && c.cost == Some(2) && c.card_type.ends_with("单位")
+    })
+    .id
+    .clone();
+    let order = find(&data, &|c| c.buildable() && c.card_type == "指令")
+        .id
+        .clone();
+    let counter = find(&data, &|c| {
+        c.buildable() && c.card_type == "反制" && c.cost == Some(1)
+    })
+    .id
+    .clone();
+    let high = find(&data, &|c| c.buildable() && c.cost == Some(10))
+        .id
+        .clone();
+    d.add_card(&unit, 2);
+    d.add_card(&order, 3);
+    d.add_card(&counter, 1);
+    d.add_card(&high, 1);
+    d.add_card("diy_unknown_code", 2); // 未知码跳过（DIY / 脏数据）
+
+    let curve = cost_curve(&d, &data);
+    // 单卡卡组验证「进自己的费用桶」与 7 费及以上并末桶；总表只验合计与类型统计。
+    let order_bin = data.card(&order).unwrap().cost.unwrap_or(0).min(7) as usize;
+    let mut only_order = deck_of(Nation::SovietUnion, Nation::UnitedStates);
+    only_order.add_card(&order, 3);
+    assert_eq!(cost_curve(&only_order, &data).bins[order_bin], 3);
+    let mut only_high = deck_of(Nation::SovietUnion, Nation::UnitedStates);
+    only_high.add_card(&high, 1);
+    assert_eq!(cost_curve(&only_high, &data).bins[7], 1, "10 费进 7+ 桶");
+    assert_eq!(curve.bins[2], 2, "2 费桶");
+    assert_eq!(curve.bins[1], 1, "反制 1 费桶");
+    assert_eq!(
+        curve.bins.iter().sum::<u16>(),
+        7,
+        "分桶合计 = 已知卡张数（未知码不计）"
+    );
+    // 10 费那张可能是指令（数据事实：小国成员 = 指令），故期望值按它的实际类型加一。
+    let high_order = u16::from(data.card(&high).unwrap().card_type == "指令");
+    assert_eq!(
+        (curve.unit, curve.order, curve.counter),
+        (2, 3 + high_order, 1)
+    );
+
+    // 空卡组全零（曲线弹窗无数据分支）。
+    assert_eq!(
+        cost_curve(&deck_of(Nation::SovietUnion, Nation::UnitedStates), &data).peak(),
+        0
+    );
 }

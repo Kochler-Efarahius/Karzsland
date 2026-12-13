@@ -4,7 +4,7 @@
 //! - 行数 = **4 行完整 + 第五行露 20%**（卡牌库 PEEK 同款滚动暗示）；间隙 8px（卡牌库同款）；
 //! - 整卡比例 = 卡牌 416:585（黑条叠加在卡内底部，不额外占高）；
 //! - 「新建卡组」虚线卡恒**第一行第一列**（修订 K4，顶栏按钮取消后即新建主入口 #40），
-//!   四边虚线统一深灰；
+//!   四边虚线统一深灰；「上次编辑 / 继续编辑」虚线卡恒**第一行第二列**（#84/#87）；
 //! - 高亮态 = 黑条变金色 + ★ 黑色加大；彩蛋（kz-core [`kz_core::deck::is_soviet_flag_egg`]）
 //!   = 信息条整条苏联国旗（红底金锤镰★图案，无任何文字）。
 //!
@@ -61,6 +61,8 @@ pub struct DecksPage {
     pub located: Option<String>,
     /// 点「新建卡组」虚线卡 → 请求新建浮层（T28 浮层接管）。
     pub requested_new: bool,
+    /// 双击卡组卡 → 请求进编辑器（T35，决策 #80）；app.rs 取走并切页。
+    pub requested_edit: Option<String>,
     /// 筛选主国（T49 面板接线；Some = 已筛选）。
     pub filter_main: Option<Nation>,
     /// 筛选盟国（Some = 已筛选）。
@@ -103,6 +105,7 @@ impl DecksPage {
         decks: &[Deck],
         data: &OfficialData,
         media: &mut kz_media::CardMedia,
+        last_edited: Option<&Deck>,
     ) {
         // 页头（K1：标题 + 提示 + 计数；「筛选」按钮随 T49 筛选面板一起上）。
         ui.add_space(12.0);
@@ -172,6 +175,10 @@ impl DecksPage {
                     &resp,
                     new_card_subtitle(self.filter_main, self.filter_ally),
                 );
+                ui.add_space(GAP);
+                let (crect, cresp) =
+                    ui.allocate_exact_size(Vec2::new(tile_w, tile_h), egui::Sense::click());
+                paint_continue_card(ui, crect, &cresp, None, &icon_dir, media);
             });
             let cx = rest.center().x;
             let cy = rest.top() + rest.height() * 0.30;
@@ -207,7 +214,7 @@ impl DecksPage {
             let viewport_h = (ROWS * tile_h + ROWS * GAP + PEEK * tile_h)
                 .min(ui.available_height())
                 .max(row_h);
-            let total_cells = decks.len() + 1; // 新建虚线卡占 idx 0（恒第一行第一列）
+            let total_cells = decks.len() + 2; // 新建卡 idx0 + 继续编辑 idx1（#84）
             let total_rows = total_cells.div_ceil(cols);
 
             // located → 滚动到目标卡组所在行（product-spec 98 跳转定位，用后不清——
@@ -215,7 +222,7 @@ impl DecksPage {
             let mut scroll_row: Option<usize> = None;
             if let Some(id) = located.as_deref() {
                 if let Some(i) = decks.iter().position(|d| d.id == id) {
-                    scroll_row = Some((i + 1) / cols);
+                    scroll_row = Some((i + 2) / cols);
                 }
             }
 
@@ -253,8 +260,22 @@ impl DecksPage {
                                         new_card_subtitle(self.filter_main, self.filter_ally),
                                     )
                                 }
+                                1 => {
+                                    if paint_continue_card(
+                                        ui,
+                                        rect,
+                                        &resp,
+                                        last_edited,
+                                        &icon_dir,
+                                        media,
+                                    ) {
+                                        if let Some(d) = last_edited {
+                                            self.requested_edit = Some(d.id.clone());
+                                        }
+                                    }
+                                }
                                 i => {
-                                    let di = i - 1;
+                                    let di = i - 2;
                                     paint_deck_card(
                                         ui,
                                         rect,
@@ -267,6 +288,18 @@ impl DecksPage {
                                         egg_tex.as_ref(),
                                     );
                                     let want = &decks[di].id;
+                                    // 无障碍名（读屏 / kittest 双击入口测试，坑 #36）。
+                                    resp.widget_info(|| {
+                                        egui::WidgetInfo::labeled(
+                                            egui::accesskit::Role::Button,
+                                            true,
+                                            format!("卡组 {}", decks[di].name),
+                                        )
+                                    });
+                                    // 双击进编辑器（T35 / 决策 #80）；单击仍是选中。
+                                    if resp.double_clicked() {
+                                        self.requested_edit = Some(want.clone());
+                                    }
                                     if resp.clicked() {
                                         // 选中切换（样机 is-open 的 T27 前身；操作面板 T47 接）。
                                         self.selected = if self.selected.as_deref() == Some(want) {
@@ -566,6 +599,87 @@ fn paint_new_card(ui: &mut egui::Ui, rect: Rect, resp: &egui::Response, subtitle
         style::DIM,
     );
     resp.clicked()
+}
+
+/// 「上次编辑 / 继续编辑」虚线卡（决策 #84 + #87，恒第一行第二列）：版式对标新建卡——
+/// 灰主国图标占「+」位（cy−16）、标题与「新建卡组」同排（cy+10）、小字与「主国+盟国」同排
+/// （cy+28）。有上次编辑 = 标题「上次编辑」+ 卡组名；无 = 「继续编辑」+「暂无上次编辑」置灰。
+fn paint_continue_card(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    resp: &egui::Response,
+    last: Option<&Deck>,
+    icon_dir: &std::path::Path,
+    media: &mut kz_media::CardMedia,
+) -> bool {
+    let enabled = last.is_some();
+    let painter = ui.painter();
+    let t = anim::toggle(
+        ui.ctx(),
+        Id::unique("decks_continue_hover"),
+        resp.hovered() && enabled,
+        style::MOTION_SMALL,
+    );
+    painter.rect_filled(rect, 0.0, blend(style::BG, style::SURFACE2, t));
+    let color = blend(
+        if enabled { style::DIM } else { style::MUTED2 },
+        style::INK,
+        t,
+    );
+    dashed_rect(painter, rect.shrink(1.0), color, 6.0, 5.0);
+    let cx = rect.center();
+    // 图标位 = 新建卡的「+」（26px 字在 cy−16）；有上次编辑才画，否则留空。
+    if let Some(d) = last {
+        let icon = Rect::from_center_size(Pos2::new(cx.x, cx.y - 16.0), Vec2::splat(22.0));
+        if let Some(tex) =
+            crate::widgets::nation_grid::stem_of(d.main_nation, icon_dir, "_k", media)
+        {
+            painter.image(
+                tex.id(),
+                icon,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                // 灰度 = 黑图标按 alpha 混合（#84「灰色主国图标」）。
+                Color32::from_rgba_unmultiplied(255, 255, 255, 120),
+            );
+        }
+    }
+    painter.text(
+        Pos2::new(cx.x, cx.y + 10.0),
+        Align2::CENTER_CENTER,
+        if enabled {
+            "上次编辑"
+        } else {
+            "继续编辑"
+        },
+        FontId::proportional(12.0),
+        if enabled { style::INK } else { style::DIM },
+    );
+    let subtitle = last.map_or("暂无上次编辑", |d| d.name.as_str());
+    painter.text(
+        Pos2::new(cx.x, cx.y + 28.0),
+        Align2::CENTER_CENTER,
+        subtitle,
+        FontId::proportional(10.0),
+        if enabled { style::DIM } else { style::MUTED2 },
+    );
+    if let Some(d) = last {
+        resp.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::accesskit::Role::Button,
+                true,
+                format!("上次编辑 {}", d.name),
+            )
+        });
+    } else {
+        resp.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::accesskit::Role::Button,
+                false,
+                "继续编辑 暂无上次编辑",
+            )
+        });
+    }
+    resp.clicked() && enabled
 }
 
 /// 选中 / 定位描边：选中 = INK 常亮；搜索定位 = INK（点击别处清除）。

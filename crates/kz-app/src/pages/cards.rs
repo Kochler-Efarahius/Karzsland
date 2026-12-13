@@ -6,11 +6,14 @@
 //! 筛选 / 排序 / 搜索逻辑在 kz-core::filter（T16 下沉，T91 / T22 复用）。
 
 use crate::widgets::pixel;
-use egui::{pos2, vec2, Align2, Color32, Id, Rect, ScrollArea, Sense, Stroke, Vec2};
+use egui::{pos2, vec2, Align2, Color32, FontId, Id, Rect, ScrollArea, Sense, Stroke, Vec2};
 
 use super::Page;
 use crate::style;
 use crate::widgets::anim;
+/// 卡图原始比例（416×585）。首页卡牌墙 / 详情节沿用旧路径，常量本体在共享瓦片。
+pub use crate::widgets::card_tile::IMG_RATIO;
+use crate::widgets::card_tile::{tile, DragCard, TileAdd};
 use crate::widgets::nation_grid::{NationGrid, NationRow};
 use crate::widgets::overlay::{centered_target, Overlay};
 use kz_core::{
@@ -25,8 +28,9 @@ use kz_media::CardMedia;
 // 侧栏宽度 = style::SIDE_FILTER_W（左 253）/ style::SIDE_DETAIL_W（右 340）——决策 #49，
 // 左右不再共用一个常量（T19 返工二曾并为单一 SIDE_W=244，与样机 .side.detail 340 冲突）。
 const GAP: f32 = 8.0;
-/// 卡图原始比例（416×585）。首页卡牌墙（T22 四层背景，2026-12-11 返工）复用。
-pub const IMG_RATIO: f32 = 585.0 / 416.0;
+/// 列数优先模式（编辑器 `grid_cols_max`）的最小瓦片宽：1440 宽下中栏 ≈906 → 7 列，
+/// 窄窗按宽度降到 2 列（决策 #83「2–7 自适应」）。卡牌库仍走行数优先公式。
+const GRID_MIN_TILE_W: f32 = 112.0;
 /// 露出行可见高度占整卡高的比例（第 n+1 行顶部露出 + 渐变——需求方 2026-12-10）。
 const PEEK_FRACTION: f32 = 0.3;
 
@@ -64,6 +68,8 @@ const LIST_CORE_COLS: usize = 3;
 const LIST_TILED_COLS_MAX: usize = 4;
 /// 紧凑单元格最小宽（名称区还剩省略号兜底，极端窄窗不崩）。
 const COMPACT_CELL_MIN_W: f32 = 140.0;
+/// 编辑器候选项（网格瓦片 / 列表行）右侧加卡角标槽宽。
+const ADD_SLOT: f32 = 20.0;
 
 /// 视图（C1：「卡片」「列表」两枚按钮，选中黑底）。内存态（任务卡：本次运行内记住），持久化随 T26。
 /// pub（T95）：kittest 快照测试经 set_view 驱动同一枚举值，基线绑定 UI 真实状态。
@@ -212,6 +218,14 @@ fn list_layout(cols: &[ListCol], avail_w: f32) -> Vec<(ListCol, f32, f32)> {
         .collect()
 }
 
+/// 编辑器候选区加卡上下文（T36）：卡组工作副本 + 本帧加卡请求（App/编辑器取走）。
+pub struct DeckAddCtx {
+    pub deck: kz_core::Deck,
+    pub add: Option<String>,
+    /// 候选挂拖源（T37；卡牌库不拖）。
+    pub drag: bool,
+}
+
 #[derive(Default)]
 pub struct CardsPage {
     pub filter: FilterState,
@@ -252,6 +266,28 @@ pub struct CardsPage {
     /// 「加入卡组」请求（T31）：App 层取走后打开加入浮层（卡组数据在 App，页面不自持）。
     pub requested_join: bool,
     pub requested_page: Option<Page>,
+    // ---- 可嵌入化（T35 编辑器复用整个浏览区；卡牌库全部保持默认值）----
+    /// 候选宇宙锁：只出这些国家且可构筑；None = 全量。
+    pub base_nations: Option<Vec<Nation>>,
+    /// 国家组行布局覆盖（编辑器 = 主/盟/中立）；None = 卡牌库 5+5+中立。
+    pub nation_rows: Option<Vec<NationRow>>,
+    /// 不画右侧详情面板（编辑器右栏是卡组清单）。
+    pub hide_detail: bool,
+    /// 左栏宽覆盖（编辑器由 [`side_layout`] 一次算好传进来，保证左右栏等宽）；
+    /// None = 卡牌库自己按可用宽度算。
+    pub side_w: Option<f32>,
+    /// 不画「页面行数」组（编辑器网格按列数自适应）。
+    pub hide_rows_control: bool,
+    /// 网格列数上限（编辑器 = 7）；None = 卡牌库行数优先口径。
+    pub grid_cols_max: Option<usize>,
+    /// 编辑器候选区：工作副本 + 加卡请求（Some = 瓦片显示 +/张数角标并可点击加卡）。
+    pub deck_add: Option<DeckAddCtx>,
+    /// 只出可构筑卡（编辑器候选；卡牌库全量含老兵/衍生物）。
+    pub buildable_only: bool,
+    /// 显示「正常 / 限制」切换钮（编辑器；卡牌库不显示）。
+    pub show_limit_toggle: bool,
+    /// 限制模式 = 违规候选置灰（默认开；正常模式只取消置灰，规则仍拦点击）。
+    pub limit_mode: bool,
     branch_opts: Vec<(String, String)>,
     series_opts: Vec<String>,
     cost_opts: Vec<u8>,
@@ -289,13 +325,24 @@ impl CardsPage {
     }
 
     /// 页数据源（T18 步骤 2）：官方 + DIY 列表按模式合成（零拷贝借用；DIY 列表由 App 层传入，
-    /// M9 前为空）。不借 `self`——返回值生命周期只挂在 data / diy 上，后续 &mut self 不冲突。
+    /// M9 前为空）。`base_nations` = 编辑器候选宇宙锁（主/盟/中立 + 可构筑）；
+    /// 卡牌库 None = 全量。不借 `self`——返回值生命周期只挂在 data / diy 上。
     fn entries<'a>(&self, data: &'a OfficialData, diy: &'a [DiyCard]) -> Vec<CardEntry<'a>> {
-        let official = data.cards.iter().map(CardEntry::Official);
+        let allowed = self.base_nations.as_deref();
+        let official = data
+            .cards
+            .iter()
+            .filter(|c| allowed.is_none_or(|ns| ns.contains(&c.nation)))
+            .filter(|c| !self.buildable_only || c.buildable())
+            .map(CardEntry::Official);
+        let diy = diy
+            .iter()
+            .filter(|d| allowed.is_none_or(|ns| ns.contains(&d.nation)))
+            .map(CardEntry::Diy);
         match self.mode {
             CardMode::Official => official.collect(),
-            CardMode::Mixed => official.chain(diy.iter().map(CardEntry::Diy)).collect(),
-            CardMode::Diy => diy.iter().map(CardEntry::Diy).collect(),
+            CardMode::Mixed => official.chain(diy).collect(),
+            CardMode::Diy => diy.collect(),
         }
     }
 
@@ -365,11 +412,14 @@ impl CardsPage {
         }
     }
 
-    /// debug 取证钩子（dev-shot 双门）：把左栏滚动钳到底，供自动快照拍折叠线下组块
-    /// （`KARZS_DEV_SHOT=bottom:<名>`；见字段注释）。
-    #[cfg(all(debug_assertions, feature = "dev-shot"))]
+    /// debug 取证钩子：把左栏滚动钳到底，供快照拍折叠线下组块（编辑器 T35 复用）。
     pub fn debug_pin_sidebar_bottom(&mut self) {
         self.dev_pin_sidebar_bottom = true;
+    }
+
+    /// debug 取证钩子：左栏滚到指定偏移（编辑器 T35 快照看国家组）。
+    pub fn debug_set_sidebar_scroll(&mut self, y: f32) {
+        self.left_scroll = y;
     }
 
     pub fn show(
@@ -380,17 +430,37 @@ impl CardsPage {
         icon_dir: &std::path::Path,
         media: &mut CardMedia,
     ) {
+        self.show_with_header(ui, data, diy, icon_dir, media, |_| {});
+    }
+
+    /// 同 [`Self::show`]，但左栏滚动区顶部先画调用方给的表头（编辑器 = 卡组名称 +
+    /// 主国/盟国两行）。卡牌库走无表头版本，输出不变。
+    pub fn show_with_header(
+        &mut self,
+        ui: &mut egui::Ui,
+        data: &OfficialData,
+        diy: &[DiyCard],
+        icon_dir: &std::path::Path,
+        media: &mut CardMedia,
+        mut header: impl FnMut(&mut egui::Ui),
+    ) {
         let entries = self.entries(data, diy);
+        // 响应式侧栏（2026-12-14）：窄窗两栏一起收窄，窄到下限则右栏收起（不叠）。
+        let (auto_w, show_right) = side_layout(ui.available_width());
+        let side_w = self.side_w.unwrap_or(auto_w);
         egui::Panel::left("kz_filters")
-            .size_range(style::SIDE_FILTER_W..=style::SIDE_FILTER_W)
+            .size_range(side_w..=side_w)
             .resizable(false)
             .show(ui, |ui| {
+                // 表头固定在筛选栏上方（编辑器 = 名称 + 主/盟；卡牌库空表头、零高度）。
+                header(ui);
                 let mut left_off = self.left_scroll;
                 scroll_region(
                     ui,
                     Id::unique(("scroll", "left")),
                     &mut left_off,
                     self.dev_pin_sidebar_bottom,
+                    false,
                     |ui| {
                         // 组内行距 4px（A.css .fgroup；组间 12 由 section() 前置——决策 #49）。
                         ui.spacing_mut().item_spacing = vec2(6.0, style::ROW_GAP);
@@ -399,7 +469,7 @@ impl CardsPage {
                 );
                 self.left_scroll = left_off;
             });
-        if self.selected.is_some() {
+        if self.selected.is_some() && !self.hide_detail && show_right {
             // M-05：面板打开 / 换卡 → 内容淡入起点（手动时间插值，坑 #19 对策）。
             if self.selected != self.detail_key {
                 self.detail_key = self.selected.clone();
@@ -407,7 +477,7 @@ impl CardsPage {
             }
             let mut close = false;
             egui::Panel::right("kz_detail")
-                .size_range(style::SIDE_DETAIL_W..=style::SIDE_DETAIL_W)
+                .size_range(side_w..=side_w)
                 .resizable(false)
                 .show(ui, |ui| {
                     close = self.detail_panel(ui, data, media);
@@ -416,7 +486,7 @@ impl CardsPage {
                 self.selected = None;
             }
         }
-        egui::CentralPanel::default().show(ui, |ui| self.content(ui, media, &entries));
+        egui::CentralPanel::default().show(ui, |ui| self.content(ui, data, media, &entries));
 
         // T21 放大浮层（M-07 焦点动效）：遮罩变暗 + 大卡白边从网格瓦片长到中央；
         // 遮罩 / × / Esc 走同一关闭链（close_overlay），关闭原路缩回、网格选中不变。
@@ -570,6 +640,10 @@ impl CardsPage {
                             view_clicked = Some(v);
                         }
                     }
+                    // 编辑器专属：正常 / 限制（置灰）切换；同款无框钮，与下一行 DIY 同一列。
+                    if self.show_limit_toggle && limit_toggle(ui, self.limit_mode).clicked() {
+                        self.limit_mode = !self.limit_mode;
+                    }
                 });
                 ui.end_row();
                 ui.horizontal(|ui| {
@@ -632,28 +706,31 @@ impl CardsPage {
         // T96 返工：数字钮改单行排列 + 无框（需求方；页面列数同款——拍板「同样处理」）。
         match self.view {
             CardView::Grid => {
-                // 单行 6 钮、无框；n = 完全可读行数（末行下露第 n+1 行渐变）。
-                ui.label(
-                    egui::RichText::new("页面行数")
-                        .color(style::MUTED)
-                        .font(style::side_font()),
-                );
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
-                    for n in 1..=6usize {
-                        let selected = self.rows == n;
-                        if seg_btn(
-                            ui,
-                            Id::unique(("pill", "rows", n)),
-                            &n.to_string(),
-                            selected,
-                        )
-                        .clicked()
-                        {
-                            self.rows = n;
+                // 编辑器（grid_cols_max）按列数自适应，不显示「页面行数」。
+                if !self.hide_rows_control {
+                    // 单行 6 钮、无框；n = 完全可读行数（末行下露第 n+1 行渐变）。
+                    ui.label(
+                        egui::RichText::new("页面行数")
+                            .color(style::MUTED)
+                            .font(style::side_font()),
+                    );
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
+                        for n in 1..=6usize {
+                            let selected = self.rows == n;
+                            if seg_btn(
+                                ui,
+                                Id::unique(("pill", "rows", n)),
+                                &n.to_string(),
+                                selected,
+                            )
+                            .clicked()
+                            {
+                                self.rows = n;
+                            }
                         }
-                    }
-                });
+                    });
+                }
             }
             CardView::List => {
                 // 列表形式（舒展 = 现行 8 列带表头；紧凑 = 无表头三列 + 池标记行）。
@@ -831,24 +908,47 @@ impl CardsPage {
 
         // 国家（C11 / T19：主国 5 + 盟国 5 各一行 5 列，中立独占一行；DIY 国家随 M9 数据源
         // 从第 4 行起接—— NationGrid 行布局由调用方给，不写死）。图标走 kz-media 后台解码。
+        // T35：编辑器用 `nation_rows` 覆盖成主/盟/中立一行（决策 #81）。
         if section(ui, "国家", !self.filter.nations.is_empty()) {
             self.filter.nations.clear();
         }
         // facet 计数先算进局部表、选中集克隆：count/selected 持局部借用，
         // on_toggle 才能拿到 &mut self.filter（借位互不交叠）。
-        let nations_all = [
-            Nation::Germany,
-            Nation::UnitedKingdom,
-            Nation::Japan,
-            Nation::SovietUnion,
-            Nation::UnitedStates,
-            Nation::France,
-            Nation::Italy,
-            Nation::Poland,
-            Nation::Finland,
-            Nation::Anzac,
-            Nation::Neutral,
-        ];
+        let rows = self.nation_rows.clone().unwrap_or_else(|| {
+            vec![
+                NationRow {
+                    nations: vec![
+                        Nation::Germany,
+                        Nation::UnitedKingdom,
+                        Nation::Japan,
+                        Nation::SovietUnion,
+                        Nation::UnitedStates,
+                    ],
+                    wide: false,
+                    locked: false,
+                },
+                NationRow {
+                    nations: vec![
+                        Nation::France,
+                        Nation::Italy,
+                        Nation::Poland,
+                        Nation::Finland,
+                        Nation::Anzac,
+                    ],
+                    wide: false,
+                    locked: false,
+                },
+                NationRow {
+                    nations: vec![Nation::Neutral],
+                    wide: true,
+                    locked: false,
+                },
+            ]
+        });
+        let nations_all: Vec<Nation> = rows
+            .iter()
+            .flat_map(|r| r.nations.iter().copied())
+            .collect();
         let counts: std::collections::HashMap<Nation, usize> = nations_all
             .iter()
             .map(|&n| {
@@ -862,23 +962,7 @@ impl CardsPage {
         NationGrid {
             cell_h: crate::widgets::nation_grid::CELL_H,
             show_count: true,
-            rows: vec![
-                NationRow {
-                    nations: nations_all[..5].to_vec(),
-                    wide: false,
-                    locked: false,
-                },
-                NationRow {
-                    nations: nations_all[5..10].to_vec(),
-                    wide: false,
-                    locked: false,
-                },
-                NationRow {
-                    nations: vec![Nation::Neutral],
-                    wide: true,
-                    locked: false,
-                },
-            ],
+            rows,
             selected: &selected,
             count: &|n| counts.get(&n).copied().unwrap_or(0),
             tag: &|_| None,
@@ -1199,7 +1283,13 @@ impl CardsPage {
     }
 
     /// 中央内容：chips 行 + 空态 + 视图分发（M-08：视图 / 模式切换后内容区淡入）。
-    fn content(&mut self, ui: &mut egui::Ui, media: &mut CardMedia, entries: &[CardEntry<'_>]) {
+    fn content(
+        &mut self,
+        ui: &mut egui::Ui,
+        data: &OfficialData,
+        media: &mut CardMedia,
+        entries: &[CardEntry<'_>],
+    ) {
         // M-08（T17 起）：视图 / 模式切换后内容区淡入（小档 180ms cubic_out）。手动时间插值——
         // 坑 #19：换盐动画 id 直达目标值会整段跳切；子 Ui 继承 painter opacity
         // （egui 0.38 Ui::new_child 克隆父 painter），ScrollArea 内容一并淡入。可打断：再切一次即重启。
@@ -1267,8 +1357,25 @@ impl CardsPage {
         }
 
         match self.view {
-            CardView::Grid => self.grid_view(ui, media, entries, &hits),
-            CardView::List => self.list_view(ui, media, entries, &hits),
+            CardView::Grid => self.grid_view(ui, data, media, entries, &hits),
+            CardView::List => self.list_view(ui, data, media, entries, &hits),
+        }
+    }
+
+    /// 候选瓦片状态（编辑器；卡牌库 None = 不画角标、点击仍是选中）。
+    fn entry_add(&self, data: &OfficialData, entry: &CardEntry<'_>) -> Option<TileAdd> {
+        let ctx = self.deck_add.as_ref()?;
+        let count = ctx.deck.card_count(entry.id());
+        Some(TileAdd {
+            count,
+            blocked: kz_core::deck::can_add_entry(entry, &ctx.deck, data, count).err(),
+            dim: self.limit_mode,
+        })
+    }
+
+    fn request_add(&mut self, id: &str) {
+        if let Some(ctx) = self.deck_add.as_mut() {
+            ctx.add = Some(id.to_owned());
         }
     }
 
@@ -1276,17 +1383,30 @@ impl CardsPage {
     fn grid_view(
         &mut self,
         ui: &mut egui::Ui,
+        data: &OfficialData,
         media: &mut CardMedia,
         entries: &[CardEntry<'_>],
         hits: &[usize],
     ) {
         // 页面行数（需求方 2026-12-10）：n = 完全可读行数。尺寸公式 = grid_layout
-        // （与首页卡牌墙共用，函数注释有完整口径）。
-        let rows_n = self.rows.clamp(1, 6) as f32;
+        // （与首页卡牌墙共用，函数注释有完整口径）。编辑器 `grid_cols_max` 走列数优先
+        // 口径（2–max 列，决策 #83），行数由可视高反推（只影响末行露出渐变）。
         let budget_h = ui.available_height();
         let avail_w = ui.available_width();
-        let (tile_w, cols) = grid_layout(budget_h, avail_w, rows_n);
+        let (tile_w, cols) = if let Some(max_cols) = self.grid_cols_max {
+            let cols = (((avail_w + GAP) / (GRID_MIN_TILE_W + GAP)).floor() as usize)
+                .clamp(2, max_cols.max(2));
+            let tile_w = ((avail_w - (cols as f32 + 1.0) * GAP) / cols as f32).max(40.0);
+            (tile_w, cols)
+        } else {
+            grid_layout(budget_h, avail_w, self.rows.clamp(1, 6) as f32)
+        };
         let row_h = tile_w * IMG_RATIO + GAP;
+        let rows_n = if self.grid_cols_max.is_some() {
+            (budget_h / row_h).max(1.0)
+        } else {
+            self.rows.clamp(1, 6) as f32
+        };
         let total_rows = hits.len().div_ceil(cols);
 
         // T91：全局搜索点选 → 滚动到目标卡所在行（用后即清）。
@@ -1313,13 +1433,31 @@ impl CardsPage {
                     let start = row * cols;
                     let end = (start + cols).min(hits.len());
                     for &idx in &hits[start..end] {
-                        let (id, crect, was_clicked) =
-                            tile(ui, media, &entries[idx], &self.selected, tile_w);
+                        let add = self.entry_add(data, &entries[idx]);
+                        let draggable = self.deck_add.as_ref().is_some_and(|c| c.drag)
+                            && add.as_ref().is_some_and(|a| a.blocked.is_none());
+                        let payload = draggable.then(|| DragCard {
+                            card_id: entries[idx].id().to_owned(),
+                            from_list: false,
+                        });
+                        let (id, crect, was_clicked) = tile(
+                            ui,
+                            media,
+                            &entries[idx],
+                            &self.selected,
+                            tile_w,
+                            add.as_ref(),
+                            payload.as_ref(),
+                        );
                         if self.selected.as_deref() == Some(id.as_str()) {
                             sel_rect = Some(crect);
                         }
                         if was_clicked {
-                            clicked = Some(id);
+                            if self.deck_add.is_some() {
+                                self.request_add(&id);
+                            } else {
+                                clicked = Some(id);
+                            }
                         }
                     }
                 });
@@ -1358,6 +1496,7 @@ impl CardsPage {
     fn list_view(
         &mut self,
         ui: &mut egui::Ui,
+        data: &OfficialData,
         media: &mut CardMedia,
         entries: &[CardEntry<'_>],
         hits: &[usize],
@@ -1387,34 +1526,69 @@ impl CardsPage {
             let avail = ui.available_width();
             let cell_w =
                 (avail - (cols_n - 1) as f32 * GAP).max(COMPACT_CELL_MIN_W) / cols_n as f32;
+            // 编辑器：右侧让出 20px 角标槽（「+」/ 张数），列宽按让位后的宽度收列。
+            let text_w = cell_w
+                - if self.deck_add.is_some() {
+                    ADD_SLOT
+                } else {
+                    0.0
+                };
             for row in row_range {
                 // 顶对齐（同网格：行内元素高度不同会让列间基准错位）
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::TOP), |ui| {
                     if row < header_rows {
                         // 舒展：表头（每列一份，按各自列宽收起）；紧凑无表头。
-                        let layout = list_layout(&visible_cols(cell_w), cell_w);
+                        let layout = list_layout(&visible_cols(text_w), text_w);
                         for _ in 0..cols_n {
-                            list_header_row(ui, &layout, cell_w);
+                            list_header_row(ui, &layout, text_w);
                         }
                         return;
                     }
                     let start = (row - header_rows) * cols_n;
                     // 舒展的列布局每可视行算一次（cell_w 恒定，收列结果一致）。
                     let spacious = match self.list_form {
-                        ListForm::Spacious => Some(list_layout(&visible_cols(cell_w), cell_w)),
+                        ListForm::Spacious => Some(list_layout(&visible_cols(text_w), text_w)),
                         ListForm::Compact => None,
                     };
                     for col in 0..cols_n {
                         let Some(&hi) = hits.get(start + col) else {
                             break; // 末行不满：空位不画
                         };
+                        let add = self.entry_add(data, &entries[hi]);
+                        let draggable = self.deck_add.as_ref().is_some_and(|c| c.drag)
+                            && add.as_ref().is_some_and(|a| a.blocked.is_none());
+                        let payload = draggable.then(|| DragCard {
+                            card_id: entries[hi].id().to_owned(),
+                            from_list: false,
+                        });
                         let clicked_id = if let Some(layout) = &spacious {
-                            list_row(ui, media, &entries[hi], &self.selected, layout, cell_w)
+                            list_row(
+                                ui,
+                                media,
+                                &entries[hi],
+                                &self.selected,
+                                layout,
+                                cell_w,
+                                add.as_ref(),
+                                payload.as_ref(),
+                            )
                         } else {
-                            compact_row(ui, media, &entries[hi], &self.selected, cell_w)
+                            compact_row(
+                                ui,
+                                media,
+                                &entries[hi],
+                                &self.selected,
+                                cell_w,
+                                add.as_ref(),
+                                payload.as_ref(),
+                            )
                         };
                         if let Some(id) = clicked_id {
-                            clicked = Some(id);
+                            if self.deck_add.is_some() {
+                                self.request_add(&id);
+                            } else {
+                                clicked = Some(id);
+                            }
                         }
                     }
                 });
@@ -1464,6 +1638,7 @@ impl CardsPage {
             ui,
             Id::unique(("scroll", "detail")),
             &mut right_off,
+            false,
             false,
             |ui| {
                 // 卡图（T96 返工：右栏收窄到 253 后图框撑满面板——需求方「放大卡图比例」；
@@ -1740,15 +1915,36 @@ impl CardsPage {
 
 // ---------- 组件 ----------
 
+/// 侧栏收窄下限 = 200：①「卡片 / 列表 / 限制」行（≈147）+ 左右内边距 24 不溢出；
+/// ②编辑器右清单的卡名列还有 ~44px（缩略 28 + 费用槽 22 + 数量区 ≈60 + 留白）。
+pub(crate) const SIDE_MIN_W: f32 = 200.0;
+/// 中间区最小宽（编辑器 2 列候选 / 卡牌库 2 列瓦片）。
+pub(crate) const CONTENT_MIN_W: f32 = 220.0;
+
+/// 响应式侧栏布局（需求方 2026-12-14：极限窄窗两侧栏不许叠在一起）：
+/// ①够放「两栏 + 中间最小」时，两栏**按可用宽一起收窄**（上限 = 标准 253，下限 171）；
+/// ②窄到下限也放不下时，**右栏收起**（编辑器 = 清单、卡牌库 = 详情），左栏回到标准宽（最多占一半）。
+/// 返回 `(侧栏宽, 右栏是否显示)`——两页同源，避免各算各的。
+pub(crate) fn side_layout(avail_w: f32) -> (f32, bool) {
+    let fitted = ((avail_w - CONTENT_MIN_W) / 2.0).floor();
+    if fitted >= SIDE_MIN_W {
+        (fitted.min(style::SIDE_FILTER_W), true)
+    } else {
+        let left = style::SIDE_FILTER_W.min((avail_w * 0.5).max(SIDE_MIN_W));
+        (left, false)
+    }
+}
+
 /// 自绘滚动区（T96 返工二）：egui 0.38 `ScrollArea` 在 Panel 内滚轮实测失效
 /// （四路滚动通道全数落空——坑 #29：wheel 消费被指针悬停门控、滚动动画按距离计时、
 /// offset 记账不进布局）。自绘 = 视口裁剪 + 滚轮/拖把直接改偏移，全确定性数学：
 /// 无状态机、无动画、当帧钳制。`pin_bottom`（取证 bottom: 用）= 恒钳到底。
-fn scroll_region(
+pub(crate) fn scroll_region(
     ui: &mut egui::Ui,
     id: Id,
     offset: &mut f32,
     pin_bottom: bool,
+    bar_left: bool,
     add_contents: impl FnOnce(&mut egui::Ui),
 ) {
     let viewport = ui.available_rect_before_wrap();
@@ -1778,23 +1974,42 @@ fn scroll_region(
     }
 
     // 浮动滚动条：可滚且指针悬停/拖动时显示；拖把位移按内容/视口比映射。
+    // 样式 = 中间卡牌排列区同款（egui 浮动条：纯黑块、直角、悬停加浓），不画轨道。
     if max_off > 0.0 {
-        let bar = Rect::from_min_max(
-            pos2(viewport.right() - 10.0, viewport.top() + 2.0),
-            pos2(viewport.right() - 2.0, viewport.bottom() - 2.0),
-        );
+        let bar = if bar_left {
+            // 编辑器右清单：滑块放进面板内边距（面板边框线与行内容之间，需求方 2026-12-14），
+            // 不再压住缩略图；拖动热区同块。
+            Rect::from_min_max(
+                pos2(viewport.left() - 8.0, viewport.top() + 2.0),
+                pos2(viewport.left() - 2.0, viewport.bottom() - 2.0),
+            )
+        } else {
+            Rect::from_min_max(
+                pos2(viewport.right() - 10.0, viewport.top() + 2.0),
+                pos2(viewport.right() - 2.0, viewport.bottom() - 2.0),
+            )
+        };
         let resp = ui.interact(bar, id, egui::Sense::click_and_drag());
         if hovered || resp.dragged() {
             let shown = (viewport.height() / content_h).clamp(0.08, 1.0);
             let handle_h = bar.height() * shown;
             let travel = bar.height() - handle_h;
             let handle = Rect::from_min_size(
-                pos2(bar.left() + 2.0, bar.top() + travel * (*offset / max_off)),
-                vec2(6.0, handle_h),
+                pos2(bar.left(), bar.top() + travel * (*offset / max_off)),
+                vec2(bar.width(), handle_h),
             );
-            let p = ui.painter_at(viewport);
-            p.rect_filled(bar, 3.0, style::LINE_SOFT.gamma_multiply(0.6));
-            p.rect_filled(handle, 3.0, style::LINE);
+            // bar_left 的滑块在视口左侧（面板内边距里），painter 不能按视口裁剪。
+            let p = if bar_left {
+                ui.painter().clone()
+            } else {
+                ui.painter_at(viewport)
+            };
+            let alpha = if resp.hovered() || resp.dragged() {
+                1.0
+            } else {
+                0.6
+            };
+            p.rect_filled(handle, 0.0, style::INK.gamma_multiply(alpha));
         }
         if resp.dragged() {
             let dy = ui.input(|i| i.pointer.delta().y);
@@ -1869,6 +2084,57 @@ fn seg_btn(ui: &mut egui::Ui, id: Id, label: &str, selected: bool) -> egui::Resp
         galley,
         text_color,
     );
+    resp
+}
+
+/// 限制钮左右内边距（= 让色块与下一行 3 字母「DIY」钮同宽；见 [`limit_toggle`]）。
+const LIMIT_PAD: f32 = 8.5;
+
+/// 「正常 / 限制」切换钮（编辑器候选区）：与所在行「卡片 / 列表」同款无框钮，
+/// 只保留特殊色——限制 = 黄底白字（默认，违规置灰），正常 = 白底黑字（取消置灰）；
+/// 颜色随切换微档过渡，hover 底线同款。规则仍在点击时拦截——本钮只影响显示（决策 #90）。
+fn limit_toggle(ui: &mut egui::Ui, limit: bool) -> egui::Response {
+    let t = anim::toggle(
+        ui.ctx(),
+        Id::unique("kz_limit_toggle"),
+        limit,
+        style::MOTION_MICRO,
+    );
+    let bg = style::BG.lerp_to_gamma(style::DECK_GOLD, t);
+    let fg = style::INK.lerp_to_gamma(style::ON_INK, t);
+    let label = if limit { "限制" } else { "正常" };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), style::side_font(), fg);
+    // 内边距 8.5（同排 seg_btn 是 12）：色块宽度与下一行「DIY」钮等宽、左右对称罩住它
+    //（需求方 2026-12-14；实测 46 → 39，与 DIY 盒 39 对齐）。
+    let w = galley.size().x + LIMIT_PAD * 2.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, style::CHIP_H), Sense::click());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 0.0, bg);
+    if resp.hovered() {
+        let y = rect.bottom() - 1.0;
+        pixel::line(
+            &p,
+            [pos2(rect.left() + 6.0, y), pos2(rect.right() - 6.0, y)],
+            Stroke::new(1.0, fg),
+        );
+    }
+    p.galley(
+        pos2(
+            rect.center().x - galley.size().x * 0.5,
+            rect.center().y - galley.size().y * 0.5,
+        ),
+        galley,
+        fg,
+    );
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::accesskit::Role::Button,
+            true,
+            format!("正常/限制（当前{}）", if limit { "限制" } else { "正常" }),
+        )
+    });
     resp
 }
 
@@ -1980,71 +2246,6 @@ fn chip(ui: &mut egui::Ui, label: &str) -> egui::Response {
     .inner
 }
 
-/// 单张卡瓦片（条目域，T18）：纯卡图（后台加载，未就绪 = 灰底）+ 四角 BG 圆遮黑点 +
-/// 选中粗描边与 ✓ 角标。返回 (卡键, 瓦片 rect, 是否被点击)——rect 供 T21 放大动效取起点。
-/// 宽度按页面行数动态反推（T16 步骤 8），不再用常量。
-fn tile(
-    ui: &mut egui::Ui,
-    media: &mut CardMedia,
-    entry: &CardEntry<'_>,
-    selected: &Option<String>,
-    tile_w: f32,
-) -> (String, Rect, bool) {
-    let img_h = tile_w * IMG_RATIO;
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(tile_w, img_h), Sense::click());
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, style::SURFACE2);
-    let (id, image_rel) = entry.image();
-    if let Some(tex) = media.grid_texture(id, image_rel) {
-        let ts = tex.resolution_vec2();
-        let draw = ts * (tile_w / ts.x);
-        painter.image(
-            tex.id(),
-            egui::Rect::from_min_size(rect.min, draw),
-            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-            style::BG,
-        );
-    }
-    if selected.as_deref() == Some(entry.id()) {
-        // C14：粗黑边框 + 左上角黑底白勾小方块
-        pixel::stroke_rect(
-            &painter,
-            rect,
-            Stroke::new(2.0, style::INK),
-            egui::StrokeKind::Inside,
-        );
-        let mark = egui::Rect::from_min_size(rect.min, Vec2::splat(14.0));
-        painter.rect_filled(mark, 0.0, style::INK);
-        let c = mark.center();
-        let stroke = Stroke::new(2.0, style::BG);
-        painter.line_segment(
-            [
-                egui::pos2(c.x - 5.0, c.y + 1.0),
-                egui::pos2(c.x - 1.5, c.y + 5.0),
-            ],
-            stroke,
-        );
-        painter.line_segment(
-            [
-                egui::pos2(c.x - 1.5, c.y + 5.0),
-                egui::pos2(c.x + 5.5, c.y - 4.5),
-            ],
-            stroke,
-        );
-    }
-    // 四角柔和：BG 色小圆盖住卡图四角的黑色角标（egui 无圆角裁剪，遮角近似圆角）。
-    let r = 3.0;
-    for corner in [
-        rect.min,
-        egui::pos2(rect.right(), rect.top()),
-        egui::pos2(rect.left(), rect.bottom()),
-        rect.max,
-    ] {
-        painter.circle_filled(corner, r, style::BG);
-    }
-    (entry.id().to_owned(), rect, resp.clicked())
-}
-
 // ---------- 列表视图组件（T17 + 2026-12-10 返工；样式口径 = 旧库 live.css 中性表） ----------
 
 /// 表头行（仅舒展形式）：加粗标题 + 1px 底线；空标题列（缩略图）跳过。
@@ -2075,6 +2276,7 @@ fn list_header_row(ui: &mut egui::Ui, layout: &[(ListCol, f32, f32)], w: f32) {
 
 /// 舒展列表行：可见列逐格绘制；选中 = 左缘 3px 黑条（旧版 inset box-shadow 同款）；
 /// 悬停淡黑底（与国家格同参数）；整行可点 → 选中该卡（右详情面板复用）。
+#[allow(clippy::too_many_arguments)]
 fn list_row(
     ui: &mut egui::Ui,
     media: &mut CardMedia,
@@ -2082,11 +2284,57 @@ fn list_row(
     selected: &Option<String>,
     layout: &[(ListCol, f32, f32)],
     w: f32,
+    add: Option<&TileAdd>,
+    drag: Option<&DragCard>,
 ) -> Option<String> {
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, LIST_ROW_H), Sense::click());
+    let size = vec2(w, LIST_ROW_H);
+    let (rect, resp) = match drag {
+        None => {
+            let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+            paint_list_row(ui, rect, media, entry, selected, layout);
+            (rect, resp)
+        }
+        Some(payload) => {
+            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                ui.dnd_drag_source(
+                    egui::Id::unique(("kz_cand_row_drag", entry.id())),
+                    payload.clone(),
+                    |ui| {
+                        let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+                        paint_list_row(ui, r, media, entry, selected, layout);
+                    },
+                );
+            });
+            // 点击件在拖源之后（T34 结论：后注册命中优先）。
+            let resp = ui.interact(
+                rect,
+                egui::Id::unique(("kz_cand_row_click", entry.id())),
+                Sense::click(),
+            );
+            (rect, resp)
+        }
+    };
+    let p = ui.painter_at(rect);
+    let clickable = paint_blocked_row(&resp, &p, rect, entry, add);
+    if let Some(add) = add {
+        paint_add_slot(&p, rect, rect.center().y, add);
+    }
+    (resp.clicked() && clickable).then(|| entry.id().to_owned())
+}
+
+/// 舒展行本体（拖拽幽灵复用同一绘制；不含交互注册）。
+fn paint_list_row(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    media: &mut CardMedia,
+    entry: &CardEntry<'_>,
+    selected: &Option<String>,
+    layout: &[(ListCol, f32, f32)],
+) {
     let is_sel = selected.as_deref() == Some(entry.id());
     let p = ui.painter_at(rect);
-    if resp.hovered() && !is_sel {
+    if ui.rect_contains_pointer(rect) && !is_sel {
         p.rect_filled(
             rect,
             0.0,
@@ -2198,7 +2446,71 @@ fn list_row(
             }
         }
     }
-    resp.clicked().then(|| entry.id().to_owned())
+}
+
+/// 编辑器候选行右侧角标：未入组「+」/ 已入组张数（置灰且 0 张时不画）。
+fn paint_add_slot(p: &egui::Painter, rect: Rect, cy: f32, add: &TileAdd) {
+    if add.count == 0 && add.blocked.is_some() && add.dim {
+        return;
+    }
+    let slot = Rect::from_center_size(
+        egui::pos2(rect.right() - ADD_SLOT * 0.5, cy),
+        Vec2::splat(14.0),
+    );
+    p.rect_filled(slot, 0.0, style::INK);
+    let text = if add.count > 0 {
+        add.count.to_string()
+    } else {
+        "+".to_owned()
+    };
+    p.text(
+        slot.center(),
+        Align2::CENTER_CENTER,
+        text,
+        FontId::proportional(12.0),
+        style::ON_INK,
+    );
+}
+
+/// 置灰遮罩 + 悬停原因 + 无障碍名（T36：不可点，但读屏 / 测试能读到原因）。
+/// 返回 false = 置灰（调用方据此吞掉点击）。
+fn paint_blocked_row(
+    resp: &egui::Response,
+    p: &egui::Painter,
+    rect: Rect,
+    entry: &CardEntry<'_>,
+    add: Option<&TileAdd>,
+) -> bool {
+    let Some(add) = add else {
+        return true;
+    };
+    let Some(reason) = add.blocked.as_deref() else {
+        resp.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::accesskit::Role::Button,
+                true,
+                format!("加入 {}", entry.name()),
+            )
+        });
+        return true;
+    };
+    // 正常模式（dim=false）只取消置灰；原因与点击拦截照旧。
+    if add.dim {
+        p.rect_filled(
+            rect,
+            0.0,
+            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 165),
+        );
+    }
+    resp.clone().on_hover_text(reason);
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::accesskit::Role::Button,
+            false,
+            format!("不可加入 {}：{reason}", entry.name()),
+        )
+    });
+    false
 }
 
 /// 舒展行文本格：单行垂直居中，超宽「…」截断。
@@ -2226,11 +2538,56 @@ fn compact_row(
     entry: &CardEntry<'_>,
     selected: &Option<String>,
     w: f32,
+    add: Option<&TileAdd>,
+    drag: Option<&DragCard>,
 ) -> Option<String> {
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, LIST_ROW_H), Sense::click());
+    let size = vec2(w, LIST_ROW_H);
+    let (rect, resp) = match drag {
+        None => {
+            let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+            paint_compact_row(ui, rect, media, entry, selected, add);
+            (rect, resp)
+        }
+        Some(payload) => {
+            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                ui.dnd_drag_source(
+                    egui::Id::unique(("kz_cand_row_drag", entry.id())),
+                    payload.clone(),
+                    |ui| {
+                        let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+                        paint_compact_row(ui, r, media, entry, selected, add);
+                    },
+                );
+            });
+            let resp = ui.interact(
+                rect,
+                egui::Id::unique(("kz_cand_row_click", entry.id())),
+                Sense::click(),
+            );
+            (rect, resp)
+        }
+    };
+    let p = ui.painter_at(rect);
+    let clickable = paint_blocked_row(&resp, &p, rect, entry, add);
+    if let Some(add) = add {
+        paint_add_slot(&p, rect, rect.center().y, add);
+    }
+    (resp.clicked() && clickable).then(|| entry.id().to_owned())
+}
+
+/// 紧凑行本体（拖拽幽灵复用；不含交互注册）。
+fn paint_compact_row(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    media: &mut CardMedia,
+    entry: &CardEntry<'_>,
+    selected: &Option<String>,
+    add: Option<&TileAdd>,
+) {
     let is_sel = selected.as_deref() == Some(entry.id());
     let p = ui.painter_at(rect);
-    if resp.hovered() && !is_sel {
+    if ui.rect_contains_pointer(rect) && !is_sel {
         p.rect_filled(
             rect,
             0.0,
@@ -2269,7 +2626,8 @@ fn compact_row(
     p.galley(egui::pos2(kx, cy - g.size().y * 0.5), g, style::INK);
     // 名称（+ 池标记两行）。
     let nx = kx + 28.0 + LIST_COL_GAP;
-    let name_w = (rect.right() - LIST_ROW_PAD_H - nx).max(40.0);
+    let name_w =
+        (rect.right() - LIST_ROW_PAD_H - nx - if add.is_some() { ADD_SLOT } else { 0.0 }).max(40.0);
     let marker = entry.pool_marker();
     let name = entry.name();
     let main = marker.and_then(|m| name.strip_suffix(m)).unwrap_or(name);
@@ -2287,7 +2645,6 @@ fn compact_row(
             p.galley(egui::pos2(nx, cy - h1 * 0.5), g1, style::INK);
         }
     }
-    resp.clicked().then(|| entry.id().to_owned())
 }
 
 /// 费用文本（列表 K 列 / 紧凑行共用）：无费用 → 「—」。
@@ -2317,7 +2674,7 @@ fn draw_thumb(ui: &mut egui::Ui, media: &mut CardMedia, entry: &CardEntry<'_>, t
 
 /// 单行省略 galley：宽到 `max_w` 截断加「…」（`max_rows = 1`，CJK 名称无空格、
 /// break_anywhere 允许任意点截断；epaint text_layout_types.rs 实查）。
-fn elided(
+pub(crate) fn elided(
     ui: &egui::Ui,
     text: &str,
     font: egui::FontId,

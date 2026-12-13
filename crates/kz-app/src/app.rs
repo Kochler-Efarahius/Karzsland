@@ -45,6 +45,15 @@ pub fn icon_dir() -> PathBuf {
     }
 }
 
+/// 字体目录（T46 卡组图导出兜底用）：KARZS_FONT_DIR 可覆盖；默认 = crate 内
+/// assets/fonts（两个子集 + OFL 许可）。界面走 include_bytes 内嵌，不经这里。
+pub fn font_dir() -> PathBuf {
+    match std::env::var_os("KARZS_FONT_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/fonts"),
+    }
+}
+
 /// 首页宣传截图目录（T22-②）：crate 内 assets/home-shots（入库资产，决策 #56④
 /// 拍板；打包落位随 T23/M11 与 icon_dir 同步定）。
 pub fn home_shots_dir() -> PathBuf {
@@ -153,6 +162,14 @@ pub fn dev_fonts() -> egui::FontDefinitions {
     fonts
 }
 
+/// 挂起的确认动作（共用 [`widgets::confirm::ConfirmDialog`]）。
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum PendingConfirm {
+    #[default]
+    DeleteDeck,
+    ConvertDiy,
+}
+
 /// App 状态（T95 起字段 pub：bin 与测试驱动同一份结构——测试直接设 route / 卡牌库
 /// 模式即可，不走模拟输入（IME 与前台焦点是已知不可靠源，坑 #21）。
 pub struct App {
@@ -219,6 +236,10 @@ pub struct App {
     pub confirm: widgets::confirm::ConfirmDialog,
     /// 加入卡组浮层（T31；内存态不落盘）。
     pub deck_join: pages::deck_join::DeckJoinPage,
+    /// 卡组编辑器（T35；内存态，卡组本体仍在 decks 缓存 / user.db）。
+    pub deck_edit: pages::deck_edit::DeckEditPage,
+    /// 当前挂起的确认动作（T36：删除卡组 / 官方转 DIY 共用 confirm 浮层）。
+    pending_confirm: PendingConfirm,
     /// T26 坏库自愈提示（决策 #22）：sw 宿主启动时赋值，首帧转 toast 后置 None。
     pub startup_recovery: Option<String>,
 }
@@ -344,6 +365,8 @@ pub fn build_app_ctx(
         deck_new: pages::deck_new::DeckNewPage::default(),
         confirm: widgets::confirm::ConfirmDialog::default(),
         deck_join: pages::deck_join::DeckJoinPage::default(),
+        deck_edit: pages::deck_edit::DeckEditPage::default(),
+        pending_confirm: PendingConfirm::DeleteDeck,
         decks,
         store,
         startup_recovery: None,
@@ -392,6 +415,15 @@ impl App {
             }
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs(5));
+        }
+        // 离开编辑器（T36 / #84）：未落库改动（含未提交的名称）最后 flush 一次，
+        // 随后清编辑器会话 + 缓存重排。
+        if self.route.current != pages::Page::DeckEdit && self.deck_edit.deck_id().is_some() {
+            if let Some(draft) = self.deck_edit.draft_for_exit() {
+                self.persist_editor_deck(ui.ctx(), &draft);
+            }
+            self.deck_edit = pages::deck_edit::DeckEditPage::default();
+            self.refresh_decks();
         }
         // 离开首页 → 驱逐轮播 6 图纹理（精确限定 "home:"/"homeg:" 前缀——卡牌库图片走
         // grid 池 / 国家图标 key 无此前缀，均不受影响，需求方批注口径）。poll 的
@@ -461,10 +493,14 @@ impl App {
 
         // 顶栏（计数 = 卡牌库当前命中，跟随模式 T18；X4；其他页在各自实现时换口径）。
         // T91：顶栏先画——搜索下拉展开时它吃掉本帧 Esc，全局快捷键整帧跳过（焦点纪律）。
-        let (count, count_label) = (
-            self.cards.hit_count(&self.data, &self.diy),
-            self.cards.mode_label(),
-        );
+        let (count, count_label) = if self.route.current == pages::Page::DeckEdit {
+            (self.deck_edit.total_hint(), "张")
+        } else {
+            (
+                self.cards.hit_count(&self.data, &self.diy),
+                self.cards.mode_label(),
+            )
+        };
         let hint = self
             .hotkeys
             .iter()
@@ -743,6 +779,7 @@ impl App {
                     });
                     if let Some(name) = selected {
                         if confirm_first {
+                            self.pending_confirm = PendingConfirm::DeleteDeck;
                             self.confirm.ask(ctx.time(), format!("删除「{name}」？"));
                         } else {
                             self.delete_selected_deck(&ctx);
@@ -810,8 +847,13 @@ impl App {
                     }
                 }
             } else if self.route.current == pages::Page::Decks {
+                let last_edited = self
+                    .state
+                    .last_edited_deck
+                    .as_deref()
+                    .and_then(|id| self.decks.iter().find(|d| d.id == id));
                 self.decks_page
-                    .show(ui, &self.decks, &self.data, &mut self.media);
+                    .show(ui, &self.decks, &self.data, &mut self.media, last_edited);
                 // 动态列（T33）：卡组库「上一次打开的卡组」→ state.recents（同卡牌库那条的写法）。
                 let opened = self.decks_page.selected.as_deref().and_then(|id| {
                     self.decks
@@ -868,6 +910,57 @@ impl App {
                 if self.decks_page.requested_new {
                     self.decks_page.requested_new = false;
                     self.open_deck_new(&ctx);
+                }
+                // 双击卡组卡进编辑器（T35 / 决策 #80）。
+                if let Some(id) = self.decks_page.requested_edit.take() {
+                    self.open_deck_edit(&ctx, &id);
+                }
+            } else if self.route.current == pages::Page::DeckEdit {
+                // T35：编辑器三栏（左 = 卡牌库筛选栏 + 名称/国家表头，中 = 候选，右 = 清单）。
+                self.deck_edit.show(
+                    ui,
+                    &self.decks,
+                    &self.data,
+                    &self.diy,
+                    &self.icon_dir,
+                    &mut self.media,
+                );
+                // T38：保存并退出 = 立即落库（含未提交名称）；成功才回卡组库。
+                if self.deck_edit.requested_save_exit {
+                    self.deck_edit.requested_save_exit = false;
+                    let draft = self.deck_edit.draft_for_exit();
+                    let saved = draft
+                        .as_ref()
+                        .is_none_or(|d| self.persist_editor_deck(&ctx, d));
+                    if saved {
+                        if draft.is_some() {
+                            self.deck_edit.mark_saved();
+                        }
+                        let msg = draft.as_ref().map_or_else(
+                            || "已保存".to_owned(),
+                            |d| format!("已保存 · {}", d.name),
+                        );
+                        self.route.switch_to(pages::Page::Decks, ctx.time());
+                        self.toast.show(&ctx, widgets::toast::Kind::Success, msg);
+                    }
+                }
+                // T36/T38：800ms 防抖到点才落库；失败保留 dirty（离页 / 关窗再 flush）。
+                if let Some(deck) = self.deck_edit.take_save_request(ctx.time()) {
+                    self.persist_editor_deck(&ctx, &deck);
+                }
+                if self.deck_edit.request_diy_confirm {
+                    self.deck_edit.request_diy_confirm = false;
+                    self.pending_confirm = PendingConfirm::ConvertDiy;
+                    self.confirm.ask_diy(ctx.time());
+                }
+                if self.deck_edit.requested_back {
+                    self.deck_edit.requested_back = false;
+                    self.route.switch_to(pages::Page::Decks, ctx.time());
+                    self.toast
+                        .show(&ctx, widgets::toast::Kind::Warn, "卡组不存在，已回卡组库");
+                }
+                if let Some(p) = self.deck_edit.requested_page.take() {
+                    self.route.switch_to(p, ctx.time());
                 }
             } else if self.route.current == pages::Page::Home {
                 // T22-②③：一二三屏+页底（hero M-19 + 轮播 + 今日一卡 + 页底三列）。
@@ -933,9 +1026,14 @@ impl App {
             }
         }
 
-        // 二次确认浮层（T29）：置顶；确认 → 执行待删动作。
+        // 二次确认浮层（T29）：置顶；确认 → 执行待删 / 待转动作（T36 加 DIY 转换）。
         if self.confirm.active() && self.confirm.show(ui) {
-            self.delete_selected_deck(&ctx);
+            match self.pending_confirm {
+                PendingConfirm::DeleteDeck => self.delete_selected_deck(&ctx),
+                PendingConfirm::ConvertDiy => {
+                    self.deck_edit.convert_to_diy(ctx.time());
+                }
+            }
         }
 
         // 加入卡组浮层（T31）：选定卡组 → 写库 + 关浮层。
@@ -1076,8 +1174,43 @@ impl App {
         }
     }
 
-    /// 创建卡组：写库 + 缓存刷新 + toast（默认名序号自动 +1 = product-spec 35；
-    /// M4 前编辑器未实装，创建后停留卡组库并提示——T28 任务卡口径）。
+    /// 打开某套卡组的编辑器（T35：新建后 / 卡组库双击；#84：记为「上次编辑」）。
+    fn open_deck_edit(&mut self, ctx: &egui::Context, id: &str) {
+        if !self.decks.iter().any(|d| d.id == id) {
+            self.toast
+                .show(ctx, widgets::toast::Kind::Warn, "卡组不存在");
+            return;
+        }
+        self.state.last_edited_deck = Some(id.to_owned());
+        self.deck_edit.open(id);
+        self.route.switch_to(pages::Page::DeckEdit, ctx.time());
+    }
+
+    /// 编辑器落库（T36/T38）：写 user.db + 回填缓存；失败 toast 并保留 dirty。
+    /// 返回 true = 已落库（保存并退出据此决定是否回卡组库）。
+    fn persist_editor_deck(&mut self, ctx: &egui::Context, deck: &kz_core::Deck) -> bool {
+        let Some(store) = self.store.as_mut() else {
+            self.toast
+                .show(ctx, widgets::toast::Kind::Warn, "用户库未打开，改动未保存");
+            return false;
+        };
+        match store.deck_update(deck, &kz_store::now_iso()) {
+            Ok(()) => {
+                if let Some(d) = self.decks.iter_mut().find(|d| d.id == deck.id) {
+                    *d = deck.clone();
+                }
+                self.deck_edit.mark_saved();
+                true
+            }
+            Err(e) => {
+                self.toast
+                    .show(ctx, widgets::toast::Kind::Error, format!("保存失败：{e}"));
+                false
+            }
+        }
+    }
+
+    /// 创建卡组：写库 + 缓存刷新 + 进编辑器（product-spec 35 / T35 入口）。
     fn create_deck(&mut self, ctx: &egui::Context, main: kz_core::Nation, ally: kz_core::Nation) {
         let Some(store) = self.store.as_mut() else {
             self.toast.show(
@@ -1117,10 +1250,11 @@ impl App {
                         kind: "卡组".to_owned(),
                     },
                 );
+                self.open_deck_edit(ctx, &deck.id);
                 self.toast.show(
                     ctx,
                     widgets::toast::Kind::Success,
-                    format!("已创建 {}（编辑器随 M4 开放）", deck.name),
+                    format!("已创建 {}", deck.name),
                 );
             }
             Err(e) => self
@@ -1129,13 +1263,28 @@ impl App {
         }
     }
 
+    /// 退出路径的编辑器 flush（save_on_exit 首步；不写 state.json，测试可直调）。
+    pub fn flush_editor_on_exit(&mut self) {
+        if let Some(draft) = self.deck_edit.draft_for_exit() {
+            if let Some(store) = self.store.as_mut() {
+                if let Err(e) = store.deck_update(&draft, &kz_store::now_iso()) {
+                    eprintln!("[kz] 退出时编辑器落库失败: {e}");
+                }
+            }
+        }
+    }
+
     /// 退出落盘（T22-①，决策 #56⑤：上次退出页 / 各页最后位置 / 动态列对象名）。
     /// state.json 是体验加速器（state.rs 模块注释）：写失败只打日志，绝不阻断退出。
     /// sw 后端退出（CloseRequested / ViewportCommand::Close / exiting 兜底）时调用。
     pub fn save_on_exit(&mut self) {
-        self.state.last_page = Some(self.route.current.key().to_owned());
+        // 编辑器未落库改动（含未提交名称）：关窗路径最后 flush 一次（失败不阻断退出）。
+        self.flush_editor_on_exit();
+        // 编辑器不持久化（决策 #84）：退出时在编辑器 → 记卡组库，重启回落卡组库。
+        let page = self.route.current.nav_page();
+        self.state.last_page = Some(page.key().to_owned());
         // 第二屏轮播中图所属页（#56）= 上次会话最后所在的功能页；整会话未离开首页 → 维持旧值。
-        if let Some(p) = pages::Page::ALL.iter().find(|p| **p == self.route.current) {
+        if let Some(p) = pages::Page::ALL.iter().find(|p| **p == page) {
             self.state.last_function_page = Some(p.key().to_owned());
         }
         let path = state::AppState::state_path();
