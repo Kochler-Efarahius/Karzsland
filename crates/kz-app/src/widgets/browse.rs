@@ -156,7 +156,8 @@ pub fn elided(
 
 /// 编辑器候选区加卡上下文（T36）：卡组工作副本 + 本帧加卡请求（App/编辑器取走）。
 pub struct DeckAddCtx {
-    pub deck: kz_core::Deck,
+    /// D3：与编辑器工作副本共享（Rc 只加引用计数，不整份 clone）。
+    pub deck: std::rc::Rc<kz_core::Deck>,
     pub add: Option<String>,
     /// 候选挂拖源（T37；卡牌库不拖）。
     pub drag: bool,

@@ -17,6 +17,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use egui::{Align2, Pos2, Rect, Sense, Stroke, Vec2};
 
+use std::rc::Rc;
+
 use kz_core::{card_kind_rank, nation_label, Card, Deck, DiyCard, OfficialData, Rarity};
 use kz_media::CardMedia;
 
@@ -98,7 +100,8 @@ fn rarity_rank(rarity: Rarity) -> u8 {
 pub struct DeckEditPage {
     deck_id: Option<String>,
     /// 工作副本（T36）：加/减/转 DIY 都改它，防抖后落库；退出时未落库则 App flush。
-    draft: Option<Deck>,
+    /// 工作副本（D3：Rc 共享给候选区——每帧不再整份 clone；写入走 `Rc::make_mut`）。
+    draft: Option<Rc<Deck>>,
     /// 编辑器私有的卡牌库浏览区（左筛选栏 + 中候选区；状态与主卡牌库隔离）。
     browser: CardsPage,
     /// 右清单自绘滚动偏移。
@@ -168,11 +171,16 @@ impl DeckEditPage {
             .map_or(0, |d| d.total_count() as usize + 1)
     }
 
+    /// 工作副本可变借用（Rc::make_mut 只在有共享读者时才复制，稳态零开销）。
+    fn draft_mut(&mut self) -> Option<&mut Deck> {
+        self.draft.as_mut().map(Rc::make_mut)
+    }
+
     /// App 每帧取：800ms 防抖到点才给工作副本（失败不清 dirty，离页 / 关窗再 flush）。
     pub fn take_save_request(&mut self, now: f64) -> Option<Deck> {
         if self.dirty && self.save_due.is_some_and(|due| now >= due) {
             self.save_due = None;
-            return self.draft.clone();
+            return self.draft.as_ref().map(|d| (**d).clone());
         }
         None
     }
@@ -197,10 +205,10 @@ impl DeckEditPage {
 
     /// 离页 / 关窗 flush：未提交的名称先落进工作副本，再返回需保存的副本。
     pub fn draft_for_exit(&mut self) -> Option<Deck> {
-        let d = self.draft.as_mut()?;
-        let name = self.name_buf.trim();
+        let name = self.name_buf.trim().to_owned();
+        let d = self.draft.as_mut().map(Rc::make_mut)?;
         if !name.is_empty() && name != d.name {
-            d.name = name.to_owned();
+            d.name = name;
             self.dirty = true;
         }
         self.dirty.then(|| d.clone())
@@ -208,7 +216,7 @@ impl DeckEditPage {
 
     /// 用户确认「转为 DIY」后调用：只改 mode（#82；不进撤销栈——不允许切回官方）。
     pub fn convert_to_diy(&mut self, now: f64) {
-        if let Some(d) = self.draft.as_mut() {
+        if let Some(d) = self.draft_mut() {
             d.mode = kz_core::MODE_DIY.into();
             self.loaded_key = None;
             self.touch_change(now);
@@ -243,7 +251,7 @@ impl DeckEditPage {
         let Some(prev) = self.undo.pop() else {
             return;
         };
-        let Some(d) = self.draft.as_mut() else {
+        let Some(d) = self.draft_mut() else {
             return;
         };
         let old = std::mem::replace(&mut d.cards, prev);
@@ -258,7 +266,7 @@ impl DeckEditPage {
         let Some(next) = self.redo.pop() else {
             return;
         };
-        let Some(d) = self.draft.as_mut() else {
+        let Some(d) = self.draft_mut() else {
             return;
         };
         let old = std::mem::replace(&mut d.cards, next);
@@ -290,10 +298,10 @@ impl DeckEditPage {
 
     /// 表头名称提交（回车 / 失焦）：空名回退，改名立即落库。
     fn commit_name(&mut self, now: f64) {
-        let Some(d) = self.draft.as_mut() else {
+        let name = self.name_buf.trim().to_owned();
+        let Some(d) = self.draft.as_mut().map(Rc::make_mut) else {
             return;
         };
-        let name = self.name_buf.trim().to_owned();
         if name.is_empty() {
             self.name_buf = d.name.clone();
             return;
@@ -373,7 +381,7 @@ impl DeckEditPage {
             return;
         }
         self.push_history();
-        let Some(d) = self.draft.as_mut() else {
+        let Some(d) = self.draft_mut() else {
             return;
         };
         let new_row = d.card_count(code) == 0;
@@ -392,7 +400,7 @@ impl DeckEditPage {
             return;
         }
         self.push_history();
-        let Some(d) = self.draft.as_mut() else {
+        let Some(d) = self.draft_mut() else {
             return;
         };
         d.remove_card(code, 1);
@@ -475,18 +483,21 @@ impl DeckEditPage {
         };
         if self.draft.is_none() {
             self.name_buf = source.name.clone();
-            self.draft = Some(source.clone());
+            self.draft = Some(Rc::new(source.clone()));
         }
         // 库被删（极端）：工作副本还在也回库。
-        let Some(draft) = self.draft.clone() else {
+        if self.draft.is_none() {
             self.requested_back = true;
             return;
-        };
+        }
 
-        // 候选锁随 mode 变（#82 转 DIY 后放开国家）。
-        let key = (draft.id.clone(), draft.mode.clone());
+        // 候选锁随 mode 变（#82 转 DIY 后放开国家）。键先取出——下面要可变借 self。
+        let key = {
+            let d = self.draft.as_ref().expect("draft");
+            (d.id.clone(), d.mode.clone())
+        };
         if self.loaded_key.as_ref() != Some(&key) {
-            self.browser = browser_for(data, &draft);
+            self.browser = browser_for(data, self.draft.as_ref().expect("draft"));
             self.loaded_key = Some(key);
         }
 
@@ -496,6 +507,8 @@ impl DeckEditPage {
         let now = ctx.time();
         self.handle_drag(&ctx, now);
         self.handle_undo_redo(&ctx, now);
+        // D3：只借用工作副本（原先每帧整份 clone 两次）；后续只用其他字段的 &mut。
+        let draft = self.draft.as_ref().expect("draft");
         let (side_w, show_list) = side_layout(ui.available_width());
         let mut list_scroll = self.list_scroll;
         let mut list_rect_now = None;
@@ -506,7 +519,7 @@ impl DeckEditPage {
                 .show(ui, |ui| {
                     right_panel(
                         ui,
-                        &draft,
+                        draft,
                         data,
                         media,
                         &mut list_scroll,
@@ -532,7 +545,7 @@ impl DeckEditPage {
         let mut want_diy = false;
         let mut commit_name = false;
         self.browser.deck_add = Some(DeckAddCtx {
-            deck: draft.clone(),
+            deck: Rc::clone(draft),
             add: None,
             drag: true,
         });
@@ -541,7 +554,7 @@ impl DeckEditPage {
         self.browser.side_w = Some(side_w);
         let browser = &mut self.browser;
         browser.show_with_header(ui, data, diy, icon_dir, media, |ui| {
-            let out = header(ui, &draft, &mut name_buf);
+            let out = header(ui, draft, &mut name_buf);
             want_diy = out.want_diy;
             commit_name = out.commit_name;
         });
