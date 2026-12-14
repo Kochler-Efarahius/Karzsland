@@ -68,7 +68,9 @@ pub struct ApiState {
     /// 用户库（第二册 decks / settings 用）。`None` = 只读装配，这些端点一律 503。
     pub store: Option<SharedStore>,
     /// 卡组图导出的静态资源（第三册）。`None` = 图片端点 503（只读装配 / 测试）。
-    pub images: Option<ImageAssets>,
+    /// **必须 Arc**：`State<ApiState>` 每个请求 clone 一份（axum `FromRef for T: Clone`），
+    /// 字体是 ~36MB 的 `Vec<u8>`，裸存会让每个请求 memcpy 一次。
+    pub images: Option<Arc<ImageAssets>>,
 }
 
 /// 卡组图导出资源（T46）：卡图根 + 国家图标目录 + 字体。装配一次、请求间共享。
@@ -124,7 +126,7 @@ impl ApiState {
     /// 接上卡组图导出资源（第三册图片端点用）；不调 = 图片端点 503。
     #[must_use]
     pub fn with_image_assets(mut self, assets: ImageAssets) -> Self {
-        self.images = Some(assets);
+        self.images = Some(Arc::new(assets));
         self
     }
 }
@@ -1092,7 +1094,28 @@ async fn decks_import(
         };
         let mut deck = fresh_deck(name, main, ally, &kz_store::now_iso());
         deck.hq_name = parsed.hq_name.clone();
-        deck.cards = cards;
+        // 导入不是后门：逐张过 kz-core 的加卡判定（与界面加卡同一套 39/盟 12/同名/可构筑），
+        // 违规整份拒绝并逐行说明。不做这步的话，一段文本能落库出几百张的卡组，
+        // 再让 `total_count`（u16）溢出、导出/卡组图各走各样。
+        let mut problems: Vec<String> = Vec::new();
+        for (code, &n) in &cards {
+            let Some(card) = st.data.card(code) else {
+                problems.push(format!("{code}: 未知卡码"));
+                continue;
+            };
+            for _ in 0..n {
+                if let Err(why) =
+                    kz_core::deck::can_add(card, &deck, &st.data, deck.card_count(code))
+                {
+                    problems.push(format!("{}（{code}）: {why}", card.name));
+                    break;
+                }
+                deck.add_card(code, 1);
+            }
+        }
+        if !problems.is_empty() {
+            return Err(ApiError::ImportRejected(problems));
+        }
         store.deck_insert(&deck)?;
         Ok(deck)
     })?;
@@ -1370,14 +1393,25 @@ fn read_official_version(data_dir: &Path) -> String {
         .unwrap_or_else(|| "—".into())
 }
 
-/// Host 校验（防 DNS rebinding）：Host 必须是 127.0.0.1 / localhost（任意端口）。
+/// Host 白名单判定（防 DNS rebinding）：**去端口后精确相等**。
+/// `starts_with("localhost")` 会放过 `localhost.evil.com` / `127.0.0.1.attacker.net`——
+/// 那正是这段校验要防的：攻击者域名解析到 127.0.0.1 后就能改 user.db。
+fn host_allowed(header: &str) -> bool {
+    let host = match header.rsplit_once(':') {
+        // 只剥真端口：`[::1]:8080` 的 `:1` 在括号内，`[::1]` 整体是 host。
+        Some((host, port)) if port.chars().all(|c| c.is_ascii_digit()) => host,
+        _ => header,
+    };
+    matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+}
+
+/// Host 校验中间件（只挂在 `run_serve`，`router` 本体不带——接口契约测试直连）。
 async fn host_guard(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
     let ok = req
         .headers()
         .get(HOST)
         .and_then(|v| v.to_str().ok())
-        .map(|h| h.starts_with("127.0.0.1") || h.starts_with("localhost"))
-        .unwrap_or(false);
+        .is_some_and(host_allowed);
     if !ok {
         let body = ErrorBody {
             error: ErrorDetail {
@@ -1466,4 +1500,34 @@ async fn request_log(req: axum::extract::Request, next: axum::middleware::Next) 
         start.elapsed()
     );
     res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::host_allowed;
+
+    /// Host 校验必须是「去端口后精确相等」：前缀匹配会放过 rebinding 用的恶意域名。
+    #[test]
+    fn host_allowlist_is_exact_after_port() {
+        for ok in [
+            "127.0.0.1",
+            "127.0.0.1:8080",
+            "localhost",
+            "localhost:3000",
+            "[::1]",
+            "[::1]:8080",
+        ] {
+            assert!(host_allowed(ok), "{ok} 应放行");
+        }
+        for bad in [
+            "localhost.evil.com",
+            "localhost.evil.com:80",
+            "127.0.0.1.attacker.net",
+            "127.0.0.1.attacker.net:80",
+            "example.com",
+            "",
+        ] {
+            assert!(!host_allowed(bad), "{bad} 应拒绝");
+        }
+    }
 }

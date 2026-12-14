@@ -5,7 +5,7 @@
 
 use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, Vec2};
 
-use kz_core::CardEntry;
+use kz_core::{CardEntry, OfficialData};
 use kz_media::CardMedia;
 
 use crate::style;
@@ -29,6 +29,35 @@ pub struct TileAdd {
 pub struct DragCard {
     pub card_id: String,
     pub from_list: bool,
+}
+
+/// 置灰白纱透明度（候选瓦片 / 清单行 / 违规行共用；YSL 黑白灰口径，不另造色）。
+pub const MASK_ALPHA: u8 = 165;
+
+/// 置灰 / 违规白纱：盖在内容之上（调用方决定盖在哪些元素之前/之后）。
+pub fn blocked_mask(p: &egui::Painter, rect: Rect) {
+    p.rect_filled(
+        rect,
+        0.0,
+        Color32::from_rgba_unmultiplied(255, 255, 255, MASK_ALPHA),
+    );
+}
+
+/// 候选「还能加」判定（唯一判定点）：违规行 / 到同名上限 / 规则拒绝，任一条即不可加。
+/// `draw_row`（交互注册）与 `paint_row`（绘制与拖拽幽灵）都从这里取，避免「一处能点、
+/// 一处置灰」互相打架。`card = None`（未知卡码行）= 不可加。
+pub fn add_allowed(
+    card: Option<&kz_core::Card>,
+    deck: &kz_core::Deck,
+    data: &OfficialData,
+    count: u8,
+    violation: Option<&str>,
+) -> bool {
+    violation.is_none()
+        && card.is_some_and(|c| {
+            count < kz_core::deck::copy_cap(c.rarity)
+                && kz_core::deck::can_add(c, deck, data, count).is_ok()
+        })
 }
 
 /// 一张卡瓦片：纯卡图 + 选中粗描边 / ✓ 角标 +（可选）右上「+」/ 张数角标。
@@ -158,11 +187,7 @@ fn paint_tile(
     if let Some(add) = add {
         if add.dim && add.blocked.is_some() {
             // 置灰：白纱盖住卡图（YSL 黑白灰口径，不另造色）。
-            painter.rect_filled(
-                rect,
-                0.0,
-                Color32::from_rgba_unmultiplied(255, 255, 255, 165),
-            );
+            blocked_mask(&painter, rect);
         }
         // 右上角：未入组「+」/ 已入组张数（样机 `.kz-cand.in .kz-plus{display:none}`
         // ——数徽与「+」同位互换）。正常模式即使不可加也照画「+」（仅显示不置灰）。

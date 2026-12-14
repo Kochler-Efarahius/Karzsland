@@ -935,6 +935,42 @@ fn import_rejects_bad_text_with_line_details() {
     assert_eq!(list["total"], 0, "{list}");
 }
 
+/// 导入不是后门：超过 39 张总数 / 同名 / 盟国上限的文本整份拒绝，且不落库。
+/// 修复前 `parse_text` 只查语法，一段文本能落库成几百张的卡组（`total_count` u16 溢出）。
+#[test]
+fn import_rejects_cards_over_rules() {
+    let (st, _dir) = state_with_store("io-caps");
+    let data = st.data.clone();
+    // 取 15 张不同的主国铁卡（同名上限 4），每张 3 张 = 45 > 39 → 只触总数上限。
+    let picks: Vec<(String, u8)> = data
+        .cards
+        .iter()
+        .filter(|c| c.nation == Nation::SovietUnion && c.buildable() && c.rarity == Rarity::Iron)
+        .take(15)
+        .map(|c| (c.name.clone(), c.cost.unwrap_or(0)))
+        .collect();
+    assert_eq!(picks.len(), 15, "数据里应有足够的苏联铁卡");
+    let mut text = String::from("Major power: Soviet\nAlly: USA\n\nSoviet:\n");
+    for (name, cost) in &picks {
+        text.push_str(&format!("3x ({cost}K) {name}\n"));
+    }
+    text.push_str("\nUSA:\n");
+    let r = router(st);
+    let (status, body) = import(&r, &text);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"]["code"], "import_rejected");
+    let details = body["error"]["details"].as_array().expect("details");
+    assert!(
+        details
+            .iter()
+            .any(|d| d.as_str().is_some_and(|s| s.contains("总数"))),
+        "应给出总数上限原因：{body}"
+    );
+    // 不写库
+    let (_, list) = get(&r, "/api/v1/decks");
+    assert_eq!(list["total"], 0, "{list}");
+}
+
 #[test]
 fn import_empty_and_too_long_rejected() {
     let (st, _dir) = state_with_store("io-empty");

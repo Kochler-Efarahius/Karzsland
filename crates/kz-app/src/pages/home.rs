@@ -234,8 +234,6 @@ pub struct HomePage {
     pub requested_card: Option<String>,
     /// 点外链 → 系统浏览器请求（用户点击才开，#21 不破；app.rs 取走 spawn）。
     pub open_url: Option<String>,
-    /// 顶栏反相进度 0..1（保留字段——app.rs 现用 topbar_t() 直算；遥测/调试用）。
-    pub topbar_t: f32,
     pub entered_at: Option<f64>,
     /// M-20 吸附动画（Some = 进行中；滚轮反向可打断，分类词点击复用同通道线性下滑）。
     snap: Option<Snap>,
@@ -357,8 +355,6 @@ impl HomePage {
         // 偏移钳制**每帧无条件**（T96「offset 不钳制」同款纪律）：resize / 测试直设
         // 超界初值 / 吸附目标过界都由此收敛。
         self.scroll = self.scroll.clamp(0.0, total - vh);
-        // 顶栏反相 t：滚过一屏即完成黑白渐变（第一屏白 → 其余黑）。
-        self.topbar_t = topbar_t(self.scroll, vh);
 
         let p = ui.painter().clone();
         let s = self.scroll;
@@ -416,14 +412,17 @@ impl HomePage {
     /// #62 抽方法：鼠标采样与路径插值补滴共用）。
     fn ink_drop_at(&mut self, p: Pos2, dir: Vec2, spd: f32, now: f64) {
         let h = ((p.x as i64).wrapping_mul(0x9E37) ^ (p.y as i64).rotate_left(16)) & 0xFFFF;
-        let j = h as f32 / 65535.0;
+        // 两个独立抖动量都取「8 位满量程 / 255」：h 是 16 位，低 8 位给速度、右移 8 位给半径。
+        // （原写法 `(h >> 3)/65535` 商恒 < 0.125，fract 取不到小数 = 半径几乎是常数。）
+        let j = (h & 0xFF) as f32 / 255.0;
+        let r = ((h >> 8) & 0xFF) as f32 / 255.0;
         self.ink_drops.push(InkDrop {
             born: now,
             pos: p,
             dir,
             splash_f: (INK_SPD_BASE + INK_SPD_FACTOR * spd) * (0.55 + 0.45 * j),
             spd,
-            r_mul: 0.55 + 0.45 * ((h >> 3) as f32 / 65535.0).fract(),
+            r_mul: 0.55 + 0.45 * r,
         });
         if self.ink_drops.len() > INK_MAX_POINTS {
             self.ink_drops.remove(0);
@@ -600,13 +599,13 @@ impl HomePage {
         // 与 cards 页 CentralPanel 一致——不写死像素）。
         let m = ui.style().spacing.window_margin;
         let bar_h = crate::widgets::top_bar::BAR_H_EXPANDED;
-        let cw = crate::pages::cards::grid_layout(
+        let cw = crate::widgets::browse::grid_layout(
             vh - bar_h - f32::from(m.top) * 2.0,
             rect.width() - style::SIDE_FILTER_W - f32::from(m.left) * 2.0,
             WALL_ROWS,
         )
         .0;
-        let ch = cw * crate::pages::cards::IMG_RATIO;
+        let ch = cw * crate::widgets::card_tile::IMG_RATIO;
 
         // ── 最下层：卡牌墙（固定视口，-16° 砖块交错；旋转后视口 AABB 外扩一圈确保覆盖）──
         let ang = WALL_ANGLE_DEG.to_radians();
@@ -992,10 +991,10 @@ impl HomePage {
         let bar = format!(
             "官方库版本 {} · {} 卡 · {} 关系 · {} 可构筑 · {} 卡组",
             deps.official_version,
-            crate::pages::cards::fmt_thousands(deps.data.cards.len()),
-            crate::pages::cards::fmt_thousands(deps.data.relations.len()),
-            crate::pages::cards::fmt_thousands(buildable),
-            crate::pages::cards::fmt_thousands(deps.deck_count),
+            crate::widgets::text::fmt_thousands(deps.data.cards.len()),
+            crate::widgets::text::fmt_thousands(deps.data.relations.len()),
+            crate::widgets::text::fmt_thousands(buildable),
+            crate::widgets::text::fmt_thousands(deps.deck_count),
         );
         p.text(
             Pos2::new(cx, screen.bottom() - DATABAR_BOTTOM - 7.0),

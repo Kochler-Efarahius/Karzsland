@@ -242,6 +242,8 @@ pub struct App {
     pending_confirm: PendingConfirm,
     /// T26 坏库自愈提示（决策 #22）：sw 宿主启动时赋值，首帧转 toast 后置 None。
     pub startup_recovery: Option<String>,
+    /// 启动时卡组读失败的原因（读失败 ≠ 没有卡组）：首帧转 toast 后置 None。
+    pub startup_decks_error: Option<String>,
 }
 
 /// 后端中立构造入口（S1 解耦；删 glow #66 后 = 唯一构造入口）：bin（sw 主路径）与
@@ -271,10 +273,17 @@ pub fn build_app_ctx(
     style::install(ctx, dev_fonts());
     // 卡组缓存（T27）：store 有则读一次；无库（快照/降级）= 空。排序同写后刷新
     // （规则在 kz-core `sort_for_library`，接口列表与界面共用）。
-    let mut decks = store
-        .as_ref()
-        .map(|s| s.deck_list().unwrap_or_default())
-        .unwrap_or_default();
+    // 读失败 ≠ 没有卡组：让卡组库保持空态会让用户以为数据全丢（还会往同一个库上重建），
+    // 所以把错误带到首帧 toast（`startup_decks_error`），列表仍留空。
+    let mut startup_decks_error = None;
+    let mut decks = match store.as_ref().map(kz_store::Store::deck_list) {
+        None => Vec::new(),
+        Some(Ok(list)) => list,
+        Some(Err(e)) => {
+            startup_decks_error = Some(format!("卡组读取失败（{e}），本次以空列表启动"));
+            Vec::new()
+        }
+    };
     kz_core::deck::sort_for_library(&mut decks);
     let media = CardMedia::new(ctx.clone(), img_dir.clone(), thumbs_zip.clone());
     let cards = pages::cards::CardsPage::new(&data);
@@ -370,6 +379,7 @@ pub fn build_app_ctx(
         decks,
         store,
         startup_recovery: None,
+        startup_decks_error,
     }
 }
 
@@ -423,7 +433,7 @@ impl App {
                 self.persist_editor_deck(ui.ctx(), &draft);
             }
             self.deck_edit = pages::deck_edit::DeckEditPage::default();
-            self.refresh_decks();
+            self.refresh_decks(ui.ctx());
         }
         // 离开首页 → 驱逐轮播 6 图纹理（精确限定 "home:"/"homeg:" 前缀——卡牌库图片走
         // grid 池 / 国家图标 key 无此前缀，均不受影响，需求方批注口径）。poll 的
@@ -443,6 +453,10 @@ impl App {
             // 此处消费一次转 toast。
             if let Some(msg) = self.startup_recovery.take() {
                 self.toast.show(ui.ctx(), widgets::toast::Kind::Warn, msg);
+            }
+            // 启动读卡组失败（与上一条同渠道；空列表 + 错误出声，别装成「没有卡组」）。
+            if let Some(msg) = self.startup_decks_error.take() {
+                self.toast.show(ui.ctx(), widgets::toast::Kind::Error, msg);
             }
             // 决策 #55④ 初始窗高钳制已迁 sw.rs `clamp_initial_height`（建窗后显示前，
             // 外框 ≤ 工作区口径）：首帧 InnerSize 旧口径「屏逻辑高 − 40」没算标题栏/边框
@@ -900,12 +914,8 @@ impl App {
                             "用户库未打开，无法高亮",
                         ),
                     }
-                    self.refresh_decks();
+                    self.refresh_decks(&ctx);
                     self.reorder_fade_from(&ctx);
-                }
-                // 虚线新建卡点击：双筛 → 跳过浮层直接按筛选值建；否则开浮层（T28）。
-                if let Some((m, a)) = self.decks_page.direct_create.take() {
-                    self.create_deck(&ctx, m, a);
                 }
                 if self.decks_page.requested_new {
                     self.decks_page.requested_new = false;
@@ -1020,9 +1030,9 @@ impl App {
         // 新建卡组浮层（T28）：画在页面内容之上（不随 M-01 淡入透明）；
         // 「创建并进入编辑器」→ 关浮层 + 写库（M4 前编辑器未实装，回卡组库提示）。
         if self.deck_new.active() {
-            if let Some((m, a)) = self.deck_new.show(ui, &mut self.media, &self.icon_dir) {
+            if let Some((m, a, mode)) = self.deck_new.show(ui, &mut self.media, &self.icon_dir) {
                 self.deck_new.close(ctx.time());
-                self.create_deck(&ctx, m, a);
+                self.create_deck(&ctx, m, a, mode);
             }
         }
 
@@ -1063,12 +1073,22 @@ impl App {
     }
 
     /// 从库刷新卡组缓存：高亮在前（T29 排序口径），其余按更新时间新→旧。
-    fn refresh_decks(&mut self) {
-        if let Some(store) = self.store.as_ref() {
-            if let Ok(mut list) = store.deck_list() {
+    /// 卡组缓存重读（写侧变更后同步）。读失败 = 保留旧缓存 + toast 出声：
+    /// 静默保留会让「刚建/刚改的卡组不出现」看起来像写丢了（T29 星标那条的同类坑）。
+    fn refresh_decks(&mut self, ctx: &egui::Context) {
+        let Some(store) = self.store.as_ref() else {
+            return;
+        };
+        match store.deck_list() {
+            Ok(mut list) => {
                 kz_core::deck::sort_for_library(&mut list);
                 self.decks = list;
             }
+            Err(e) => self.toast.show(
+                ctx,
+                widgets::toast::Kind::Error,
+                format!("卡组读取失败：{e}"),
+            ),
         }
     }
 
@@ -1084,7 +1104,7 @@ impl App {
         };
         match store.deck_delete(&id, &kz_store::now_iso()) {
             Ok(()) => {
-                self.refresh_decks();
+                self.refresh_decks(ctx);
                 self.decks_page.selected = None;
                 // 动态列不留已删卡组（T33）：上一次的卡组名对不上任何现存卡组就清空。
                 let gone = self
@@ -1128,7 +1148,7 @@ impl App {
         let now = kz_store::now_iso();
         match store.deck_add_card(deck_id, card, &self.data, &now) {
             Ok(name) => {
-                self.refresh_decks();
+                self.refresh_decks(ctx);
                 self.toast
                     .show(ctx, widgets::toast::Kind::Success, format!("已加入 {name}"));
             }
@@ -1164,11 +1184,16 @@ impl App {
         msg
     }
 
+    /// 新建卡组入口统一走这里（虚线卡 / 快捷键 N / 首页功能列，T28 三入口）：
+    /// 双筛 → 直接按筛选主盟国建（跳过浮层）；只筛主国 → 浮层预选主国（可换）；
+    /// 无筛选 → 空浮层两步点选（需求方 2026-12-12 指令）。
+    /// 「双筛直建」判定只在这里有一份——卡组库虚线卡只上报点击，不自己判规则。
     fn open_deck_new(&mut self, ctx: &egui::Context) {
         let f_main = self.decks_page.filter_main;
         let f_ally = self.decks_page.filter_ally;
         if let (Some(m), Some(a)) = (f_main, f_ally) {
-            self.create_deck(ctx, m, a);
+            // 快捷入口没有模式开关（那是浮层里的选择）→ 官方卡组。
+            self.create_deck(ctx, m, a, kz_core::MODE_OFFICIAL);
         } else {
             self.deck_new.open_with(ctx.time(), f_main, f_ally);
         }
@@ -1194,10 +1219,13 @@ impl App {
                 .show(ctx, widgets::toast::Kind::Warn, "用户库未打开，改动未保存");
             return false;
         };
-        match store.deck_update(deck, &kz_store::now_iso()) {
+        let now = kz_store::now_iso();
+        match store.deck_update(deck, &now) {
             Ok(()) => {
+                // 回填缓存时同步库侧时间戳：抄旧副本会让缓存与库立刻不一致（重排/比较全失真）。
                 if let Some(d) = self.decks.iter_mut().find(|d| d.id == deck.id) {
                     *d = deck.clone();
+                    d.updated_at = now;
                 }
                 self.deck_edit.mark_saved();
                 true
@@ -1205,13 +1233,28 @@ impl App {
             Err(e) => {
                 self.toast
                     .show(ctx, widgets::toast::Kind::Error, format!("保存失败：{e}"));
+                // 计时重排：页面开着就会在 800ms 后自动重试（否则 dirty 卡住不再保存）。
+                self.deck_edit.retry_save_later(ctx.time());
                 false
             }
         }
     }
 
     /// 创建卡组：写库 + 缓存刷新 + 进编辑器（product-spec 35 / T35 入口）。
-    fn create_deck(&mut self, ctx: &egui::Context, main: kz_core::Nation, ally: kz_core::Nation) {
+    /// `mode` = 浮层里选的模式（`MODE_OFFICIAL` / `MODE_DIY`）；盟国 = 主国是硬性规则，
+    /// 与接口 `decks_create` 同一守卫（`validate_deck::AllyEqMain` 只能事后提示，不能拦写入）。
+    fn create_deck(
+        &mut self,
+        ctx: &egui::Context,
+        main: kz_core::Nation,
+        ally: kz_core::Nation,
+        mode: &'static str,
+    ) {
+        if main == ally {
+            self.toast
+                .show(ctx, widgets::toast::Kind::Warn, "盟国不能与主国相同");
+            return;
+        }
         let Some(store) = self.store.as_mut() else {
             self.toast.show(
                 ctx,
@@ -1220,11 +1263,20 @@ impl App {
             );
             return;
         };
-        let names: Vec<String> = self.decks.iter().map(|d| d.name.clone()).collect();
+        // 默认名走 store（唯一出口：与接口 decks_create 同一套「苏联卡组 N」递增规则）。
+        let name = match store.deck_next_default_name(main) {
+            Ok(n) => n,
+            Err(e) => {
+                self.toast
+                    .show(ctx, widgets::toast::Kind::Error, format!("创建失败：{e}"));
+                return;
+            }
+        };
+        let now = kz_store::now_iso();
         let deck = kz_core::Deck {
             id: kz_store::new_deck_id(),
-            name: kz_core::deck::next_default_name(&names, main),
-            mode: kz_core::MODE_OFFICIAL.into(),
+            name,
+            mode: mode.into(),
             main_nation: main,
             ally_nation: ally,
             hq_name: None,
@@ -1234,14 +1286,12 @@ impl App {
             main_cap: None,
             ally_cap: None,
             ally_gold_allowed: None,
-            created_at: kz_store::now_iso(),
-            updated_at: kz_store::now_iso(),
+            created_at: now.clone(),
+            updated_at: now,
         };
         match store.deck_insert(&deck) {
             Ok(()) => {
-                if let Ok(list) = store.deck_list() {
-                    self.decks = list;
-                }
+                self.refresh_decks(ctx);
                 // 刚建的卡组 = 上一次的卡组（首页动态列，T33）。
                 self.state.recents.insert(
                     "decks".to_owned(),

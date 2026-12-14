@@ -16,7 +16,6 @@ use kz_core::deck::{can_add, nation_line, DECK_CAP_TOTAL};
 use kz_core::{Card, Deck, OfficialData};
 
 use crate::style;
-use crate::widgets::overlay::Overlay;
 
 /// 面板宽（同新建卡组浮层）/ 内边距 / 头部高 / 行高 / 一次最多显示的行数（更多则滚动）。
 const PANEL_W: f32 = 560.0;
@@ -30,16 +29,14 @@ const NAME_W: f32 = 216.0;
 /// 加入卡组浮层状态（App 持有；内存态不落盘）。
 #[derive(Default)]
 pub struct DeckJoinPage {
-    pub open: bool,
-    overlay: Option<Overlay>,
+    modal: crate::widgets::modal::Modal,
     /// 要加入的卡（卡牌库当前选中卡的 id）。
     card_id: Option<String>,
 }
 
 impl DeckJoinPage {
     pub fn open_with(&mut self, now: f64, card_id: &str) {
-        self.open = true;
-        self.overlay = Some(Overlay::open(None, now));
+        self.modal.open(now);
         self.card_id = Some(card_id.to_owned());
     }
 
@@ -50,17 +47,17 @@ impl DeckJoinPage {
 
     /// 浮层可见（含关闭动画中）——app.rs 据此决定是否绘制。
     pub fn active(&self) -> bool {
-        self.overlay.is_some()
+        self.modal.active()
+    }
+
+    /// 完全打开（关闭动画中为 false）。
+    pub fn is_open(&self) -> bool {
+        self.modal.live()
     }
 
     /// 关闭（Esc / × / 遮罩 / 选定后同链）：从当前进度原路缩回（M-06）。
     pub fn close(&mut self, now: f64) {
-        if self.open {
-            if let Some(o) = self.overlay.as_mut() {
-                o.begin_close(now, style::MOTION_MID.open_dur, style::MOTION_MID.close_dur);
-            }
-            self.open = false;
-        }
+        self.modal.close(now);
     }
 
     /// show → `Some(deck_id)` = 用户点了某套可加入的卡组（app.rs 写库并 close）。
@@ -70,135 +67,110 @@ impl DeckJoinPage {
         decks: &[Deck],
         data: &OfficialData,
     ) -> Option<String> {
-        let ov = self.overlay.as_ref()?;
-        let (t, done) = ov.progress(
-            ui.ctx(),
-            style::MOTION_MID.open_dur,
-            style::MOTION_MID.close_dur,
-        );
+        let (t, done) = self.modal.progress(ui.ctx())?;
         if done {
             // 关闭动画走完：复位内存态，等下次 open_with。
-            self.overlay = None;
+            self.modal.finish();
             self.card_id = None;
             return None;
         }
         // 关闭动画中照画、不收点击（加入后的收尾动画里再点行 = 重复加）。
-        let live = self.open;
+        let live = self.modal.live();
         // 卡得在官方数据里才开得了（DIY 卡的规则判定随 M9）；卡没了就直接收掉。
         let Some(card) = self.card_id.as_deref().and_then(|id| data.card(id)) else {
-            self.overlay = None;
+            self.modal.finish();
             self.card_id = None;
-            self.open = false;
             return None;
         };
 
-        if Overlay::mask(ui, t) && live {
-            self.close(ui.ctx().time());
+        // 遮罩每帧都画（含关闭动画期，否则面板下面直接露出页面）；只有完全打开时认点击
+        // ——关闭动画里再点一次会把 pick 状态搅乱。
+        if self.modal.mask(ui, t) && live {
+            self.modal.close(ui.ctx().time());
             return None;
         }
-        let avail = ui.max_rect();
         let rows = decks.len().clamp(1, VISIBLE_ROWS);
-        // P1-4：panel 先对齐物理像素再画（deck_new 范式）——填充与描边同网格，
-        // 避免 1.25 缩放下填充贴边相对描边差 ≤0.4 逻辑 px。
-        let panel = pixel::snap_rect(
-            Rect::from_center_size(
-                Pos2::new(avail.center().x, avail.center().y + Overlay::rise_offset(t)),
-                Vec2::new(PANEL_W, HEAD_H + rows as f32 * ROW_H + PAD),
-            ),
-            ui.ctx().pixels_per_point(),
-        );
-        let alpha = t.clamp(0.0, 1.0);
-
         let mut pick: Option<String> = None;
         let mut close = false;
-        egui::Area::new(Id::unique("deck_join_panel"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(panel.left_top())
-            .show(ui.ctx(), |ui| {
-                ui.set_max_size(panel.size());
-                ui.scope(|ui| {
-                    ui.set_opacity(alpha);
-                    let p = ui.painter().clone(); // Painter 可克隆——后面 new_child 需 &mut ui
-                    p.rect_filled(panel, 0.0, style::BG);
-                    pixel::stroke_rect(
-                        &p,
-                        panel,
-                        egui::Stroke::new(1.0, style::INK),
-                        egui::StrokeKind::Inside,
-                    );
-
-                    // ── 头部：eyebrow / 标题 /「加入：卡名」/ 说明 / × ──
-                    p.text(
-                        Pos2::new(panel.left() + PAD, panel.top() + 22.0),
-                        Align2::LEFT_CENTER,
-                        "卡组 · 加入",
-                        style::label_small(),
-                        style::DIM,
-                    );
-                    p.text(
-                        Pos2::new(panel.left() + PAD, panel.top() + 44.0),
-                        Align2::LEFT_CENTER,
-                        "加入卡组",
-                        FontId::proportional(16.0),
-                        style::INK,
-                    );
-                    p.text(
-                        Pos2::new(panel.left() + PAD, panel.top() + 66.0),
-                        Align2::LEFT_CENTER,
-                        format!("加入：{}", card.name),
-                        style::label(),
-                        style::INK,
-                    );
-                    p.text(
-                        Pos2::new(panel.right() - PAD - 28.0, panel.top() + 66.0),
-                        Align2::RIGHT_CENTER,
-                        "加不进去的卡组已置灰，悬停看原因。",
-                        style::label_small(),
-                        style::DIM,
-                    );
-                    let x_rect = Rect::from_center_size(
-                        Pos2::new(panel.right() - PAD, panel.top() + 44.0),
-                        Vec2::splat(24.0),
-                    );
-                    let x = ui.interact(x_rect, Id::unique("dj_close"), Sense::click());
-                    x.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, "关闭")
-                    });
-                    close = live && x.clicked();
-                    p.text(
-                        x_rect.center(),
-                        Align2::CENTER_CENTER,
-                        "×",
-                        FontId::proportional(16.0),
-                        style::INK,
-                    );
-
-                    // ── 卡组列表（没有卡组 = 一行说明）──
-                    let mut child =
-                        ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(
-                            Pos2::new(panel.left() + PAD, panel.top() + HEAD_H),
-                            Vec2::new(PANEL_W - PAD * 2.0, rows as f32 * ROW_H),
-                        )));
-                    if decks.is_empty() {
-                        child.label(
-                            egui::RichText::new("还没有卡组，先去卡组库新建。")
-                                .font(style::label())
-                                .color(style::DIM),
-                        );
-                    } else {
-                        egui::ScrollArea::vertical()
-                            .auto_shrink([false, false])
-                            .show(&mut child, |ui| {
-                                ui.spacing_mut().item_spacing.y = 0.0;
-                                for deck in decks {
-                                    if row(ui, card, deck, data, PANEL_W - PAD * 2.0) && live {
-                                        pick = Some(deck.id.clone());
-                                    }
-                                }
-                            });
-                    }
+        // P1-4：面板先对齐物理像素再画（deck_new 范式）——填充与描边同网格，
+        // 避免 1.25 缩放下填充贴边相对描边差 ≤0.4 逻辑 px。
+        crate::widgets::modal::panel(
+            ui,
+            "deck_join_panel",
+            Vec2::new(PANEL_W, HEAD_H + rows as f32 * ROW_H + PAD),
+            t,
+            |ui, panel, p| {
+                // ── 头部：eyebrow / 标题 /「加入：卡名」/ 说明 / × ──
+                p.text(
+                    Pos2::new(panel.left() + PAD, panel.top() + 22.0),
+                    Align2::LEFT_CENTER,
+                    "卡组 · 加入",
+                    style::label_small(),
+                    style::DIM,
+                );
+                p.text(
+                    Pos2::new(panel.left() + PAD, panel.top() + 44.0),
+                    Align2::LEFT_CENTER,
+                    "加入卡组",
+                    FontId::proportional(16.0),
+                    style::INK,
+                );
+                p.text(
+                    Pos2::new(panel.left() + PAD, panel.top() + 66.0),
+                    Align2::LEFT_CENTER,
+                    format!("加入：{}", card.name),
+                    style::label(),
+                    style::INK,
+                );
+                p.text(
+                    Pos2::new(panel.right() - PAD - 28.0, panel.top() + 66.0),
+                    Align2::RIGHT_CENTER,
+                    "加不进去的卡组已置灰，悬停看原因。",
+                    style::label_small(),
+                    style::DIM,
+                );
+                let x_rect = Rect::from_center_size(
+                    Pos2::new(panel.right() - PAD, panel.top() + 44.0),
+                    Vec2::splat(24.0),
+                );
+                let x = ui.interact(x_rect, Id::unique("dj_close"), Sense::click());
+                x.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, "关闭")
                 });
-            });
+                close = live && x.clicked();
+                p.text(
+                    x_rect.center(),
+                    Align2::CENTER_CENTER,
+                    "×",
+                    FontId::proportional(16.0),
+                    style::INK,
+                );
+
+                // ── 卡组列表（没有卡组 = 一行说明）──
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(
+                    Pos2::new(panel.left() + PAD, panel.top() + HEAD_H),
+                    Vec2::new(PANEL_W - PAD * 2.0, rows as f32 * ROW_H),
+                )));
+                if decks.is_empty() {
+                    child.label(
+                        egui::RichText::new("还没有卡组，先去卡组库新建。")
+                            .font(style::label())
+                            .color(style::DIM),
+                    );
+                } else {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(&mut child, |ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            for deck in decks {
+                                if row(ui, card, deck, data, PANEL_W - PAD * 2.0) && live {
+                                    pick = Some(deck.id.clone());
+                                }
+                            }
+                        });
+                }
+            },
+        );
         if close {
             self.close(ui.ctx().time());
         }

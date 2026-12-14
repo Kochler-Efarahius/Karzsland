@@ -456,6 +456,66 @@ fn sidebar_groups_reachable_by_label() {
     }
 }
 
+/// 回归（A2）：Ctrl+S（键位表 FocusSearch）必须真的把焦点放进搜索框。
+/// 修复前 `focus_search` 只被置位、再被无条件下清，全仓没有任何 `request_focus`。
+#[test]
+fn ctrl_s_focuses_search() {
+    let mut h = harness_1440();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::S);
+    h.run();
+    assert!(
+        h.get_by_label("搜索").is_focused(),
+        "Ctrl+S 后搜索框应获得焦点"
+    );
+}
+
+/// 回归（A5）：双筛值相同 → 不建卡组。接口 `decks_create` 一直有这道守卫，GUI 没有；
+/// 筛选面板一接线就能建出 `AllyEqMain` 非法卡组并直接进编辑器。
+#[test]
+fn create_deck_rejects_same_nation() {
+    use kz_app::pages::Page;
+    let mut h = store_harness("a5-same-nation", &[]);
+    with_app_mut(&h, |a| {
+        a.route.switch_to(Page::Decks, 0.0);
+        a.decks_page.filter_main = Some(Nation::SovietUnion);
+        a.decks_page.filter_ally = Some(Nation::SovietUnion);
+        a.decks_page.requested_new = true; // 虚线卡点击通道
+    });
+    h.run();
+    let (n, route) = with_app(&h, |a| (a.decks.len(), a.route.current));
+    assert_eq!(n, 0, "同国双筛不应建出卡组");
+    assert_eq!(route, Page::Decks, "不应进编辑器");
+}
+
+/// 回归（A3）：顶栏「卡组」模式下按回车 = 点第一行卡组。
+/// 修复前：`results` 是 decks 下标，却拿去索引 `data.cards` → 回车跳到卡牌库并选中一张无关卡
+/// （同一下拉里点行是对的，两条路径的下标域不一致）。
+#[test]
+fn deck_search_enter_picks_deck() {
+    use kz_app::pages::Page;
+    let data = load_official().expect("官方数据加载失败");
+    let deck = editor_deck(&data); // 名称「苏美卡组」
+    let id = deck.id.clone();
+    let mut h = store_harness("a3-deck-enter", std::slice::from_ref(&deck));
+    h.run();
+    // 搜索框左端模式钮「卡牌」→ 点一次变「卡组」。
+    h.get_by_label("卡牌").click();
+    h.run();
+    // 灌查询展开下拉（模拟键盘输入受 IME 限制——坑 #21 纪律：不走模拟输入）。
+    with_app_mut(&h, |a| a.top_bar.debug_prime_search("苏美"));
+    h.run();
+    h.key_press(egui::Key::Enter);
+    h.run();
+    let (route, located) = with_app(&h, |a| (a.route.current, a.decks_page.located.clone()));
+    assert_eq!(route, Page::Decks, "回车应跳卡组库，而不是卡牌库");
+    assert_eq!(
+        located.as_deref(),
+        Some(id.as_str()),
+        "回车应定位到命中的卡组"
+    );
+}
+
 /// T26 机制证据：startup_recovery 在首帧转 toast（视觉呈现见 dev-shot 时序说明——
 /// debug 构建攒帧 > toast 3.4s 存活期，自动快照拍不到，验收文档另记）。
 #[test]
@@ -2085,7 +2145,10 @@ fn cards_join_to_deck_lists_and_greys() {
     h.get_by_label_contains("英国卡组 1").click();
     h.run();
     // 苏美卡组：加 1 张。
-    assert!(with_app(&h, |a| a.deck_join.open), "点置灰行把浮层关了");
+    assert!(
+        with_app(&h, |a| a.deck_join.is_open()),
+        "点置灰行把浮层关了"
+    );
     assert_eq!(
         with_app(&h, |a| {
             a.store
@@ -2246,7 +2309,7 @@ fn deck_new_pick_then_create_at_125() {
     create.click();
     h.run();
     with_app(&h, |a| {
-        assert!(!a.deck_new.open, "点创建后浮层没关");
+        assert!(!a.deck_new.is_open(), "点创建后浮层没关");
         let list = a.store.as_ref().unwrap().deck_list().unwrap();
         assert_eq!(list.len(), 8, "没落库");
         let made = list

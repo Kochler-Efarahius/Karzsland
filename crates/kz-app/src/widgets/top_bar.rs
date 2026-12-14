@@ -242,7 +242,7 @@ impl TopBar {
         let page_w = text_w(ui, route.current.label(), &strong_font);
         let count_text = format!(
             "{} {}",
-            crate::pages::cards::fmt_thousands(hit_count),
+            crate::widgets::text::fmt_thousands(hit_count),
             hit_label
         );
         let count_w = text_w(ui, &count_text, &label_font) + 10.0;
@@ -463,7 +463,7 @@ impl TopBar {
                 ui.label(
                     egui::RichText::new(format!(
                         "{} {}",
-                        crate::pages::cards::fmt_thousands(hit_count),
+                        crate::widgets::text::fmt_thousands(hit_count),
                         hit_label
                     ))
                     .font(style::label())
@@ -528,6 +528,11 @@ impl TopBar {
                 )
                 // 无障碍名显式补上（原由 hint_text 兼职——撤 hint 后 kittest 缺名 panic 抓出）。
                 .accessible_name("搜索");
+            // 快捷键「聚焦搜索」（键位表 FocusSearch）：置位后本帧 request_focus 即自清。
+            // 顶栏收起 / T97 隐藏搜索段时不进这里，标志留到下次展开再用（不丢）。
+            if std::mem::take(&mut self.focus_search) {
+                resp.request_focus();
+            }
             // 框内左端淡字「搜索」：egui 0.38 的 hint_text 强制走 widget style 的
             // weak_text_color（override_text_color = INK → 黑 hint），显式色被无视
             // （builder.rs 743「users won't be able to override it」）——黑屏区不可见，
@@ -592,10 +597,20 @@ impl TopBar {
                 };
                 // 回车选首条（T91 挂账闭环，M1 收口）：下拉开着且有结果时 Enter = 点第一行
                 // （点选 / 回车两条路同参——任务卡 T91 步骤 3；卡组模式空态不响应）。
+                // 回车选首条（T91 挂账闭环，M1 收口）：下拉开着且有结果时 Enter = 点第一行
+                // （点选 / 回车两条路同参——任务卡 T91 步骤 3；卡组模式空态不响应）。
+                // 两条路的下标域不同：卡牌 = data.cards 下标，卡组 = decks 下标——必须按模式分支。
                 let enter = ui.ctx().input(|i| i.key_pressed(Key::Enter));
                 if enter && !results.is_empty() {
-                    let card = &data.cards[results[0]];
-                    pick = Some((card.id.clone(), self.search_buf.clone()));
+                    match self.mode {
+                        SearchMode::Cards => {
+                            let card = &data.cards[results[0]];
+                            pick = Some((card.id.clone(), self.search_buf.clone()));
+                        }
+                        SearchMode::Decks => {
+                            self.pending_deck = Some(decks[results[0]].id.clone());
+                        }
+                    }
                     resp.surrender_focus();
                     self.dropdown_visible = false;
                 }

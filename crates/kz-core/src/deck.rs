@@ -62,8 +62,11 @@ impl Deck {
     }
 
     /// 主卡总张数（Σ 张数；总部占位不在卡表，天然不计——T30 的「39 不含总部」口径）。
+    /// 饱和相加：脏数据（手改库 / 外部导入）不该让这里 debug panic、release 回绕成小数。
     pub fn total_count(&self) -> u16 {
-        self.cards.values().map(|&n| n as u16).sum()
+        self.cards
+            .values()
+            .fold(0u16, |acc, &n| acc.saturating_add(n as u16))
     }
 
     /// 加 n 张（已有则累加，饱和到 u8::MAX）。
@@ -105,8 +108,24 @@ pub fn next_default_name(existing: &[String], nation: Nation) -> String {
     format!("{prefix}{}", max + 1)
 }
 
-/// 卡组总上限 = 39 主卡 + 总部占位 1（决策 #30 规则口径；规则引擎 T30 细化）。
+/// 卡组总上限（展示口径）= 卡表 39 张 + 总部占位 1（决策 #30；#89 修正为「39 是卡表总数，
+/// 盟国 12 是它的子集」）。界面 `n / 40` 用这个；规则判定用 [`DECK_CAP_CARDS`]。
 pub const DECK_CAP_TOTAL: u16 = 40;
+/// 卡表张数上限（默认 39，**HQ 占位不计**——决策 #89）。卡组可设 `main_cap` 覆盖。
+pub const DECK_CAP_CARDS: u16 = DECK_CAP_TOTAL - 1;
+/// 盟国张数上限默认值（39 的子集；卡组可设 `ally_cap` 覆盖）。
+pub const ALLY_CAP_DEFAULT: u16 = 12;
+
+/// 该卡组的卡表张数上限（自定义优先，默认 [`DECK_CAP_CARDS`]）。
+/// 规则引擎与界面页脚共用这一处，避免 39 这个字面量散落各页。
+pub fn cap_cards(deck: &Deck) -> u16 {
+    deck.main_cap.unwrap_or(DECK_CAP_CARDS)
+}
+
+/// 该卡组的盟国张数上限（自定义优先，默认 [`ALLY_CAP_DEFAULT`]）。
+pub fn cap_ally(deck: &Deck) -> u16 {
+    deck.ally_cap.unwrap_or(ALLY_CAP_DEFAULT)
+}
 
 /// 导出/展示规范顺序（决策 #95①）：费用升序 → 卡名 → id；未知卡码（DIY / 脏数据）排末尾。
 /// 卡组图（T45）、文本卡表（T42/T46）共用同一排序；界面清单默认「费用升序」同口径。
@@ -239,8 +258,8 @@ pub fn validate_deck(deck: &Deck, data: &crate::index::OfficialData) -> Vec<Viol
         out.push(Violation::AllyEqMain);
     }
     // main_cap 语义 = 卡组**总卡数**上限（默认 39，HQ 不计）；ally 12 是它的子集。
-    let main_cap = deck.main_cap.unwrap_or(39);
-    let ally_cap = deck.ally_cap.unwrap_or(12);
+    let main_cap = cap_cards(deck);
+    let ally_cap = cap_ally(deck);
     let ally_gold_ok = deck.ally_gold_allowed.unwrap_or(false);
     let mut ally_n = 0u16;
     for (code, &n) in &deck.cards {
@@ -434,12 +453,12 @@ fn can_add_side(
     // 旧库 `deck-rules.json`：total 40 含 HQ = 39 张卡 + HQ 1；allyMax 12 是 39 的子集。
     let (_, ally_n) = side_counts(deck, data);
     if ally_side {
-        let ally_cap = deck.ally_cap.unwrap_or(12);
+        let ally_cap = cap_ally(deck);
         if ally_n + 1 > ally_cap {
             return Err(format!("盟国 {ally_cap} 张上限"));
         }
     }
-    let total_cap = deck.main_cap.unwrap_or(39);
+    let total_cap = cap_cards(deck);
     let total = deck.total_count();
     if total + 1 > total_cap {
         return Err(format!("卡组总数 {total_cap} 张上限"));
@@ -487,6 +506,16 @@ mod tests {
         d.set_card("AB", 0); // set 0 = 移除
         assert!(!d.cards.contains_key("AB"));
         assert_eq!(d.total_count(), 0);
+    }
+
+    /// 脏数据（手改库 / 外部导入）不能让总数在 debug 下 panic、release 下回绕。
+    #[test]
+    fn total_count_saturates() {
+        let mut d = deck();
+        for i in 0..1000 {
+            d.cards.insert(format!("c{i}"), 255);
+        }
+        assert_eq!(d.total_count(), u16::MAX);
     }
 
     #[test]

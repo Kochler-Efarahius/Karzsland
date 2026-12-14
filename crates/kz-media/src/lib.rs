@@ -215,11 +215,6 @@ impl CardMedia {
         None
     }
 
-    /// 全尺寸纹理是否解码失败（T21：浮层据此以半尺寸放大兜底）。
-    pub fn full_failed(&self, id: &str) -> bool {
-        self.icons_failed.contains(&format!("full:{id}"))
-    }
-
     /// 小图标纹理（T19）：`key` 必须唯一（文件名词干 + 变体，如 ger_k）；命中返回 Some，
     /// 未命中触发后台解码并返回 None（下一帧就绪）。常驻缓存（条目少、体积小，不逐出）；
     /// 换图标文件 = 重启生效（启动时读盘，验收口径「临时换图不改代码」）。

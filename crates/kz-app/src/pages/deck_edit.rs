@@ -16,9 +16,10 @@ use kz_core::{
 };
 use kz_media::CardMedia;
 
-use crate::pages::cards::{elided, scroll_region, side_layout, CardsPage, DeckAddCtx};
+use crate::pages::cards::CardsPage;
 use crate::pages::Page;
 use crate::style;
+use crate::widgets::browse::{elided, scroll_region, side_layout, DeckAddCtx};
 use crate::widgets::card_tile::DragCard;
 use crate::widgets::nation_grid::NationRow;
 use crate::widgets::pixel;
@@ -183,6 +184,14 @@ impl DeckEditPage {
     pub fn mark_saved(&mut self) {
         self.dirty = false;
         self.save_due = None;
+    }
+
+    /// 落库失败：把 800ms 防抖重新排上。`take_save_request` 已把 `save_due` 清空——
+    /// 不重排的话 dirty 还在、计时却没了，页面开着就一直等不到下一次自动保存。
+    pub fn retry_save_later(&mut self, now: f64) {
+        if self.dirty {
+            self.save_due = Some(now + AUTOSAVE_DELAY);
+        }
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -755,7 +764,8 @@ fn right_panel(
             Stroke::new(1.0, style::DIM),
         );
     }
-    let count = format!("{total} / 40");
+    // 分母 = 卡表上限 + HQ 占位（默认 39+1=40；自定义 main_cap 时自动跟随，不写死 40）。
+    let count = format!("{total} / {}", kz_core::deck::cap_cards(deck) as usize + 1);
     let count_w = p
         .layout_no_wrap(count.clone(), style::label(), style::DIM)
         .size()
@@ -932,7 +942,7 @@ fn right_panel(
         format!(
             "{main_n} + {ally_n} = {} / {}",
             main_n + ally_n,
-            deck.main_cap.unwrap_or(39)
+            kz_core::deck::cap_cards(deck)
         ),
         style::label(),
         style::DIM,
@@ -1110,6 +1120,8 @@ fn draw_row(
 ) -> Option<RowAction> {
     let size = Vec2::new(ui.available_width(), ROW_H);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    // 可加判定只算一次：绘制（含拖拽幽灵）与交互注册共用，避免一处置灰一处能点。
+    let add_ok = crate::widgets::card_tile::add_allowed(card, deck, data, count, violation);
     let payload = DragCard {
         card_id: id.to_owned(),
         from_list: true,
@@ -1118,16 +1130,12 @@ fn draw_row(
         ui.dnd_drag_source(egui::Id::unique(("kz_deck_row_drag", id)), payload, |ui| {
             let (r, _) = ui.allocate_exact_size(size, Sense::hover());
             paint_row(
-                ui, r, id, count, card, deck, data, media, qty_center, violation,
+                ui, r, id, count, card, deck, media, qty_center, violation, add_ok,
             );
         });
     });
     let cy = rect.center().y;
     let name = card.map_or(id, |c| c.name.as_str());
-    let at_cap = card.is_some_and(|c| count >= kz_core::deck::copy_cap(c.rarity));
-    let add_ok = violation.is_none()
-        && !at_cap
-        && card.is_some_and(|c| kz_core::deck::can_add(c, deck, data, count).is_ok());
     // 数量列与标题的 n 同列；减号在数量左侧，加号贴右缘。
     let minus = Rect::from_center_size(Pos2::new(qty_center - 20.0, cy), Vec2::new(20.0, ROW_H));
     let m = ui.interact(
@@ -1171,19 +1179,14 @@ fn paint_row(
     count: u8,
     card: Option<&Card>,
     deck: &Deck,
-    data: &OfficialData,
     media: &mut CardMedia,
     qty_center: f32,
     violation: Option<&str>,
+    add_ok: bool,
 ) {
     let p = ui.painter_at(rect);
     let cy = rect.center().y;
     let ally = card.is_some_and(|c| c.nation == deck.ally_nation && c.nation != deck.main_nation);
-    // 同名上限（铁 4 / 铜 3 / 银 2 / 金 1）：到顶后行尾「+」不再显示。
-    let at_cap = card.is_some_and(|c| count >= kz_core::deck::copy_cap(c.rarity));
-    let add_ok = violation.is_none()
-        && !at_cap
-        && card.is_some_and(|c| kz_core::deck::can_add(c, deck, data, count).is_ok());
     // 盟国行 = 淡灰底块（T35 返工：取消淡字 + 「盟」框）。
     if ally {
         p.rect_filled(rect, 0.0, style::ROW_ALLY);
@@ -1258,11 +1261,7 @@ fn paint_row(
 
     // 违规行：白纱先盖内容，−/＋ 与计数画在纱上看得到（仍可减）。
     if violation.is_some() {
-        p.rect_filled(
-            rect,
-            0.0,
-            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 165),
-        );
+        crate::widgets::card_tile::blocked_mask(&p, rect);
     }
 
     // − n +（T36 接线；违规行/到上限时「+」隐藏）。n 与标题的「n / 40」同列。

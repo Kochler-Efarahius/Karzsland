@@ -59,7 +59,8 @@ pub struct DecksPage {
     pub selected: Option<String>,
     /// 搜索跳转定位（product-spec 98）：顶栏点卡组结果 → 跳页 + 该卡描边高亮。
     pub located: Option<String>,
-    /// 点「新建卡组」虚线卡 → 请求新建浮层（T28 浮层接管）。
+    /// 点「新建卡组」虚线卡 → 只上报点击，**双筛直建 / 开浮层由 app.rs `open_deck_new`
+    /// 一处判定**（三个入口共用同一条规则——页内再判一次就是两套行为）。
     pub requested_new: bool,
     /// 双击卡组卡 → 请求进编辑器（T35，决策 #80）；app.rs 取走并切页。
     pub requested_edit: Option<String>,
@@ -67,9 +68,6 @@ pub struct DecksPage {
     pub filter_main: Option<Nation>,
     /// 筛选盟国（Some = 已筛选）。
     pub filter_ally: Option<Nation>,
-    /// 双筛直建请求：主国+盟国都筛选时点新建卡 → 跳过浮层直接按筛选值建卡组
-    /// （app.rs 取走写库 + toast；M4 前编辑器未实装，创建后回卡组库）。
-    pub direct_create: Option<(Nation, Nation)>,
     /// 星标切换请求（T29）：(卡组 id, 新状态)——app.rs 写库 + 重排缓存。
     pub highlight_request: Option<(String, bool)>,
     /// 重排淡入起点（T29 / M-11：星标切换触发网格整片淡入一次）。
@@ -357,14 +355,9 @@ impl DecksPage {
             });
         }
 
-        // 虚线卡点击：双筛（主国+盟国）→ 跳过浮层直接按筛选值建（app.rs 取走写库）；
-        // 否则开新建浮层（T28；预选逻辑在 app.rs 按 filter_main 传）。
+        // 虚线卡点击：只上报请求；「双筛直建 / 开浮层」由 app.rs `open_deck_new` 统一判定。
         if new_request {
-            if let (Some(m), Some(a)) = (self.filter_main, self.filter_ally) {
-                self.direct_create = Some((m, a));
-            } else {
-                self.requested_new = true;
-            }
+            self.requested_new = true;
         }
     }
 }
