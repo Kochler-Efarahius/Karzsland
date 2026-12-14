@@ -387,6 +387,36 @@ pub fn build_app_ctx(
 /// 与原 eframe 0.38 glow 集成传参语义一致（kittest build_ui_state 同款）。
 impl App {
     pub fn ui(&mut self, ui: &mut egui::Ui) {
+        self.report_perf(ui);
+
+        self.leave_editor_flush(ui);
+        self.evict_home_icons_once();
+        self.first_frame(ui);
+
+        let ctx = ui.ctx().clone();
+        self.media.poll();
+
+        if !self.splash(ui) {
+            return;
+        }
+
+        #[cfg(debug_assertions)]
+        widgets::anim_lab::show(ui);
+
+        let (count, count_label) = self.top_bar(ui, &ctx);
+        self.dev_shot_hooks(ui, count, count_label);
+        self.hotkeys(&ctx);
+
+        self.dispatch_page(ui, &ctx);
+
+        self.show_overlays(ui, &ctx);
+
+        // 状态提示画在页面之上（M-03）。
+        self.toast.draw(&ctx);
+    }
+
+    /// 帧收尾的性能账（KARZS_PERF=1）：帧计数 + 每 5s 一行（静止 Δ=0 = 零重绘证据）。
+    fn report_perf(&mut self, ui: &egui::Ui) {
         // T23 性能取证：帧计数；KARZS_PERF=1 时每 5s 报一次（静止时 Δ=0 = 零重绘证据）。
         // 测账模式每帧自唤醒（首帧就要请求——否则静止后 perf 块永无执行机会）；
         // 正常模式零成本不受影响。
@@ -426,6 +456,10 @@ impl App {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs(5));
         }
+    }
+
+    /// 离开编辑器（T36 / #84）：未落库改动（含未提交名称）最后 flush 一次，随后清会话 + 缓存重排。
+    fn leave_editor_flush(&mut self, ui: &egui::Ui) {
         // 离开编辑器（T36 / #84）：未落库改动（含未提交的名称）最后 flush 一次，
         // 随后清编辑器会话 + 缓存重排。
         if self.route.current != pages::Page::DeckEdit && self.deck_edit.deck_id().is_some() {
@@ -435,6 +469,10 @@ impl App {
             self.deck_edit = pages::deck_edit::DeckEditPage::default();
             self.refresh_decks(ui.ctx());
         }
+    }
+
+    /// 离开首页 → 驱逐轮播 6 图纹理（决策 #56 一次性；poll 的 failed-guard 挡 in-flight 回插）。
+    fn evict_home_icons_once(&mut self) {
         // 离开首页 → 驱逐轮播 6 图纹理（精确限定 "home:"/"homeg:" 前缀——卡牌库图片走
         // grid 池 / 国家图标 key 无此前缀，均不受影响，需求方批注口径）。poll 的
         // failed-guard 挡住 in-flight job 回插；重启后自然重载。
@@ -443,6 +481,10 @@ impl App {
             self.media.evict_icons_prefixed("homeg:");
             self.home_evicted = true;
         }
+    }
+
+    /// 首帧：显示窗口 + 消费启动提示（坏库自愈 / 读卡组失败）。
+    fn first_frame(&mut self, ui: &egui::Ui) {
         if self.first_frame {
             self.first_frame = false;
             println!("首帧（含渲染器初始化）：{:?}", self.start.elapsed());
@@ -462,9 +504,10 @@ impl App {
             // 外框 ≤ 工作区口径）：首帧 InnerSize 旧口径「屏逻辑高 − 40」没算标题栏/边框
             // 装饰，1.25 缩放下底边被任务栏盖 ≈36 逻辑像素（862 实测 > 824 目标，补记六十五）。
         }
-        let ctx = ui.ctx().clone();
-        self.media.poll();
+    }
 
+    /// 启动屏：预热未完成时画进度并返回 false（true = 已进主界面）。
+    fn splash(&mut self, ui: &mut egui::Ui) -> bool {
         // 启动屏：全量预热完成前不进主界面（M-01 语义外的静态屏，进度条即时刷新）。
         // finished = zip 已收尾（防 done 满格但中央目录未写的竞态）。
         if let Some(ph) = &self.preheat {
@@ -494,7 +537,7 @@ impl App {
                         );
                     });
                 });
-                return;
+                return false;
             }
             // 预热完成：打开 zip 缓存句柄；失败也进主界面（运行时走源图路径，不影响可用）。
             if !self.media.open_cache() {
@@ -503,8 +546,11 @@ impl App {
             self.preheat = None; // 预热完成，进入主界面
         }
         #[cfg(debug_assertions)]
-        widgets::anim_lab::show(ui);
+        true
+    }
 
+    /// 顶栏：计数 + 配色 + 导航/搜索输出接线；返回 (命中数, 计数标签) 供取证钩子复用。
+    fn top_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> (usize, &'static str) {
         // 顶栏（计数 = 卡牌库当前命中，跟随模式 T18；X4；其他页在各自实现时换口径）。
         // T91：顶栏先画——搜索下拉展开时它吃掉本帧 Esc，全局快捷键整帧跳过（焦点纪律）。
         let (count, count_label) = if self.route.current == pages::Page::DeckEdit {
@@ -563,7 +609,14 @@ impl App {
             self.route.switch_to(pages::Page::Decks, ctx.time());
             self.decks_page.located = Some(id);
         }
+        (count, count_label)
+    }
 
+    /// 取证钩子（debug + dev-shot 双门）：F8 注入查询 / F11 单拍 / Shift+F11 连拍 / KARZS_DEV_SHOT 自动拍。
+    // 默认构建（无 dev-shot feature）里 count / count_label 只被取证块用，编译后无消费者。
+    #[cfg_attr(not(feature = "dev-shot"), allow(unused_variables))]
+    fn dev_shot_hooks(&mut self, ui: &egui::Ui, count: usize, count_label: &str) {
+        let ctx = ui.ctx().clone();
         // 快捷键（查表分发，T92 换键位表不改这里）；搜索下拉展开时整帧抑制（任务卡 T91 步骤 4）。
         #[cfg(debug_assertions)]
         if ctx.input(|i| i.key_pressed(egui::Key::F8)) {
@@ -754,22 +807,26 @@ impl App {
                 }
             }
         }
+    }
+
+    /// 全局快捷键（查表分发；搜索下拉展开时整帧跳过——T91 焦点纪律）。
+    fn hotkeys(&mut self, ctx: &egui::Context) {
         if !self.top_bar.search_open {
-            match widgets::hotkeys::poll(&ctx, &self.hotkeys) {
+            match widgets::hotkeys::poll(ctx, &self.hotkeys) {
                 Some(widgets::hotkeys::Action::FocusSearch) => self.top_bar.focus_search = true,
                 Some(widgets::hotkeys::Action::OpenSettings) => {
                     self.route.switch_to(pages::Page::Settings, ctx.time());
                 }
                 Some(widgets::hotkeys::Action::NewDeck) => {
-                    self.open_deck_new(&ctx);
+                    self.open_deck_new(ctx);
                 }
                 Some(widgets::hotkeys::Action::SendToBoard) => {
                     self.toast
-                        .show(&ctx, widgets::toast::Kind::Warn, "送入白板——后续里程碑接入");
+                        .show(ctx, widgets::toast::Kind::Warn, "送入白板——后续里程碑接入");
                 }
                 Some(widgets::hotkeys::Action::NewNote) => {
                     self.toast
-                        .show(&ctx, widgets::toast::Kind::Warn, "新建便签——后续里程碑接入");
+                        .show(ctx, widgets::toast::Kind::Warn, "新建便签——后续里程碑接入");
                 }
                 Some(widgets::hotkeys::Action::DeleteDeck)
                     if self.route.current == pages::Page::Decks =>
@@ -796,7 +853,7 @@ impl App {
                             self.pending_confirm = PendingConfirm::DeleteDeck;
                             self.confirm.ask(ctx.time(), format!("删除「{name}」？"));
                         } else {
-                            self.delete_selected_deck(&ctx);
+                            self.delete_selected_deck(ctx);
                         }
                     }
                 }
@@ -820,9 +877,12 @@ impl App {
                 None => {}
             }
         }
+    }
 
+    /// 页面分发：按 route 画当前页并接走页内请求（M-01 淡入由 Route 管）。
+    fn dispatch_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         // 页面分发（M-01：新页内容整体淡入，旧页直接消失；手动插值见 Route::fade_alpha）。
-        let fade = self.route.fade_alpha(&ctx);
+        let fade = self.route.fade_alpha(ctx);
         ui.set_opacity(fade);
         if self.route.current.implemented() {
             if self.route.current == pages::Page::Cards {
@@ -840,7 +900,7 @@ impl App {
                 }
                 // 页内提示（T20 复制导入码成功 / 「后续里程碑接入」）：取走并 toast。
                 if let Some((kind, msg)) = self.cards.notice.take() {
-                    self.toast.show(&ctx, kind, msg);
+                    self.toast.show(ctx, kind, msg);
                 }
                 // 动态列机制先行（决策 #56，数据随 M3+ 齐全）：卡牌库「上一次查看的卡」
                 // → state.recents（内存随时更新，落盘在 on_exit）。
@@ -902,28 +962,28 @@ impl App {
                             });
                             if let Err(e) = r {
                                 self.toast.show(
-                                    &ctx,
+                                    ctx,
                                     widgets::toast::Kind::Error,
                                     format!("高亮失败：{e}"),
                                 );
                             }
                         }
                         None => self.toast.show(
-                            &ctx,
+                            ctx,
                             widgets::toast::Kind::Warn,
                             "用户库未打开，无法高亮",
                         ),
                     }
-                    self.refresh_decks(&ctx);
-                    self.reorder_fade_from(&ctx);
+                    self.refresh_decks(ctx);
+                    self.reorder_fade_from(ctx);
                 }
                 if self.decks_page.requested_new {
                     self.decks_page.requested_new = false;
-                    self.open_deck_new(&ctx);
+                    self.open_deck_new(ctx);
                 }
                 // 双击卡组卡进编辑器（T35 / 决策 #80）。
                 if let Some(id) = self.decks_page.requested_edit.take() {
-                    self.open_deck_edit(&ctx, &id);
+                    self.open_deck_edit(ctx, &id);
                 }
             } else if self.route.current == pages::Page::DeckEdit {
                 // T35：编辑器三栏（左 = 卡牌库筛选栏 + 名称/国家表头，中 = 候选，右 = 清单）。
@@ -941,7 +1001,7 @@ impl App {
                     let draft = self.deck_edit.draft_for_exit();
                     let saved = draft
                         .as_ref()
-                        .is_none_or(|d| self.persist_editor_deck(&ctx, d));
+                        .is_none_or(|d| self.persist_editor_deck(ctx, d));
                     if saved {
                         if draft.is_some() {
                             self.deck_edit.mark_saved();
@@ -951,12 +1011,12 @@ impl App {
                             |d| format!("已保存 · {}", d.name),
                         );
                         self.route.switch_to(pages::Page::Decks, ctx.time());
-                        self.toast.show(&ctx, widgets::toast::Kind::Success, msg);
+                        self.toast.show(ctx, widgets::toast::Kind::Success, msg);
                     }
                 }
                 // T36/T38：800ms 防抖到点才落库；失败保留 dirty（离页 / 关窗再 flush）。
                 if let Some(deck) = self.deck_edit.take_save_request(ctx.time()) {
-                    self.persist_editor_deck(&ctx, &deck);
+                    self.persist_editor_deck(ctx, &deck);
                 }
                 if self.deck_edit.request_diy_confirm {
                     self.deck_edit.request_diy_confirm = false;
@@ -967,7 +1027,7 @@ impl App {
                     self.deck_edit.requested_back = false;
                     self.route.switch_to(pages::Page::Decks, ctx.time());
                     self.toast
-                        .show(&ctx, widgets::toast::Kind::Warn, "卡组不存在，已回卡组库");
+                        .show(ctx, widgets::toast::Kind::Warn, "卡组不存在，已回卡组库");
                 }
                 if let Some(p) = self.deck_edit.requested_page.take() {
                     self.route.switch_to(p, ctx.time());
@@ -1007,7 +1067,7 @@ impl App {
                 }
                 // 功能列「新建卡组」（T28 三入口之三）→ 打开新建浮层。
                 if std::mem::take(&mut self.home.requested_new_deck) {
-                    self.open_deck_new(&ctx);
+                    self.open_deck_new(ctx);
                 }
                 // 点今日一卡 = 「查看」（product-spec 9）：跳卡牌库并选中（加入卡组/
                 // 送入白板随 M3/M7 接入）。
@@ -1026,20 +1086,23 @@ impl App {
         } else {
             self.route.show_placeholder(ui);
         }
+    }
 
+    /// 顶层浮层：新建卡组 / 二次确认 / 加入卡组（画在页面内容之上，不随 M-01 淡入）。
+    fn show_overlays(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         // 新建卡组浮层（T28）：画在页面内容之上（不随 M-01 淡入透明）；
         // 「创建并进入编辑器」→ 关浮层 + 写库（M4 前编辑器未实装，回卡组库提示）。
         if self.deck_new.active() {
             if let Some((m, a, mode)) = self.deck_new.show(ui, &mut self.media, &self.icon_dir) {
                 self.deck_new.close(ctx.time());
-                self.create_deck(&ctx, m, a, mode);
+                self.create_deck(ctx, m, a, mode);
             }
         }
 
         // 二次确认浮层（T29）：置顶；确认 → 执行待删 / 待转动作（T36 加 DIY 转换）。
         if self.confirm.active() && self.confirm.show(ui) {
             match self.pending_confirm {
-                PendingConfirm::DeleteDeck => self.delete_selected_deck(&ctx),
+                PendingConfirm::DeleteDeck => self.delete_selected_deck(ctx),
                 PendingConfirm::ConvertDiy => {
                     self.deck_edit.convert_to_diy(ctx.time());
                 }
@@ -1051,13 +1114,12 @@ impl App {
             if let Some(deck_id) = self.deck_join.show(ui, &self.decks, &self.data) {
                 self.deck_join.close(ctx.time());
                 if let Some(card_id) = self.deck_join.card_id().map(str::to_owned) {
-                    self.add_card_to_deck(&ctx, &deck_id, &card_id);
+                    self.add_card_to_deck(ctx, &deck_id, &card_id);
                 }
             }
         }
 
         // 状态提示画在页面之上（M-03）。
-        self.toast.draw(&ctx);
     }
 
     /// M-11 重排淡入起点（T29）：星标切换后网格整片淡入。淡入途中再次切换 → 从当前
