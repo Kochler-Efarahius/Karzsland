@@ -45,7 +45,7 @@ fn load_all() -> OfficialData {
 
 /// 实样「宇 宙 苏」→ Deck。
 fn sample_deck(data: &OfficialData) -> Deck {
-    let text = std::fs::read_to_string(data_dir().join("卡牌数据库_cards-md/卡组/宇 宙 苏.txt"))
+    let text = std::fs::read_to_string(data_dir().join("../资料_reference/卡牌数据库_cards-md/卡组/宇 宙 苏.txt"))
         .expect("实样文本");
     let parsed = parse_text(&text, data);
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
@@ -131,8 +131,11 @@ fn icon_path(n: Nation) -> Option<PathBuf> {
 fn render(deck: &Deck, data: &OfficialData, code: &str, out_name: &str) -> image::RgbImage {
     let core_slots = deck_image_slots(deck, data);
     assert_eq!(core_slots.len(), (COLS * ROWS) as usize, "恒 40 格");
-    let images_root = data_dir().join("卡牌图片_images");
-    let assets: Vec<(Option<PathBuf>, Option<PathBuf>)> = core_slots
+    let cards = kz_media::CardSource::open(
+        data_dir().join("卡牌图片_images"),
+        Some(data_dir().join("cards.zip")),
+    );
+    let assets: Vec<(Option<Vec<u8>>, Option<PathBuf>)> = core_slots
         .iter()
         .map(|s| match s {
             DeckImageSlot::Card(id) => {
@@ -140,7 +143,7 @@ fn render(deck: &Deck, data: &OfficialData, code: &str, out_name: &str) -> image
                 // 未知卡码（DIY / 脏数据）没有卡图与国籍：图标回落到主国（M9 接 DIY 库后换）。
                 let nation = card.map(|c| c.nation).unwrap_or(deck.main_nation);
                 (
-                    card.map(|c| images_root.join(&c.image_rel)),
+                    card.and_then(|c| cards.read(&c.image_rel)),
                     icon_path(nation),
                 )
             }

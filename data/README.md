@@ -1,6 +1,8 @@
-# data/ · 官方只读数据
+# data/ · 官方只读数据（运行必需收敛形态，决策 #100）
 
-本目录是官方卡牌数据：三个文本子目录随 git 入库；`卡牌图片_images/`（1763 张）**仅本地不入库**（决策 #52，克隆后需按下表来源映射自备放入）。**程序与人都不要修改这些文件**；
+本目录只留**运行必需**：官方导出五件套（jsonl 是唯一事实源 #7）+ 卡图容器 `cards.zip`
+（WebP 内容、条目 = imageRel，仅本地不入库 #52）+ 本 README。**程序与人都不要修改这些文件**；
+卡牌 md 数据库与 AI 索引纯资料件已迁项目根 `资料_reference/`（决策 #100）；AI索引仅运行时两件留在本目录（`hqs.json` / `counts.json`——kz-app 启动装配与 serve 数据加载在读）。
 官方出新卡/平衡调整时，在旧库（`D:\桌面\卡兹陆\卡牌数据库`）跑 Python 流水线更新，
 再按文末「更新流程」同步过来。
 
@@ -8,12 +10,13 @@
 
 ## 来源映射（2026-12-09 迁移自旧库，已校验）
 
-| 子目录 | 来源 | 内容 | 校验数 |
+| 子目录/文件 | 来源 | 内容 | 校验数 |
 |---|---|---|---|
 | `官方导出_official/` | 旧库 `04_导出/` | cards.jsonl、cards.csv、relations.jsonl、kards.sqlite（存档备查）、metadata.json | jsonl 1745 行 / relations 403 行 |
-| `卡牌图片_images/` | 旧库 `02_卡牌图片库/` | 官方卡图 416×585（**文件名即稳定 ID，不可改名**）、HQ 图、国家/版本图标 | 1762 张 |
-| `卡牌数据库_cards-md/` | 旧库 `01_卡牌数据库/` | 卡牌 md（frontmatter 结构化源，Obsidian 兼容）+ 索引 + 关系索引 | 1829 个 md |
-| `AI索引_ai-index/` | 旧库 `00_AI速读/` | AI 轻量索引（cards.index / cards.text / relations / schema / counts / deck-rules / hqs 等） | — |
+| `cards.zip` | 旧库 `02_卡牌图片库/`（经 `脚本_scripts/媒体_media/卡图轻量化_webp-containerize.py` 转换打包） | 卡图容器：WebP q80 内容、**文件名保留 `.jpg`（卡 ID 禁改名）**、条目 = imageRel 相对路径、版本条目 `_kz_cards_v1`（kz-media `CardSource` 校验，不符回落目录） | 1762 张 + 版本条目，CRC 全过 |
+| （迁出）`卡牌数据库_cards-md/` | 旧库 `01_卡牌数据库/` | → 项目根 `资料_reference/卡牌数据库_cards-md/`（决策 #100） | 1829 个 md |
+| `AI索引_ai-index/`（运行时两件） | 旧库 `00_AI速读/` | **hqs.json（HQ 占位，启动装配）+ counts.json（数据条版本号）**；其余纯资料件 → `资料_reference/AI索引_ai-index/`（决策 #100） | — |
+| （迁出）AI索引资料件 | 同上 | cards.index/text、relations、schema、keywords、tags、paths、deck-rules、diy_hqs → `资料_reference/AI索引_ai-index/` | — |
 
 ## 迁移时排除的（个人数据 / 旧库会话入口，不进本仓）
 
@@ -24,7 +27,8 @@
 ## 更新流程（官方出新卡时）
 
 1. 旧库跑流水线（parse→ingest→…→export）
-2. 拷贝更新物：`官方导出_official/` 五个文件、对应新增卡图到 `卡牌图片_images/`、更新 `卡牌数据库_cards-md/` 与 `AI索引_ai-index/`
-3. **重跑字体子集脚本** `python 脚本_scripts/subset-fonts.py`（新卡可能带来新字符；脚本自动断言 cmap 覆盖与 ≤4MB/字重，产出内嵌子集到 `crates/kz-app/assets/fonts/`，跑完需重编译生效——T08/决策 #18）
-4. **删除缩略图缓存 `用户数据_user/cache/thumbs.zip`**（程序启动会按新数据重建；不删则显示旧图——known-pitfalls #12 字体子集同款约定）
-5. 重启程序生效；跑 `cargo nextest run` 确认基线断言（1745 等计数按新基线更新）
+2. 拷贝更新物：`官方导出_official/` 五个文件、对应新增卡图到旧库正源 `02_卡牌图片库/`；md 数据库与 AI 索引资料件更新 `资料_reference/` 对应目录；`hqs.json` / `counts.json` 拷 `data/AI索引_ai-index/`（运行时两件，决策 #100）
+3. **重跑卡图容器脚本** `python 脚本_scripts/媒体_media/卡图轻量化_webp-containerize.py`（全量重转 + 重建 cards.zip，脚本校验正源存在、张数一致、CRC；新卡图放正源后再跑）
+4. **重跑字体子集脚本** `python 脚本_scripts/subset-fonts.py`（新卡可能带来新字符；脚本自动断言 cmap 覆盖与 ≤4MB/字重，产出内嵌子集到 `crates/kz-app/assets/fonts/`，跑完需重编译生效——T08/决策 #18）
+5. 重启程序生效（thumbs.zip 缓存带版本条目 `_kz_thumbs_v2`：容器内容换代或缓存口径变更时 bump 版本号即自动重建——known-pitfalls #65；不再需要人删缓存）
+6. 跑 `cargo nextest run` 确认基线断言（1745 等计数按新基线更新）

@@ -180,7 +180,7 @@ fn render_deck_png(
     assets: &ImageAssets,
 ) -> Result<Vec<u8>, ApiError> {
     let core_slots = kz_core::deck_image::deck_image_slots(deck, data);
-    let owned: Vec<(Option<PathBuf>, Option<PathBuf>)> = core_slots
+    let owned: Vec<(Option<Vec<u8>>, Option<PathBuf>)> = core_slots
         .iter()
         .map(|s| match s {
             kz_core::DeckImageSlot::Card(id) => {
@@ -188,7 +188,7 @@ fn render_deck_png(
                 // 未知卡码（DIY / 脏数据）：图标回落主国（M9 接 DIY 库后换）。
                 let nation = card.map(|c| c.nation).unwrap_or(deck.main_nation);
                 (
-                    card.map(|c| assets.images_root.join(&c.image_rel)),
+                    card.and_then(|c| assets.cards.read(&c.image_rel)),
                     icon_path(assets, nation),
                 )
             }

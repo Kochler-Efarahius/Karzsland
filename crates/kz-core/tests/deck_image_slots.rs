@@ -51,7 +51,7 @@ fn deck_of(mode: &str, hq: Option<&str>, cards: &[(&str, u8)]) -> Deck {
 
 /// 从实样文本建 Deck（29 行 39 张）。
 fn sample_deck(data: &OfficialData) -> Deck {
-    let text = std::fs::read_to_string(data_dir().join("卡牌数据库_cards-md/卡组/宇 宙 苏.txt"))
+    let text = std::fs::read_to_string(data_dir().join("../资料_reference/卡牌数据库_cards-md/卡组/宇 宙 苏.txt"))
         .expect("实样");
     let p = parse_text(&text, data);
     assert!(p.errors.is_empty(), "{:?}", p.errors);

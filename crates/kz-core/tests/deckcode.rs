@@ -1,5 +1,5 @@
 //! T41/T42 golden：`%%` 卡组码与文本卡表往返（基准 = 实样「宇 宙 苏」）。
-//! 走真实数据（同 deck_rules.rs 口径），实样文件 = data/卡牌数据库_cards-md/卡组/宇 宙 苏.txt。
+//! 走真实数据（同 deck_rules.rs 口径），实样文件 = 资料_reference/卡牌数据库_cards-md/卡组/宇 宙 苏.txt（决策 #100 迁出）。
 
 use std::{fs::File, path::PathBuf};
 
@@ -35,7 +35,7 @@ fn load_all() -> OfficialData {
 }
 
 fn sample_text() -> String {
-    let p = data_dir().join("卡牌数据库_cards-md/卡组/宇 宙 苏.txt");
+    let p = data_dir().join("../资料_reference/卡牌数据库_cards-md/卡组/宇 宙 苏.txt");
     std::fs::read_to_string(&p).expect("读实样文本卡表")
 }
 

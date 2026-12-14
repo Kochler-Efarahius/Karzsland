@@ -34,8 +34,9 @@ pub struct ApiState {
 /// 卡组图导出资源（T46）：卡图根 + 国家图标目录 + 字体。装配一次、请求间共享。
 #[derive(Clone)]
 pub struct ImageAssets {
-    /// `data/卡牌图片_images`（卡 id → `image_rel` 拼在下面）。
-    pub images_root: PathBuf,
+    /// 卡图资产源：容器 `data/cards.zip` 优先、`data/卡牌图片_images` 目录回落
+    ///（kz-media `CardSource`，条目 = imageRel，JPEG/WebP 按内容嗅探）。
+    pub cards: Arc<kz_media::CardSource>,
     /// 国家图标目录（`{词干}_k.png`；词干映射 = kz-core [`Nation::icon_stem`]）。
     pub icon_dir: PathBuf,
     pub fonts: deck_img::FontSet,
@@ -44,6 +45,7 @@ pub struct ImageAssets {
 impl ImageAssets {
     /// 从目录装配：字体走 kz-media 的来源链（系统微软雅黑 → 目录里的内嵌子集兜底，
     /// 决策 #95②）。`font_dir` 里需有 `SourceHanSansSC-{Regular,Medium}.subset.ttf`。
+    /// 卡图容器约定与卡图目录同级：`<images_root>/../cards.zip`。
     ///
     /// # Errors
     /// 字体文件读不到。
@@ -53,8 +55,12 @@ impl ImageAssets {
         };
         let regular = read("SourceHanSansSC-Regular.subset.ttf")?;
         let bold = read("SourceHanSansSC-Medium.subset.ttf")?;
+        let cards = Arc::new(kz_media::CardSource::open(
+            images_root.to_owned(),
+            Some(images_root.with_file_name("cards.zip")),
+        ));
         Ok(Self {
-            images_root: images_root.to_owned(),
+            cards,
             icon_dir: icon_dir.to_owned(),
             fonts: deck_img::resolve_fonts(None, &regular, &bold),
         })

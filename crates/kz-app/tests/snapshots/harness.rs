@@ -187,7 +187,8 @@ pub(crate) fn decks_harness_fast(
     )
 }
 
-/// T39 快照专用：真实卡图根（源图，不带 zip）——art 通道要能真解码出缩略。
+/// T39 快照专用：真实卡图（决策 #100：源 = data/cards.zip 容器，由 img_dir 兄弟路径推导；
+/// 目录本体已退役，CardSource 容器命中解码）——art 通道要能真解码出缩略。
 pub(crate) fn editor_harness_images(
     size: egui::Vec2,
     decks: Vec<kz_core::Deck>,

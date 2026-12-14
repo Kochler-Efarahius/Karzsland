@@ -47,9 +47,10 @@ pub fn image_width() -> u32 {
 
 /// 一格的内容。
 pub enum ImageSlot<'a> {
-    /// 卡图格；`image` 解码失败或缺失时退化为线框 + `icon`（旧版同款兜底）。
+    /// 卡图格；`image` = 卡图原始字节（JPEG/WebP 按内容嗅探，kz-media `CardSource` 读出），
+    /// 解码失败或缺失时退化为线框 + `icon`（旧版同款兜底）。
     Card {
-        image: Option<&'a Path>,
+        image: Option<&'a [u8]>,
         icon: Option<&'a Path>,
     },
     /// 线框 + 可选图标 + 可选居中标签（总部槽 / 空位）。
@@ -335,10 +336,10 @@ fn draw_text(
 fn draw_slot(canvas: &mut Canvas, bold: &FontRef<'_>, x: u32, y: u32, slot: &ImageSlot<'_>) {
     match slot {
         ImageSlot::Card {
-            image: Some(path),
+            image: Some(bytes),
             icon,
         } => {
-            if let Some(img) = load_card_image(path) {
+            if let Some(img) = load_card_image(bytes) {
                 canvas.paste_rgb(&img, x, y);
                 return;
             }
@@ -350,8 +351,8 @@ fn draw_slot(canvas: &mut Canvas, bold: &FontRef<'_>, x: u32, y: u32, slot: &Ima
     }
 }
 
-fn load_card_image(path: &Path) -> Option<RgbImage> {
-    let img = image::open(path).ok()?;
+fn load_card_image(bytes: &[u8]) -> Option<RgbImage> {
+    let img = super::CardSource::decode(bytes)?;
     Some(
         img.resize_exact(CELL_W, CELL_H, image::imageops::FilterType::Lanczos3)
             .to_rgb8(),

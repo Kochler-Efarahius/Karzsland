@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::Context;
@@ -270,6 +271,9 @@ pub fn build_app_ctx(
             .canonicalize()
             .unwrap_or_else(|_| user_root().join("cache/thumbs.zip")),
     };
+    // 卡图容器与卡图目录同级（data/cards.zip）；测试目录下若无容器 → 目录回落 → 灰底。
+    let cards_zip = Some(img_dir.with_file_name("cards.zip"));
+    let source = Arc::new(kz_media::CardSource::open(img_dir.clone(), cards_zip));
     style::install(ctx, dev_fonts());
     // 卡组缓存（T27）：store 有则读一次；无库（快照/降级）= 空。排序同写后刷新
     // （规则在 kz-core `sort_for_library`，接口列表与界面共用）。
@@ -285,7 +289,7 @@ pub fn build_app_ctx(
         }
     };
     kz_core::deck::sort_for_library(&mut decks);
-    let media = CardMedia::new(ctx.clone(), img_dir.clone(), thumbs_zip.clone());
+    let media = CardMedia::new(ctx.clone(), source, thumbs_zip.clone());
     let cards = pages::cards::CardsPage::new(&data);
     // 启动落点（决策 #56）：上次退出页；首次运行 / 键失效 → Home（新默认落点页）。
     let landing = state
