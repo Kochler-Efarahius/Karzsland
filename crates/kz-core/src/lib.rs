@@ -12,6 +12,7 @@ pub mod deck_image;
 pub mod deckcode;
 pub mod diy;
 pub mod error;
+pub mod export;
 pub mod filter;
 pub mod index;
 pub mod loader;

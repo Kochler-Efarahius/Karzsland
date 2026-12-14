@@ -108,6 +108,128 @@ pub fn next_default_name(existing: &[String], nation: Nation) -> String {
     format!("{prefix}{}", max + 1)
 }
 
+/// T98 / #91⑤：DIY 默认名「{主国}DIY卡组 N」——N = 全库 DIY 默认名最大号 + 1
+/// （**全局递增**跨主国，拍板示例「美国DIY卡组 44」）。
+pub fn next_default_diy_name(existing: &[String], nation: Nation) -> String {
+    const TAG: &str = "DIY卡组 ";
+    let max = existing
+        .iter()
+        .filter_map(|n| {
+            let idx = n.rfind(TAG)?;
+            n[idx + TAG.len()..].parse::<u32>().ok()
+        })
+        .max()
+        .unwrap_or(0);
+    format!("{}{TAG}{}", nation_label(nation), max + 1)
+}
+
+/// T47 多码批量导入的默认名「导入卡组 N」（N = 已有名单最大 +1）。
+pub fn next_default_import_name(existing: &[String]) -> String {
+    const PREFIX: &str = "导入卡组 ";
+    let max = existing
+        .iter()
+        .filter_map(|n| n.strip_prefix(PREFIX))
+        .filter_map(|tail| tail.parse::<u32>().ok())
+        .max()
+        .unwrap_or(0);
+    format!("{PREFIX}{}", max + 1)
+}
+
+/// T47：把 (卡码, 张数) 逐张过 [`can_add`] 加进卡组，返回问题行（卡名 + 中文原因）。
+/// 违规处该码停止续加（与接口导入同一套把关——界面粘贴导入与 `decks/import` 共用）。
+pub fn import_cards_into(
+    deck: &mut Deck,
+    cards: &[(String, u8)],
+    data: &crate::index::OfficialData,
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (code, n) in cards {
+        let Some(card) = data.card(code) else {
+            problems.push(format!("{code}: 未知卡码"));
+            continue;
+        };
+        for _ in 0..*n {
+            if let Err(why) = can_add(card, deck, data, deck.card_count(code)) {
+                problems.push(format!("{}（{code}）: {why}", card.name));
+                break;
+            }
+            deck.add_card(code, 1);
+        }
+    }
+    problems
+}
+
+/// 是否默认名形态（#91⑤「只改默认名」的判定口径）：「{主国}卡组 N」（官方默认名，
+/// DIY 旧名同此形态）或「{主国}DIY卡组 N」（T98 迁移产物）。自定义名一律保留。
+/// 迁移与编辑器「转 DIY」换名共用这一份判定。
+pub fn is_default_name(name: &str, main: Nation) -> bool {
+    let label = nation_label(main);
+    let tail = name
+        .strip_prefix(&format!("{label}卡组 "))
+        .or_else(|| name.strip_prefix(&format!("{label}DIY卡组 ")));
+    match tail {
+        Some(t) => !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()),
+        None => false,
+    }
+}
+
+/// T98 名称迁移（#91⑤，**只改名不写 mode**——mode 是用户显式状态：新建模式选择 /
+/// 编辑器转 DIY（#82 永久）；分类只是视图，违规官方卡组的 mode 保持 official，
+/// 修好内容后自然回官方 = #91③ 的回转链路不被迁移破坏）：
+/// - 分类 DIY（[`classify_deck`]）+ 默认名形态 → 「{主国}DIY卡组 N」按 `created_at`
+///   全局递增重编号（同刻按 id 稳定；自定义名保留且不占号）；
+/// - 分类官方 + 名字还是本国 DIY 形态（修好回官方的遗留）→ 官方默认名（同主国序）。
+///
+/// 含软删行（恢复后形态正确）。就地改 `decks`，返回 (id, name) 变更列表——幂等：再跑返回空。
+pub fn migrate_deck_names(
+    decks: &mut [Deck],
+    data: &crate::index::OfficialData,
+) -> Vec<(String, String)> {
+    let before: Vec<String> = decks.iter().map(|d| d.name.clone()).collect();
+    let is_diy: Vec<bool> = decks
+        .iter()
+        .map(|d| classify_deck(d, data) == MODE_DIY)
+        .collect();
+    let mut order: Vec<usize> = (0..decks.len()).collect();
+    order.sort_by(|&a, &b| {
+        decks[a]
+            .created_at
+            .cmp(&decks[b].created_at)
+            .then_with(|| decks[a].id.cmp(&decks[b].id))
+    });
+    let mut seq = 0u32;
+    for &i in &order {
+        if !is_diy[i] || !is_default_name(&decks[i].name, decks[i].main_nation) {
+            continue;
+        }
+        seq += 1;
+        decks[i].name = format!("{}DIY卡组 {}", nation_label(decks[i].main_nation), seq);
+    }
+    // 修好回官方：分类官方 + 本国 DIY 形态名（迁移遗留）→ 官方默认名（{国}卡组 max+1）。
+    let mut names_now: Vec<String> = decks.iter().map(|d| d.name.clone()).collect();
+    for &i in &order {
+        if is_diy[i] {
+            continue;
+        }
+        let diy_prefix = format!("{}DIY卡组 ", nation_label(decks[i].main_nation));
+        let Some(tail) = decks[i].name.strip_prefix(&diy_prefix) else {
+            continue;
+        };
+        if tail.is_empty() || !tail.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let n = next_default_name(&names_now, decks[i].main_nation);
+        decks[i].name = n.clone();
+        names_now[i] = n;
+    }
+    decks
+        .iter()
+        .zip(before)
+        .filter(|(d, b)| d.name != *b)
+        .map(|(d, _)| (d.id.clone(), d.name.clone()))
+        .collect()
+}
+
 /// 卡组总上限（展示口径）= 卡表 39 张 + 总部占位 1（决策 #30；#89 修正为「39 是卡表总数，
 /// 盟国 12 是它的子集」）。界面 `n / 40` 用这个；规则判定用 [`DECK_CAP_CARDS`]。
 pub const DECK_CAP_TOTAL: u16 = 40;
@@ -307,6 +429,63 @@ pub fn validate_deck(deck: &Deck, data: &crate::index::OfficialData) -> Vec<Viol
         });
     }
     out
+}
+
+/// T98 / 决策 #91：卡组分类。显式 [`MODE_DIY`] 永久 DIY（#82，不回转）；官方模式按内容
+/// 九条资格判定，任一不满足 → DIY（修好后按内容回官方）。判定时机 = 启动 / 导入后 /
+/// 保存后（#91④，编辑中途不改 mode 与名称）。
+pub fn classify_deck(deck: &Deck, data: &crate::index::OfficialData) -> &'static str {
+    if deck.mode == MODE_DIY {
+        return MODE_DIY;
+    }
+    if official_content_ok(deck, data) {
+        MODE_OFFICIAL
+    } else {
+        MODE_DIY
+    }
+}
+
+/// #91① 官方内容资格：主≠盟 + 未设自定义 caps + 每码已知且可构筑 + 国家 ∈ 主/盟/中立
+/// + 盟国无金 + 每码 ≤ 同名上限 + 盟国 ≤12 + 总张数 ≤39（HQ 不计；未满 39 也是官方，#91②）。
+fn official_content_ok(deck: &Deck, data: &crate::index::OfficialData) -> bool {
+    if deck.main_nation == deck.ally_nation
+        || deck.main_cap.is_some()
+        || deck.ally_cap.is_some()
+        || deck.ally_gold_allowed.is_some()
+    {
+        return false;
+    }
+    let mut ally_n = 0u16;
+    for (code, &n) in &deck.cards {
+        if n == 0 {
+            continue;
+        }
+        let Some(card) = data.card(code) else {
+            return false; // 未知码（DIY 段 / 脏数据）→ DIY
+        };
+        if !card.buildable() {
+            return false;
+        }
+        if card.nation != deck.main_nation
+            && card.nation != deck.ally_nation
+            && card.nation != crate::model::Nation::Neutral
+        {
+            return false;
+        }
+        if card.nation == deck.ally_nation && card.nation != deck.main_nation {
+            ally_n += n as u16;
+            if card.rarity == crate::model::Rarity::Gold {
+                return false;
+            }
+        }
+        if n > copy_cap(card.rarity) {
+            return false;
+        }
+    }
+    if ally_n > ALLY_CAP_DEFAULT {
+        return false;
+    }
+    deck.total_count() <= DECK_CAP_CARDS
 }
 
 /// 主卡 / 盟国卡张数（编辑器底部「主国 n · 盟国 n」；中立算主卡侧，与 [`can_add`]

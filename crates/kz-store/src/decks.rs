@@ -135,6 +135,42 @@ impl Store {
         Ok(next_default_name(&names, nation))
     }
 
+    /// 下一个 DIY 默认名「{主国}DIY卡组 N」（全库全局号 +1，T98 / #91⑤）。
+    pub fn deck_next_default_diy_name(&self, nation: kz_core::Nation) -> Result<String> {
+        let mut stmt = self
+            .conn()
+            .prepare("SELECT name FROM decks WHERE deleted_at IS NULL")?;
+        let names = stmt
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(kz_core::deck::next_default_diy_name(&names, nation))
+    }
+
+    /// T98 分类迁移落库（#91，只改名字不写 mode——mode 是用户显式状态）：全表（含软删行）
+    /// 读出 → kz-core `migrate_deck_names` 就地重算默认名形态 → 变更行只 UPDATE name
+    /// （**不 bump updated_at**，#91⑤）。幂等：无变更零写入，返回 0。
+    pub fn migrate_deck_classification(&mut self, data: &kz_core::OfficialData) -> Result<usize> {
+        let patches = {
+            let mut stmt = self
+                .conn()
+                .prepare(&format!("SELECT {DECK_COLS} FROM decks"))?;
+            let mut decks = stmt
+                .query_map([], deck_from_row)?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            kz_core::deck::migrate_deck_names(&mut decks, data)
+        };
+        let n = patches.len();
+        if n > 0 {
+            self.write_tx(|conn| {
+                for (id, name) in &patches {
+                    conn.execute("UPDATE decks SET name=?2 WHERE id=?1", params![id, name])?;
+                }
+                Ok(())
+            })?;
+        }
+        Ok(n)
+    }
+
     /// 加 1 张卡（T31）：kz-core `can_add` 把关——违规 = [`Error::Rule`]，整次调用不写库
     /// （「能不能加」只认这一个出口，界面置灰与将来接口都走它）。返回卡组名供提示。
     pub fn deck_add_card(

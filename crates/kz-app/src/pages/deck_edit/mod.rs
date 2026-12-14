@@ -215,9 +215,13 @@ impl DeckEditPage {
     }
 
     /// 用户确认「转为 DIY」后调用：只改 mode（#82；不进撤销栈——不允许切回官方）。
-    pub fn convert_to_diy(&mut self, now: f64) {
+    /// `default_diy_name` = App 侧算好的 DIY 默认名（官方默认名形态才传；自定义名 None 保留）。
+    pub fn convert_to_diy(&mut self, now: f64, default_diy_name: Option<String>) {
         if let Some(d) = self.draft_mut() {
             d.mode = kz_core::MODE_DIY.into();
+            if let Some(name) = default_diy_name {
+                d.name = name;
+            }
             self.loaded_key = None;
             self.touch_change(now);
         }

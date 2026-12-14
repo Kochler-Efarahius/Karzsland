@@ -389,3 +389,284 @@ fn cost_curve_buckets_and_kinds() {
         0
     );
 }
+
+// ===== T98 分类与名称迁移（决策 #91 矩阵）=====
+
+use kz_core::deck::{classify_deck, migrate_deck_names, next_default_diy_name};
+
+/// #91① 九条资格逐条反例 + ② 未满 39 官方 + ③ 显式 DIY 永久 / 按内容回转。
+#[test]
+fn classify_deck_matrix() {
+    let data = load_all();
+    let iron = find(&data, &|c: &Card| {
+        c.nation == Nation::SovietUnion && c.rarity == Rarity::Iron && c.buildable()
+    });
+    let ally_iron = find(&data, &|c: &Card| {
+        c.nation == Nation::UnitedStates && c.rarity == Rarity::Iron && c.buildable()
+    });
+    let other_nation = find(&data, &|c: &Card| {
+        c.nation != Nation::SovietUnion
+            && c.nation != Nation::UnitedStates
+            && c.nation != Nation::Neutral
+            && c.buildable()
+    });
+    let gold_ally = find(&data, &|c: &Card| {
+        c.nation == Nation::UnitedStates && c.rarity == Rarity::Gold && c.buildable()
+    });
+
+    let put = |d: &mut Deck, c: &Card, n: u8| {
+        d.cards.insert(c.id.clone(), n);
+    };
+
+    // ② 未满 39 / 空卡组 = 官方。
+    let mut d = deck_of(Nation::SovietUnion, Nation::UnitedStates);
+    put(&mut d, iron, 3);
+    assert_eq!(classify_deck(&d, &data), MODE_OFFICIAL);
+    assert_eq!(
+        classify_deck(&deck_of(Nation::SovietUnion, Nation::UnitedStates), &data),
+        MODE_OFFICIAL
+    );
+
+    // 满额 39 官方正例（苏联铁 9 张 ×3 = 27 + 美国铁 6 张 ×2 = 12，盟国恰 12 合规）。
+    let mut full = deck_of(Nation::SovietUnion, Nation::UnitedStates);
+    let sov_irons: Vec<&Card> = data
+        .cards
+        .iter()
+        .filter(|c| c.nation == Nation::SovietUnion && c.rarity == Rarity::Iron && c.buildable())
+        .take(9)
+        .collect();
+    let usa_irons: Vec<&Card> = data
+        .cards
+        .iter()
+        .filter(|c| c.nation == Nation::UnitedStates && c.rarity == Rarity::Iron && c.buildable())
+        .take(6)
+        .collect();
+    assert!(
+        sov_irons.len() == 9 && usa_irons.len() == 6,
+        "数据前提：铁卡池足够"
+    );
+    for c in sov_irons {
+        full.cards.insert(c.id.clone(), 3);
+    }
+    for c in usa_irons {
+        full.cards.insert(c.id.clone(), 2);
+    }
+    assert_eq!(full.total_count(), 39);
+    assert_eq!(classify_deck(&full, &data), MODE_OFFICIAL, "满额官方卡组");
+
+    // ① 逐条反例：总张数超 39 / 盟国超 12 / 盟金 / 别国卡 / caps 自定义。
+    let mut over = full.clone();
+    over.cards.insert(iron.id.clone(), 40);
+    assert_eq!(classify_deck(&over, &data), MODE_DIY, "超 39");
+    let mut ally13 = deck_of(Nation::SovietUnion, Nation::UnitedStates);
+    put(&mut ally13, ally_iron, 13);
+    assert_eq!(classify_deck(&ally13, &data), MODE_DIY, "盟国 13");
+    let mut gold = deck_of(Nation::SovietUnion, Nation::UnitedStates);
+    put(&mut gold, gold_ally, 1);
+    assert_eq!(classify_deck(&gold, &data), MODE_DIY, "盟国金卡");
+    let mut foreign = deck_of(Nation::SovietUnion, Nation::UnitedStates);
+    put(&mut foreign, other_nation, 1);
+    assert_eq!(classify_deck(&foreign, &data), MODE_DIY, "别国卡");
+    let mut capped = deck_of(Nation::SovietUnion, Nation::UnitedStates);
+    capped.main_cap = Some(30);
+    assert_eq!(classify_deck(&capped, &data), MODE_DIY, "自定义 caps");
+    let mut same = deck_of(Nation::SovietUnion, Nation::SovietUnion);
+    put(&mut same, iron, 1);
+    assert_eq!(classify_deck(&same, &data), MODE_DIY, "主 = 盟");
+    let mut unknown = deck_of(Nation::SovietUnion, Nation::UnitedStates);
+    unknown.cards.insert("zz99".into(), 1);
+    assert_eq!(classify_deck(&unknown, &data), MODE_DIY, "未知码");
+    // 同名超上限（铁 5 张）。
+    let mut over_cap = deck_of(Nation::SovietUnion, Nation::UnitedStates);
+    put(&mut over_cap, iron, 5);
+    assert_eq!(classify_deck(&over_cap, &data), MODE_DIY, "铁卡 5 张");
+    // 老兵 / 衍生物不可构筑（数据里找一张非官方类别卡）。
+    let vet = data.cards.iter().find(|c| !c.buildable());
+    if let Some(v) = vet {
+        let mut nonb = deck_of(Nation::SovietUnion, Nation::UnitedStates);
+        nonb.cards.insert(v.id.clone(), 1);
+        assert_eq!(classify_deck(&nonb, &data), MODE_DIY, "老兵/衍生物");
+    }
+
+    // ③ 显式 DIY 永久 DIY（内容合规也不回转）；官方内容修好回官方。
+    let mut explicit = full.clone();
+    explicit.mode = MODE_DIY.into();
+    assert_eq!(classify_deck(&explicit, &data), MODE_DIY, "显式 DIY 恒 DIY");
+}
+
+/// #91⑤ 名称迁移：DIY 默认名全局重编号（created_at 序、跨主国）、自定义名保留不占号、
+/// 官方名不动、迁移幂等（再跑一次零变更）。
+#[test]
+fn migrate_deck_names_matrix() {
+    let data = load_all();
+
+    let make = |id: &str, name: &str, mode: &str, created: &str| -> Deck {
+        let mut d = deck_of(Nation::SovietUnion, Nation::UnitedStates);
+        d.id = id.into();
+        d.name = name.into();
+        d.mode = mode.into();
+        d.created_at = created.into();
+        d
+    };
+
+    let mut decks = vec![
+        // 违规官方卡组（超盟国上限）→ 内容判 DIY，默认名换 DIY 形态、占号 1。
+        make("d1", "苏联卡组 1", MODE_OFFICIAL, "2026-12-01T00:00:00Z"),
+        // 自定义名 DIY：mode 显式 DIY，名字保留、不占号。
+        make("d2", "我的战术板", MODE_DIY, "2026-12-02T00:00:00Z"),
+        // 旧 DIY 默认名（官方形态）：占号 2。
+        make("d3", "苏联卡组 2", MODE_DIY, "2026-12-03T00:00:00Z"),
+        // 合规官方卡组：mode 与名都不动。
+        make("d4", "苏联卡组 3", MODE_OFFICIAL, "2026-12-04T00:00:00Z"),
+    ];
+    decks[0].cards.insert("zz99".into(), 1); // 未知码 → DIY
+    decks[0].cards.insert(
+        data.cards
+            .iter()
+            .find(|c| c.buildable())
+            .expect("有卡")
+            .id
+            .clone(),
+        1,
+    );
+
+    let patches = migrate_deck_names(&mut decks, &data);
+
+    assert_eq!(
+        decks.iter().find(|d| d.id == "d1").unwrap().name.clone(),
+        "苏联DIY卡组 1",
+        "违规官方 → DIY 默认名，占号 1"
+    );
+    assert_eq!(
+        decks.iter().find(|d| d.id == "d1").unwrap().mode,
+        MODE_OFFICIAL,
+        "迁移不写 mode——mode 是用户显式状态，修好内容后按 #91③ 回官方"
+    );
+    assert_eq!(
+        decks.iter().find(|d| d.id == "d2").unwrap().name.clone(),
+        "我的战术板",
+        "自定义名保留"
+    );
+    assert_eq!(
+        decks.iter().find(|d| d.id == "d3").unwrap().name.clone(),
+        "苏联DIY卡组 2",
+        "显式 DIY 旧默认名重编号，占号 2"
+    );
+    assert_eq!(
+        decks.iter().find(|d| d.id == "d4").unwrap().name.clone(),
+        "苏联卡组 3",
+        "合规官方名不动"
+    );
+    assert_eq!(
+        decks.iter().find(|d| d.id == "d4").unwrap().mode,
+        MODE_OFFICIAL
+    );
+    assert_eq!(patches.len(), 2, "d1 与 d3 两行变更");
+
+    // 幂等：再跑一次零变更、名字与号不变。
+    let second = migrate_deck_names(&mut decks, &data);
+    assert!(second.is_empty(), "二次迁移零变更");
+    assert_eq!(
+        decks.iter().find(|d| d.id == "d1").unwrap().name.clone(),
+        "苏联DIY卡组 1"
+    );
+
+    // 新增一套最晚的显式 DIY 默认名：号接着走（全局递增），前面两套不动。
+    decks.push(make("d5", "苏联卡组 4", MODE_DIY, "2026-12-05T00:00:00Z"));
+    let third = migrate_deck_names(&mut decks, &data);
+    assert_eq!(
+        decks.iter().find(|d| d.id == "d5").unwrap().name.clone(),
+        "苏联DIY卡组 3",
+        "全局号接着走"
+    );
+    assert_eq!(third.len(), 1);
+
+    // ③ 修好回官方：d1 内容修好（清掉未知码）→ 分类官方 → 名字回官方默认形态；
+    // d1 离开 DIY 池 → 全局号重排（重编号语义）：d3 补到 1、d5 补到 2。
+    decks[0].cards.clear();
+    let fourth = migrate_deck_names(&mut decks, &data);
+    assert_eq!(
+        decks.iter().find(|d| d.id == "d1").unwrap().name.clone(),
+        "苏联卡组 4",
+        "修好回官方，名字回官方默认名（官方形态号取 4）"
+    );
+    assert_eq!(
+        decks.iter().find(|d| d.id == "d3").unwrap().name.clone(),
+        "苏联DIY卡组 1",
+        "DIY 池缩小时全局号重排"
+    );
+    assert_eq!(
+        decks.iter().find(|d| d.id == "d5").unwrap().name.clone(),
+        "苏联DIY卡组 2"
+    );
+    assert_eq!(fourth.len(), 3, "d1 回官方 + d3/d5 重编号");
+
+    // 取号：全库 DIY 号最大 +1（跨形态识别）。
+    let names: Vec<String> = decks.iter().map(|d| d.name.clone()).collect();
+    assert_eq!(
+        next_default_diy_name(&names, Nation::UnitedStates),
+        "美国DIY卡组 3",
+        "全局下一个号"
+    );
+    assert_eq!(
+        next_default_diy_name(&[], Nation::SovietUnion),
+        "苏联DIY卡组 1"
+    );
+}
+
+// ===== T47：粘贴导入批量解析 / 逐张把关 / 导入默认名 =====
+
+use kz_core::deck::{import_cards_into, next_default_import_name};
+use kz_core::deckcode::parse_deck_batch;
+
+#[test]
+fn parse_deck_batch_multi_codes_and_text() {
+    let data = load_all();
+    // 产品 110「码或文本卡表」二选一：文本含码 = 只解析码段们；纯文本 = 文本卡表。
+    let text = "%%45|7Z8C8i8O8Y919bDZg6iPiSiWjWlmo5pkqLqTrjvewqyX;bPiTj1of;g8ggmI;\n\
+                %%12|zz9z;\n";
+    let batches = parse_deck_batch(text, &data);
+    assert_eq!(batches.len(), 2, "两码 = 两批");
+    assert!(batches[0].errors.is_empty(), "实样码段应无错");
+    assert_eq!(batches[0].main, Some(Nation::SovietUnion));
+    assert!(
+        batches[1].errors.iter().any(|e| !e.is_empty()),
+        "未知码段报错（zz9z 不在官方数据）"
+    );
+    // 纯文本（无 %%）= 单套文本卡表。
+    let single = parse_deck_batch("Major power: Soviet\nAlly: USA\n", &data);
+    assert_eq!(single.len(), 1);
+}
+
+#[test]
+fn import_cards_into_reports_and_caps() {
+    let data = load_all();
+    let gold = data
+        .cards
+        .iter()
+        .find(|c| c.nation == Nation::SovietUnion && c.rarity == Rarity::Gold && c.buildable())
+        .expect("苏联金卡");
+    let iron = data
+        .cards
+        .iter()
+        .find(|c| c.nation == Nation::SovietUnion && c.rarity == Rarity::Iron && c.buildable())
+        .expect("苏联铁卡");
+    let mut d = deck_of(Nation::SovietUnion, Nation::UnitedStates);
+    let cards = vec![
+        (iron.id.clone(), 2u8),
+        (gold.id.clone(), 2u8), // 金卡同名上限 1：第 2 张报错
+        ("zz99".into(), 1u8),   // 未知卡码报错
+        (iron.id.clone(), 2u8), // 铁卡到 4 张正好
+    ];
+    let problems = import_cards_into(&mut d, &cards, &data);
+    assert_eq!(problems.len(), 2, "金卡第 2 张 + 未知码");
+    assert_eq!(d.card_count(&iron.id), 4, "铁卡 2+2 达上限");
+    assert_eq!(d.card_count(&gold.id), 1, "金卡只进 1 张");
+}
+
+#[test]
+fn import_default_name_increments() {
+    let names = vec!["导入卡组 1".to_string(), "苏联卡组 3".to_string()];
+    assert_eq!(next_default_import_name(&names), "导入卡组 2");
+    assert_eq!(next_default_import_name(&[]), "导入卡组 1");
+}

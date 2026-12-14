@@ -241,6 +241,8 @@ pub struct App {
     pub deck_edit: pages::deck_edit::DeckEditPage,
     /// 当前挂起的确认动作（T36：删除卡组 / 官方转 DIY 共用 confirm 浮层）。
     pending_confirm: PendingConfirm,
+    /// 系统剪贴板（T47 粘贴导入读侧；写侧走 egui `copy_text` 平台出口）。
+    clipboard: egui_winit::clipboard::Clipboard,
     /// T26 坏库自愈提示（决策 #22）：sw 宿主启动时赋值，首帧转 toast 后置 None。
     pub startup_recovery: Option<String>,
     /// 启动时卡组读失败的原因（读失败 ≠ 没有卡组）：首帧转 toast 后置 None。
@@ -258,7 +260,7 @@ pub fn build_app_ctx(
     with_preheat: bool,
     media_img_dir: Option<PathBuf>,
     state: state::AppState,
-    store: Option<kz_store::Store>,
+    mut store: Option<kz_store::Store>,
 ) -> App {
     let img_dir = media_img_dir
         .clone()
@@ -280,6 +282,13 @@ pub fn build_app_ctx(
     // 读失败 ≠ 没有卡组：让卡组库保持空态会让用户以为数据全丢（还会往同一个库上重建），
     // 所以把错误带到首帧 toast（`startup_decks_error`），列表仍留空。
     let mut startup_decks_error = None;
+    // T98 / #91④ 启动即分类迁移：重判 mode + DIY 默认名全局重编号（幂等，无变更零写）。
+    // 失败不阻塞启动（下次启动重试），但要让用户看见，而不是静默带着旧形态跑。
+    if let Some(s) = store.as_mut() {
+        if let Err(e) = s.migrate_deck_classification(&data) {
+            startup_decks_error = Some(format!("卡组分类迁移失败（{e}），名称与模式可能未更新"));
+        }
+    }
     let mut decks = match store.as_ref().map(kz_store::Store::deck_list) {
         None => Vec::new(),
         Some(Ok(list)) => list,
@@ -380,6 +389,8 @@ pub fn build_app_ctx(
         deck_join: pages::deck_join::DeckJoinPage::default(),
         deck_edit: pages::deck_edit::DeckEditPage::default(),
         pending_confirm: PendingConfirm::DeleteDeck,
+        // SAFETY: 不传显示句柄（Windows 的 arboard 不需要；sw 探针同款，坑 #0 口径）。
+        clipboard: unsafe { egui_winit::clipboard::Clipboard::new(None) },
         decks,
         store,
         startup_recovery: None,
@@ -980,6 +991,14 @@ impl App {
                     self.refresh_decks(ctx);
                     self.reorder_fade_from(ctx);
                 }
+                // T47 操作面板动作（app 一处判定出口；出图接线随下一批）。
+                if let Some((id, action)) = self.decks_page.panel_request.take() {
+                    self.handle_panel_action(ctx, &id, action);
+                }
+                // T47 粘贴导入（草图 G2）：剪贴板直读多码批量建组，无浮层。
+                if std::mem::take(&mut self.decks_page.paste_import_request) {
+                    self.paste_import_from_clipboard(ctx);
+                }
                 if self.decks_page.requested_new {
                     self.decks_page.requested_new = false;
                     self.open_deck_new(ctx);
@@ -1107,7 +1126,9 @@ impl App {
             match self.pending_confirm {
                 PendingConfirm::DeleteDeck => self.delete_selected_deck(ctx),
                 PendingConfirm::ConvertDiy => {
-                    self.deck_edit.convert_to_diy(ctx.time());
+                    // T98：转 DIY 时官方默认名形态换成 DIY 默认名（全库全局号；自定义名保留）。
+                    let diy_name = self.editor_diy_default_name();
+                    self.deck_edit.convert_to_diy(ctx.time(), diy_name);
                 }
             }
         }
@@ -1276,6 +1297,167 @@ impl App {
         self.route.switch_to(pages::Page::DeckEdit, ctx.time());
     }
 
+    /// T47 面板动作分发（一处判定）：编辑/复制代码/高亮/删除本轮接通；
+    /// 克隆/封面 T48、出图接线随下一批（面板侧置灰）。
+    fn handle_panel_action(
+        &mut self,
+        ctx: &egui::Context,
+        id: &str,
+        action: pages::decks::PanelAction,
+    ) {
+        use pages::decks::PanelAction;
+        match action {
+            PanelAction::Edit => self.open_deck_edit(ctx, id),
+            PanelAction::Highlight => {
+                let on = self
+                    .decks
+                    .iter()
+                    .find(|d| d.id == id)
+                    .map(|d| !d.highlighted);
+                if let Some(on) = on {
+                    self.decks_page.highlight_request = Some((id.to_owned(), on));
+                }
+            }
+            PanelAction::Delete => {
+                let confirm_first = self
+                    .store
+                    .as_ref()
+                    .and_then(|s| {
+                        s.setting_get_typed::<bool>(kz_core::settings::keys::CONFIRM_DELETE_DECK)
+                            .ok()
+                    })
+                    .unwrap_or(true);
+                let name = self
+                    .decks
+                    .iter()
+                    .find(|d| d.id == id)
+                    .map(|d| d.name.clone());
+                if let Some(name) = name {
+                    if confirm_first {
+                        self.pending_confirm = PendingConfirm::DeleteDeck;
+                        self.confirm.ask(ctx.time(), format!("删除「{name}」？"));
+                    } else {
+                        self.delete_selected_deck(ctx);
+                    }
+                }
+            }
+            PanelAction::CopyCode => {
+                let Some(d) = self.decks.iter().find(|d| d.id == id) else {
+                    return;
+                };
+                match kz_core::deckcode::build_code(
+                    d.main_nation,
+                    d.ally_nation,
+                    &kz_core::deck::ordered_entries(d, &self.data),
+                    &self.data,
+                ) {
+                    Ok(code) => {
+                        ctx.copy_text(code);
+                        self.toast
+                            .show(ctx, widgets::toast::Kind::Success, "已复制卡组码");
+                    }
+                    Err(e) => self.toast.show(
+                        ctx,
+                        widgets::toast::Kind::Error,
+                        format!("生成卡组码失败：{e}"),
+                    ),
+                }
+            }
+            PanelAction::ExportImage | PanelAction::Clone | PanelAction::Cover => {}
+        }
+    }
+
+    /// T47 粘贴导入（产品 110 / 草图 G2）：读剪贴板 → `parse_deck_batch` 多码批量建组，
+    /// 无浮层；违规内容警告但允许保存（产品 110 口径，接口 `decks/import` 维持 M5 契约）。
+    fn paste_import_from_clipboard(&mut self, ctx: &egui::Context) {
+        let text = self.clipboard.get().unwrap_or_default();
+        if text.trim().is_empty() {
+            self.toast
+                .show(ctx, widgets::toast::Kind::Warn, "剪贴板为空");
+            return;
+        }
+        let batches = kz_core::deckcode::parse_deck_batch(&text, &self.data);
+        let Some(store) = self.store.as_mut() else {
+            self.toast
+                .show(ctx, widgets::toast::Kind::Warn, "用户库未打开，无法导入");
+            return;
+        };
+        let mut names: Vec<String> = store
+            .deck_list()
+            .map(|l| l.iter().map(|d| d.name.clone()).collect())
+            .unwrap_or_default();
+        let now = kz_store::now_iso();
+        let mut imported = 0usize;
+        let mut failed: Vec<String> = Vec::new();
+        for (bi, b) in batches.iter().enumerate() {
+            if !b.errors.is_empty() {
+                failed.push(format!("第 {} 段解析失败", bi + 1));
+                continue;
+            }
+            let (Some(main), Some(ally)) = (b.main, b.ally) else {
+                failed.push(format!("第 {} 段缺主国/盟国", bi + 1));
+                continue;
+            };
+            let name = b.name.clone().unwrap_or_else(|| {
+                let n = kz_core::deck::next_default_import_name(&names);
+                names.push(n.clone());
+                n
+            });
+            let mut deck = kz_core::Deck {
+                id: kz_store::new_deck_id(),
+                name,
+                mode: kz_core::MODE_OFFICIAL.into(),
+                main_nation: main,
+                ally_nation: ally,
+                hq_name: b.hq.clone(),
+                cards: Default::default(),
+                cover_card_id: None,
+                highlighted: false,
+                main_cap: None,
+                ally_cap: None,
+                ally_gold_allowed: None,
+                created_at: now.clone(),
+                updated_at: now.clone(),
+            };
+            // 产品 110：违规 = 警告但允许保存（problems 非空仍写库）。
+            let problems = kz_core::deck::import_cards_into(&mut deck, &b.cards, &self.data);
+            if let Err(e) = store.deck_insert(&deck) {
+                failed.push(format!("第 {} 段写入失败：{e}", bi + 1));
+                continue;
+            }
+            if !problems.is_empty() {
+                self.toast.show(
+                    ctx,
+                    widgets::toast::Kind::Warn,
+                    format!("「{}」含不合规卡，已按原样保存", deck.name),
+                );
+            }
+            imported += 1;
+        }
+        self.refresh_decks(ctx);
+        let mut msg = format!("已从剪贴板导入 {imported} 套卡组");
+        if !failed.is_empty() {
+            msg.push_str(&format!("；{}", failed.join("、")));
+        }
+        self.toast.show(ctx, widgets::toast::Kind::Success, msg);
+    }
+
+    /// 当前编辑卡组转 DIY 的默认名（T98 / #91⑤）：原名是默认名形态 →
+    /// 「{主国}DIY卡组 N」全库全局号；自定义名 → None（保留原名）。
+    /// 判定用缓存原名——编辑器里刚改过的名视作自定义，转 DIY 不覆盖。
+    fn editor_diy_default_name(&self) -> Option<String> {
+        let id = self.deck_edit.deck_id()?;
+        let cached = self.decks.iter().find(|d| d.id == id)?;
+        if !kz_core::deck::is_default_name(&cached.name, cached.main_nation) {
+            return None;
+        }
+        let names: Vec<String> = self.decks.iter().map(|d| d.name.clone()).collect();
+        Some(kz_core::deck::next_default_diy_name(
+            &names,
+            cached.main_nation,
+        ))
+    }
+
     /// 编辑器落库（T36/T38）：写 user.db + 回填缓存；失败 toast 并保留 dirty。
     /// 返回 true = 已落库（保存并退出据此决定是否回卡组库）。
     fn persist_editor_deck(&mut self, ctx: &egui::Context, deck: &kz_core::Deck) -> bool {
@@ -1328,8 +1510,14 @@ impl App {
             );
             return;
         };
-        // 默认名走 store（唯一出口：与接口 decks_create 同一套「苏联卡组 N」递增规则）。
-        let name = match store.deck_next_default_name(main) {
+        // 默认名走 store（唯一出口：与接口 decks_create 同一套递增规则）；
+        // DIY 模式 = 「{主国}DIY卡组 N」全库全局号（T98 / #91⑤）。
+        let name = if mode == kz_core::MODE_OFFICIAL {
+            store.deck_next_default_name(main)
+        } else {
+            store.deck_next_default_diy_name(main)
+        };
+        let name = match name {
             Ok(n) => n,
             Err(e) => {
                 self.toast

@@ -182,3 +182,41 @@ fn deck_update_missing_and_id_unique() {
 
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// T98 验收：分类迁移落库（违规官方 → DIY + 默认名重编号），幂等（二次迁移零变更、
+/// 名号不变），且**不 bump updated_at**（#91⑤）。
+#[test]
+fn migrate_deck_classification_persists_and_idempotent() {
+    let data = load_all();
+    let dir = temp_dir("decks3");
+    let mut store = Store::open(&dir.join("user.db")).unwrap();
+
+    let mut bad = deck(&new_deck_id(), "苏联卡组 1", "2026-12-01T00:00:00Z");
+    bad.cards.insert("zz99".into(), 1); // 未知码 → 内容判 DIY
+    let mut ok = deck(&new_deck_id(), "苏联卡组 2", "2026-12-02T00:00:00Z");
+    ok.mode = kz_core::MODE_DIY.into(); // 显式 DIY，默认名待重编号
+    store.deck_insert(&bad).unwrap();
+    store.deck_insert(&ok).unwrap();
+
+    let n = store.migrate_deck_classification(&data).unwrap();
+    assert_eq!(n, 2, "两行都该变更");
+    let bad_after = store.deck_get(&bad.id).unwrap().unwrap();
+    assert_eq!(bad_after.mode, "official", "迁移不写 mode（#91③ 回转链路）");
+    assert_eq!(bad_after.name, "苏联DIY卡组 1");
+    let ok_after = store.deck_get(&ok.id).unwrap().unwrap();
+    assert_eq!(ok_after.name, "苏联DIY卡组 2", "全局递增编号");
+    assert_eq!(
+        ok_after.updated_at, "2026-12-02T00:00:00Z",
+        "迁移不 bump updated_at"
+    );
+
+    // 幂等：二次迁移零变更，读回值不变。
+    assert_eq!(store.migrate_deck_classification(&data).unwrap(), 0);
+    let again = store.deck_get(&bad.id).unwrap().unwrap();
+    assert_eq!(
+        (again.mode.as_str(), again.name.as_str()),
+        ("official", "苏联DIY卡组 1")
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}

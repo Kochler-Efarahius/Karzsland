@@ -837,8 +837,10 @@ fn data_dir() -> std::path::PathBuf {
 
 /// 实样文本卡表「宇 宙 苏」（802 字节 / 39 张）。
 fn sample_text() -> String {
-    std::fs::read_to_string(data_dir().join("../资料_reference/卡牌数据库_cards-md/卡组/宇 宙 苏.txt"))
-        .expect("实样文本")
+    std::fs::read_to_string(
+        data_dir().join("../资料_reference/卡牌数据库_cards-md/卡组/宇 宙 苏.txt"),
+    )
+    .expect("实样文本")
 }
 
 /// 带卡组图资源的装配（卡图/图标/字体都是仓库里的真实文件）。

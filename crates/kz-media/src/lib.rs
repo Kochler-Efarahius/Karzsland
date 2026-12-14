@@ -175,9 +175,14 @@ impl CardMedia {
                     IconJob::Card(rel) if art => {
                         art_source(&icon_cache_zip, &key, &icon_source, &rel)
                     }
-                    IconJob::Card(rel) => icon_source.read(&rel).and_then(|b| CardSource::decode(&b)),
+                    IconJob::Card(rel) => {
+                        icon_source.read(&rel).and_then(|b| CardSource::decode(&b))
+                    }
                     IconJob::File(path) => {
-                        match std::fs::read(&path).ok().and_then(|b| CardSource::decode(&b)) {
+                        match std::fs::read(&path)
+                            .ok()
+                            .and_then(|b| CardSource::decode(&b))
+                        {
                             Some(img) => Some(img),
                             None => {
                                 eprintln!("[kz-media] 图标解码失败 {key}");
@@ -241,7 +246,8 @@ impl CardMedia {
         }
         if !self.pending.contains(id) && !self.failed.contains(id) {
             self.pending.insert(id.to_owned());
-            let res = self.txs[self.next % self.txs.len()].send((id.to_owned(), image_rel.to_owned()));
+            let res =
+                self.txs[self.next % self.txs.len()].send((id.to_owned(), image_rel.to_owned()));
             if res.is_err() {
                 eprintln!("[kz-media] job 发送失败（worker 全部退出）: {id}");
             }
@@ -724,7 +730,8 @@ mod tests {
         let zip_path = dir.join("cards.zip");
         {
             let mut zw = ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
-            zw.start_file(CONTAINER_VERSION_ENTRY, zip_options()).unwrap();
+            zw.start_file(CONTAINER_VERSION_ENTRY, zip_options())
+                .unwrap();
             zw.start_file("a.jpg", zip_options()).unwrap();
             zw.write_all(b"not-an-image").unwrap(); // 容器优先命中 → 解码失败（区别于目录的合法 PNG）
             zw.finish().unwrap();

@@ -567,6 +567,50 @@ pub fn format_text(deck: &DeckText<'_>, data: &OfficialData) -> String {
     out
 }
 
+/// T47 / 产品 110：剪贴板批量导入解析。含 ≥1 个 `%%` 码 = 每个码一套（码段 = `%%` 起
+/// 到下一个 `%%` 或段尾，段内空白由 parse_code 自行容忍）；整段无码 = 走文本卡表单套。
+/// 返回顺序 = 出现顺序；错误进各批次的 `errors`（界面按「第 N 段解析失败」汇总上报）。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DeckBatch {
+    pub name: Option<String>,
+    pub main: Option<Nation>,
+    pub ally: Option<Nation>,
+    pub hq: Option<String>,
+    pub cards: Vec<(String, u8)>,
+    pub errors: Vec<String>,
+}
+
+pub fn parse_deck_batch(text: &str, data: &OfficialData) -> Vec<DeckBatch> {
+    let positions: Vec<usize> = text.match_indices("%%").map(|(i, _)| i).collect();
+    if positions.is_empty() {
+        let p = parse_text(text, data);
+        return vec![DeckBatch {
+            name: p.name,
+            main: p.main_nation,
+            ally: p.ally_nation,
+            hq: p.hq_name,
+            cards: p.cards,
+            errors: p.errors.iter().map(ToString::to_string).collect(),
+        }];
+    }
+    positions
+        .iter()
+        .enumerate()
+        .map(|(n, &pos)| {
+            let end = positions.get(n + 1).copied().unwrap_or(text.len());
+            let p = parse_code(text[pos..end].trim(), data);
+            DeckBatch {
+                name: None,
+                main: p.main_nation,
+                ally: p.ally_nation,
+                hq: None,
+                cards: p.cards,
+                errors: p.errors.iter().map(ToString::to_string).collect(),
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

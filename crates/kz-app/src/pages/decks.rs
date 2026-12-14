@@ -51,11 +51,25 @@ const EGG_IMG: &[u8] = include_bytes!("../../assets/hammer-sickle-gold.png");
 const EGG_RATIO: f32 = 292.0 / 403.0;
 
 /// 卡组库页状态（T27）：选中与定位均为内存态；操作面板随 T47。
+/// T47 操作面板动作（面板 8 格 → app.rs 统一判定出口；「分析」置灰不发、
+/// 「封面/克隆」T48 接）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelAction {
+    CopyCode,
+    ExportImage,
+    Clone,
+    Cover,
+    Edit,
+    Highlight,
+    Delete,
+}
+
 /// 筛选态字段先立（面板 UI 随 T49）——新建卡条件化文案 / 浮层预选 / 双筛直建
 /// （需求方 2026-12-12 指令）按这两个字段分支；快照/测试可直设。
 #[derive(Default)]
 pub struct DecksPage {
     /// 选中卡组（边框 INK 常亮，再点取消——样机 is-open 语义的 T27 前身）。
+    /// T47：选中 = 其正下方一格展开操作面板（草图 v3）。
     pub selected: Option<String>,
     /// 搜索跳转定位（product-spec 98）：顶栏点卡组结果 → 跳页 + 该卡描边高亮。
     pub located: Option<String>,
@@ -64,6 +78,14 @@ pub struct DecksPage {
     pub requested_new: bool,
     /// 双击卡组卡 → 请求进编辑器（T35，决策 #80）；app.rs 取走并切页。
     pub requested_edit: Option<String>,
+    /// 面板 8 格点击上报（T47）：(卡组 id, 动作)——app.rs 一处判定执行。
+    pub panel_request: Option<(String, PanelAction)>,
+    /// 页头「粘贴导入」点击上报（T47）：剪贴板直读多码批量建组，无浮层。
+    pub paste_import_request: bool,
+    /// 视图切换（T47 / 草图 G3）：false = 网格（默认），true = 密集多列列表。
+    pub view_list: bool,
+    /// 面板展开动画起点（M-12 滑动：面板从被点卡下方滑出，clip 高 0→178）。
+    panel_opened_at: Option<f64>,
     /// 筛选主国（T49 面板接线；Some = 已筛选）。
     pub filter_main: Option<Nation>,
     /// 筛选盟国（Some = 已筛选）。
@@ -142,6 +164,65 @@ impl DecksPage {
         let tile_h = tile_w * ART_RATIO;
         let row_h = tile_h + GAP;
 
+        // 页头操作行（T47 / 草图 v3）：筛选(T49)、粘贴导入、回收站(T50)、zip(T51)——
+        // 未接通的置灰占位（形态一次成型，按批次接通）；右侧视图切换 ⊞/≡。
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.add_space(margin);
+            let txt = |s: &str| egui::RichText::new(s).font(FontId::proportional(11.0));
+            ui.add(
+                egui::Button::new(txt("筛选").color(style::MUTED2))
+                    .fill(style::BG)
+                    .stroke(Stroke::new(1.0, style::HAIR))
+                    .corner_radius(0.0),
+            );
+            if ui
+                .add(
+                    egui::Button::new(txt("粘贴导入").color(style::ON_INK))
+                        .fill(style::INK)
+                        .corner_radius(0.0),
+                )
+                .clicked()
+            {
+                self.paste_import_request = true;
+            }
+            for label in ["回收站", "导入 zip", "导出 zip"] {
+                ui.add(
+                    egui::Button::new(txt(label).color(style::MUTED2))
+                        .fill(style::BG)
+                        .stroke(Stroke::new(1.0, style::HAIR))
+                        .corner_radius(0.0),
+                );
+            }
+            // 视图切换（T47 G3）：网格 ⊞ / 列表 ≡，选中态黑底白字。
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(12.0);
+                let sw = |ui: &mut egui::Ui, label: &str, on: bool| {
+                    ui.add(
+                        egui::Button::new(txt(label).color(if on {
+                            style::ON_INK
+                        } else {
+                            style::INK
+                        }))
+                        .fill(if on { style::INK } else { style::BG })
+                        .stroke(Stroke::new(1.0, if on { style::INK } else { style::HAIR }))
+                        .corner_radius(0.0),
+                    )
+                    .clicked()
+                };
+                if sw(ui, "≡", self.view_list) {
+                    self.view_list = true;
+                }
+                if sw(ui, "⊞", !self.view_list) {
+                    self.view_list = false;
+                }
+            });
+        });
+
+        // 列表视图列数（T47 G3 密集多列）：条目下限 240 宽，窄窗降列（网格同款思路）。
+        let list_cols = ((content_w / 240.0).floor() as usize).clamp(2, COLS);
+        let list_w = (content_w - (list_cols as f32 - 1.0) * GAP) / list_cols as f32;
+
         // M-11 重排淡入：切换星标后网格整片透明度渐入（时长 = 中档；动画期自请重绘）。
         let dur = style::MOTION_MID.open_dur;
         let reorder_t = self.reorder_at.map(|t0| {
@@ -207,6 +288,77 @@ impl DecksPage {
                 .corner_radius(0.0),
             );
             new_request |= btn.clicked();
+        } else if self.view_list {
+            // 密集多列列表（T47 / 草图 G3）：条目 = 序号 / 主国 / 盟国 / 名称，行高 28。
+            let item_h = 28.0;
+            let total_cells = decks.len() + 2;
+            let total_rows = total_cells.div_ceil(list_cols);
+            let selected_cell = self
+                .selected
+                .as_deref()
+                .and_then(|id| decks.iter().position(|d| d.id == id))
+                .map(|p| p + 2);
+            let panel_cell = selected_cell.map(|c| c + list_cols);
+            let reorder_t = self.reorder_at.map(|t0| {
+                let e = (ui.ctx().time() - t0) as f32;
+                if e < 0.20 {
+                    ui.ctx().request_repaint();
+                }
+                (e / 0.20).clamp(0.0, 1.0)
+            });
+            let mut grid_ui =
+                ui.new_child(egui::UiBuilder::new().max_rect(ui.available_rect_before_wrap()));
+            if let Some(t) = reorder_t {
+                grid_ui.set_opacity(1.0 - t * 0.999);
+            }
+            let viewport_h = (4.0 * item_h + 4.0 * GAP + 0.2 * item_h).min(ui.available_height());
+            egui::ScrollArea::vertical()
+                .auto_shrink(false)
+                .max_height(viewport_h)
+                .show_rows(&mut grid_ui, item_h, total_rows, |ui, row_range| {
+                    ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                    for row in row_range {
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::TOP), |ui| {
+                            ui.add_space(margin);
+                            let start = row * list_cols;
+                            let end = (start + list_cols).min(total_cells);
+                            for cell in start..end {
+                                let (rect, resp) = ui.allocate_exact_size(
+                                    Vec2::new(list_w, item_h),
+                                    egui::Sense::click(),
+                                );
+                                if Some(cell) == panel_cell {
+                                    paint_action_panel(ui, rect, &resp, self, decks, data);
+                                } else {
+                                    if resp.clicked() {
+                                        let want = (cell >= 2).then(|| decks[cell - 2].id.clone());
+                                        let switching = want.as_deref() != self.selected.as_deref();
+                                        self.selected = if switching { want } else { None };
+                                        self.panel_opened_at =
+                                            self.selected.is_some().then(|| ui.ctx().time());
+                                        self.located = None;
+                                    }
+                                    if resp.double_clicked() && cell >= 2 {
+                                        self.requested_edit = Some(decks[cell - 2].id.clone());
+                                    }
+                                    if Some(cell) == selected_cell {
+                                        paint_state_border(ui, rect, &resp, true, false);
+                                    }
+                                    paint_list_item(ui, rect, &resp, cell, decks, data);
+                                    veil_over(
+                                        ui,
+                                        rect,
+                                        &resp,
+                                        cell,
+                                        selected_cell,
+                                        &mut self.selected,
+                                        &mut self.panel_opened_at,
+                                    );
+                                }
+                            }
+                        });
+                    }
+                });
         } else {
             // 网格视口 = 4 行完整 + 第五行露 20%（#69③）；窗高不足时收缩（露出 <20%）。
             let viewport_h = (ROWS * tile_h + ROWS * GAP + PEEK * tile_h)
@@ -214,6 +366,13 @@ impl DecksPage {
                 .max(row_h);
             let total_cells = decks.len() + 2; // 新建卡 idx0 + 继续编辑 idx1（#84）
             let total_rows = total_cells.div_ceil(cols);
+            // T47 三层：面板(顶) > 置灰(中) > 卡组(底)。面板 = 被点卡正下方一格占位。
+            let selected_cell = self
+                .selected
+                .as_deref()
+                .and_then(|id| decks.iter().position(|d| d.id == id))
+                .map(|p| p + 2);
+            let panel_cell = selected_cell.map(|c| c + cols);
 
             // located → 滚动到目标卡组所在行（product-spec 98 跳转定位，用后不清——
             // 描边保留至点击别处，同 cards.rs 口径）。
@@ -256,7 +415,16 @@ impl DecksPage {
                                         rect,
                                         &resp,
                                         new_card_subtitle(self.filter_main, self.filter_ally),
-                                    )
+                                    );
+                                    veil_over(
+                                        ui,
+                                        rect,
+                                        &resp,
+                                        cell,
+                                        selected_cell,
+                                        &mut self.selected,
+                                        &mut self.panel_opened_at,
+                                    );
                                 }
                                 1 => {
                                     if paint_continue_card(
@@ -271,81 +439,105 @@ impl DecksPage {
                                             self.requested_edit = Some(d.id.clone());
                                         }
                                     }
+                                    veil_over(
+                                        ui,
+                                        rect,
+                                        &resp,
+                                        cell,
+                                        selected_cell,
+                                        &mut self.selected,
+                                        &mut self.panel_opened_at,
+                                    );
                                 }
                                 i => {
-                                    let di = i - 2;
-                                    paint_deck_card(
-                                        ui,
-                                        rect,
-                                        &resp,
-                                        &decks[di],
-                                        di,
-                                        data,
-                                        &icon_dir,
-                                        media,
-                                        egg_tex.as_ref(),
-                                    );
-                                    let want = &decks[di].id;
-                                    // 无障碍名（读屏 / kittest 双击入口测试，坑 #36）。
-                                    resp.widget_info(|| {
-                                        egui::WidgetInfo::labeled(
-                                            egui::accesskit::Role::Button,
-                                            true,
-                                            format!("卡组 {}", decks[di].name),
-                                        )
-                                    });
-                                    // 双击进编辑器（T35 / 决策 #80）；单击仍是选中。
-                                    if resp.double_clicked() {
-                                        self.requested_edit = Some(want.clone());
-                                    }
-                                    if resp.clicked() {
-                                        // 选中切换（样机 is-open 的 T27 前身；操作面板 T47 接）。
-                                        self.selected = if self.selected.as_deref() == Some(want) {
-                                            None
-                                        } else {
-                                            Some(want.clone())
-                                        };
-                                        self.located = None;
-                                    }
-                                    paint_state_border(
-                                        ui,
-                                        rect,
-                                        &resp,
-                                        self.selected.as_deref() == Some(want),
-                                        located.as_deref() == Some(want),
-                                    );
-                                    // 星标位点击（T29）：信息条右上 24×20——金条★取消 /
-                                    // 普通卡高亮 / 彩蛋卡取消（彩蛋要求高亮态）。切换后
-                                    // M-11 重排淡入（reorder_at 由 app.rs 置位）。
-                                    let star_rect = Rect::from_min_size(
-                                        Pos2::new(rect.right() - 26.0, rect.bottom() - 52.0 + 2.0),
-                                        Vec2::new(24.0, 20.0),
-                                    );
-                                    let star = ui.interact(
-                                        star_rect,
-                                        resp.id.with("star"),
-                                        egui::Sense::click(),
-                                    );
-                                    // 星标位自绘无文字 → 补无障碍标签（动作 + 卡组名；
-                                    // 读屏与 kittest 都按它定位，坑 #36）。
-                                    star.widget_info(|| {
-                                        egui::WidgetInfo::labeled(
-                                            egui::accesskit::Role::Button,
-                                            true,
-                                            format!(
-                                                "{} {}",
-                                                if decks[di].highlighted {
-                                                    "取消高亮"
-                                                } else {
-                                                    "高亮"
-                                                },
-                                                decks[di].name
+                                    if Some(cell) == panel_cell {
+                                        paint_action_panel(ui, rect, &resp, self, decks, data);
+                                    } else {
+                                        let di = i - 2;
+                                        paint_deck_card(
+                                            ui,
+                                            rect,
+                                            &resp,
+                                            &decks[di],
+                                            di,
+                                            data,
+                                            &icon_dir,
+                                            media,
+                                            egg_tex.as_ref(),
+                                        );
+                                        let want = &decks[di].id;
+                                        // 无障碍名（读屏 / kittest 双击入口测试，坑 #36）。
+                                        resp.widget_info(|| {
+                                            egui::WidgetInfo::labeled(
+                                                egui::accesskit::Role::Button,
+                                                true,
+                                                format!("卡组 {}", decks[di].name),
+                                            )
+                                        });
+                                        // 双击进编辑器（T35 / 决策 #80）；单击 = 选中并展开面板。
+                                        if resp.double_clicked() {
+                                            self.requested_edit = Some(want.clone());
+                                        }
+                                        if resp.clicked() {
+                                            let switching = self.selected.as_deref() != Some(want);
+                                            self.selected =
+                                                if switching { Some(want.clone()) } else { None };
+                                            self.panel_opened_at =
+                                                self.selected.is_some().then(|| ui.ctx().time());
+                                            self.located = None;
+                                        }
+                                        paint_state_border(
+                                            ui,
+                                            rect,
+                                            &resp,
+                                            self.selected.as_deref() == Some(want),
+                                            located.as_deref() == Some(want),
+                                        );
+                                        // 星标位点击（T29）：信息条右上 24×20——金条★取消 /
+                                        // 普通卡高亮 / 彩蛋卡取消（彩蛋要求高亮态）。切换后
+                                        // M-11 重排淡入（reorder_at 由 app.rs 置位）。
+                                        let star_rect = Rect::from_min_size(
+                                            Pos2::new(
+                                                rect.right() - 26.0,
+                                                rect.bottom() - 52.0 + 2.0,
                                             ),
-                                        )
-                                    });
-                                    if star.clicked() {
-                                        let cur = decks[di].highlighted;
-                                        self.highlight_request = Some((want.clone(), !cur));
+                                            Vec2::new(24.0, 20.0),
+                                        );
+                                        let star = ui.interact(
+                                            star_rect,
+                                            resp.id.with("star"),
+                                            egui::Sense::click(),
+                                        );
+                                        // 星标位自绘无文字 → 补无障碍标签（动作 + 卡组名；
+                                        // 读屏与 kittest 都按它定位，坑 #36）。
+                                        star.widget_info(|| {
+                                            egui::WidgetInfo::labeled(
+                                                egui::accesskit::Role::Button,
+                                                true,
+                                                format!(
+                                                    "{} {}",
+                                                    if decks[di].highlighted {
+                                                        "取消高亮"
+                                                    } else {
+                                                        "高亮"
+                                                    },
+                                                    decks[di].name
+                                                ),
+                                            )
+                                        });
+                                        if star.clicked() {
+                                            let cur = decks[di].highlighted;
+                                            self.highlight_request = Some((want.clone(), !cur));
+                                        }
+                                        veil_over(
+                                            ui,
+                                            rect,
+                                            &resp,
+                                            cell,
+                                            selected_cell,
+                                            &mut self.selected,
+                                            &mut self.panel_opened_at,
+                                        );
                                     }
                                 }
                             }
@@ -738,4 +930,242 @@ fn dashed_rect(p: &egui::Painter, rect: Rect, color: Color32, dash: f32, gap: f3
     seg(tr, br);
     seg(br, bl);
     seg(bl, tl);
+}
+
+/// T47 三层置灰（中间层）：面板展开时蒙住非被点格（淡白），点击 = 收起面板返回。
+/// 注册在格内容之后 = 层序在上（点击被本层吸收，下层卡不响应）。
+#[allow(clippy::too_many_arguments)]
+fn veil_over(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    resp: &egui::Response,
+    cell: usize,
+    selected_cell: Option<usize>,
+    selected: &mut Option<String>,
+    panel_opened_at: &mut Option<f64>,
+) {
+    let is_selected = selected_cell.map(|s| cell == s).unwrap_or(false);
+    if selected.is_some() && !is_selected {
+        let veil = ui.interact(rect, resp.id.with("veil"), egui::Sense::click());
+        ui.painter().rect_filled(
+            rect,
+            0.0,
+            Color32::from_rgba_unmultiplied(255, 255, 255, 178),
+        );
+        veil.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, "收起操作面板")
+        });
+        if veil.clicked() {
+            *selected = None;
+            *panel_opened_at = None;
+        }
+    }
+}
+
+/// T47 操作面板（草图 v3）：被点卡正下方一格（126×178 贴卡宽），4 行 2 列浅灰细线
+/// 分割；顺序 = 复制 / 出图 / 克隆(置灰·T48) / 分析(置灰·M8) / 封面(置灰·T48) /
+/// 编辑 / 高亮 / 删除(红)。M-12 滑动 = 面板从被点卡下缘向下抽出（clip 高 0→178，
+/// 160ms）；三层 = 面板(顶) > 置灰(中) > 卡组(底)，被点卡始终可见。
+#[allow(clippy::too_many_arguments)]
+fn paint_action_panel(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    resp: &egui::Response,
+    page: &mut DecksPage,
+    decks: &[Deck],
+    data: &OfficialData,
+) {
+    let Some(deck_id) = page.selected.clone() else {
+        return;
+    };
+    let t = match page.panel_opened_at {
+        Some(t0) => (((ui.ctx().time() - t0) as f32) / 0.16).clamp(0.0, 1.0),
+        None => 1.0,
+    };
+    if t < 1.0 {
+        ui.ctx().request_repaint();
+    }
+    // clip 自面板顶端向下展开 = 面板从被点卡下方抽出（不越过被点卡底缘）。
+    let clip = Rect::from_min_size(rect.left_top(), Vec2::new(rect.width(), rect.height() * t));
+    let p = ui.painter().with_clip_rect(clip);
+    p.rect_filled(rect, 0.0, style::BG);
+    p.rect_stroke(
+        rect,
+        0.0,
+        Stroke::new(1.0, Color32::from_black_alpha(140)),
+        egui::StrokeKind::Inside,
+    );
+    let ops: [(Option<PanelAction>, &str); 8] = [
+        (Some(PanelAction::CopyCode), "复制"),
+        (Some(PanelAction::ExportImage), "出图"),
+        (Some(PanelAction::Clone), "克隆"),
+        (None, "分析"),
+        (Some(PanelAction::Cover), "封面"),
+        (Some(PanelAction::Edit), "编辑"),
+        (Some(PanelAction::Highlight), "高亮"),
+        (Some(PanelAction::Delete), "删除"),
+    ];
+    // 接通批次：克隆/封面 T48、分析 M8——置灰占位（形态一次成型）。
+    let enabled = |a: Option<PanelAction>| {
+        // 出图接线随下一批（kz-app 字体/卡图装配未建）——本轮置灰。
+        !matches!(
+            a,
+            None | Some(PanelAction::Clone)
+                | Some(PanelAction::Cover)
+                | Some(PanelAction::ExportImage)
+        )
+    };
+    let (w, h) = (rect.width(), rect.height());
+    for (gi, (action, label)) in ops.iter().enumerate() {
+        let sub = Rect::from_min_size(
+            rect.left_top() + Vec2::new((gi % 2) as f32 * w / 2.0, (gi / 2) as f32 * h / 4.0),
+            Vec2::new(w / 2.0, h / 4.0),
+        );
+        let on = enabled(*action);
+        let color = if !on {
+            style::MUTED2
+        } else if *action == Some(PanelAction::Delete) {
+            style::DANGER
+        } else {
+            style::INK
+        };
+        p.text(
+            sub.center(),
+            Align2::CENTER_CENTER,
+            *label,
+            FontId::proportional(11.0),
+            color,
+        );
+        let r = ui.interact(
+            sub,
+            resp.id.with("op").with(gi as u64),
+            egui::Sense::click(),
+        );
+        r.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::accesskit::Role::Button,
+                on,
+                format!(
+                    "{label} {}",
+                    decks
+                        .iter()
+                        .find(|d| d.id == deck_id)
+                        .map(|d| d.name.as_str())
+                        .unwrap_or("")
+                ),
+            )
+        });
+        if on && r.clicked() {
+            if let Some(action) = action {
+                page.panel_request = Some((deck_id.clone(), *action));
+            }
+        }
+    }
+    // 浅灰细线分割（草图 v3）：中央竖线 + 3 条横线（hair 黑 16%）。
+    let hair = Stroke::new(1.0, style::HAIR);
+    let cx = rect.center().x;
+    p.line_segment(
+        [Pos2::new(cx, rect.top()), Pos2::new(cx, rect.bottom())],
+        hair,
+    );
+    for r_i in 1..4 {
+        let y = rect.top() + h / 4.0 * r_i as f32;
+        p.line_segment(
+            [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
+            hair,
+        );
+    }
+    let _ = data;
+}
+
+/// 列表条目（T47 / 草图 G3）：序号 / 主国 / 盟国 / 名称（国名前无方框）；官方卡组
+/// 数量不合法 = 序号位红「！」（不占号）；hover「！」整行居中替换为具体原因。
+#[allow(clippy::too_many_arguments)]
+fn paint_list_item(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    resp: &egui::Response,
+    cell: usize,
+    decks: &[Deck],
+    data: &OfficialData,
+) {
+    let painter = ui.painter();
+    painter.rect_filled(rect, 0.0, style::BG);
+    // hair 分隔（右缘最后一列由外框统一，条目恒画右线 + 底线）。
+    painter.line_segment(
+        [rect.right_top(), rect.right_bottom()],
+        Stroke::new(1.0, style::HAIR),
+    );
+    painter.line_segment(
+        [rect.left_bottom(), rect.right_bottom()],
+        Stroke::new(1.0, style::HAIR),
+    );
+    let Some(d) = decks.get(cell.saturating_sub(2)) else {
+        return;
+    };
+    // 数量类违规（官方卡组）：总张数超 39 / 盟国超 12 / 同名超上限。
+    let bad_reason = if d.mode == kz_core::MODE_OFFICIAL {
+        kz_core::deck::validate_deck(d, data).into_iter().find(|v| {
+            matches!(
+                v,
+                kz_core::deck::Violation::CopyCap { .. }
+                    | kz_core::deck::Violation::MainCap { .. }
+                    | kz_core::deck::Violation::AllyCap { .. }
+            )
+        })
+    } else {
+        None
+    };
+    if let (true, Some(v)) = (resp.hovered(), bad_reason.as_ref()) {
+        // hover「！」：整行信息居中替换为具体原因（草图 v3 G3）。
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            format!("卡组不合法：{v}"),
+            FontId::proportional(11.0),
+            style::DANGER,
+        );
+        return;
+    }
+    let (seq_no, no_color) = if bad_reason.is_some() {
+        ("！".to_owned(), style::DANGER)
+    } else {
+        ((cell - 1).to_string(), style::DIM)
+    };
+    painter.text(
+        Pos2::new(rect.left() + 13.0, rect.center().y),
+        Align2::CENTER_CENTER,
+        seq_no,
+        FontId::proportional(11.0),
+        no_color,
+    );
+    let mn = rect.left() + 32.0;
+    painter.text(
+        Pos2::new(mn, rect.center().y),
+        Align2::LEFT_CENTER,
+        kz_core::deck::nation_line(d.main_nation, d.main_nation, true),
+        FontId::proportional(11.0),
+        style::MUTED2,
+    );
+    painter.text(
+        Pos2::new(mn + 46.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        kz_core::deck::nation_line(d.ally_nation, d.ally_nation, true),
+        FontId::proportional(11.0),
+        style::MUTED2,
+    );
+    painter.text(
+        Pos2::new(mn + 96.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        &d.name,
+        FontId::proportional(11.0),
+        style::INK,
+    );
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::accesskit::Role::Button,
+            true,
+            format!("卡组 {}", d.name),
+        )
+    });
 }
