@@ -111,6 +111,13 @@ fn dev_shot_env() -> Option<String> {
     }
 }
 
+/// 卡组图内嵌兜底字体（T47 出图；与界面同一两份子集。resolve_fonts 链路 =
+/// 自定义 → 系统微软雅黑 → 这里兜底，决策 #95②——正常 Windows 路径走不到内嵌）。
+const DECK_IMG_FONT_REGULAR: &[u8] =
+    include_bytes!("../assets/fonts/SourceHanSansSC-Regular.subset.ttf");
+const DECK_IMG_FONT_BOLD: &[u8] =
+    include_bytes!("../assets/fonts/SourceHanSansSC-Medium.subset.ttf");
+
 /// T08 字体子集（决策 #18）：构建期 pyftsubset 按 data 字符集裁剪
 /// （`脚本_scripts/subset-fonts.py`——1688 字符 0.79MB/字重 + cmap 覆盖断言 +
 /// OFL 随库），include_bytes! 内嵌进 exe，运行时零外部字体依赖。
@@ -164,11 +171,15 @@ pub fn dev_fonts() -> egui::FontDefinitions {
 }
 
 /// 挂起的确认动作（共用 [`widgets::confirm::ConfirmDialog`]）。
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 enum PendingConfirm {
     #[default]
     DeleteDeck,
     ConvertDiy,
+    /// T50：彻底删除回收站条目（携带条目 id）。
+    PurgeTrash(String),
+    /// T50：清空回收站（#101④「全部删除」）。
+    TrashPurgeAll,
 }
 
 /// App 状态（T95 起字段 pub：bin 与测试驱动同一份结构——测试直接设 route / 卡牌库
@@ -197,6 +208,8 @@ pub struct App {
     /// 数据条版本号（T22-③，counts.json official_version；构造读一次）。
     pub official_version: String,
     pub media: CardMedia,
+    /// 卡图源句柄（T47 面板「出图」读卡图字节；与 media 内部同一实例，clone 共享）。
+    pub card_images: Arc<kz_media::CardSource>,
     pub top_bar: widgets::top_bar::TopBar,
     pub toast: widgets::toast::ToastHost,
     pub hotkeys: Vec<widgets::hotkeys::Hotkey>,
@@ -233,6 +246,10 @@ pub struct App {
     pub decks_page: pages::decks::DecksPage,
     /// 新建卡组浮层（T28；内存态不落盘）。
     pub deck_new: pages::deck_new::DeckNewPage,
+    /// 设置卡组封面浮层（T48 / #102：确认后直接覆盖 cover_card_id）。
+    pub deck_cover: pages::deck_cover::DeckCoverPage,
+    /// 回收站浮层（T50 / #101④）：动作上报，落库与二次确认在 app.rs。
+    pub deck_trash: pages::deck_trash::DeckTrashPage,
     /// 通用二次确认浮层（T29：删除卡组等危险操作共用）。
     pub confirm: widgets::confirm::ConfirmDialog,
     /// 加入卡组浮层（T31；内存态不落盘）。
@@ -276,6 +293,7 @@ pub fn build_app_ctx(
     // 卡图容器与卡图目录同级（data/cards.zip）；测试目录下若无容器 → 目录回落 → 灰底。
     let cards_zip = Some(img_dir.with_file_name("cards.zip"));
     let source = Arc::new(kz_media::CardSource::open(img_dir.clone(), cards_zip));
+    let card_images = Arc::clone(&source);
     style::install(ctx, dev_fonts());
     // 卡组缓存（T27）：store 有则读一次；无库（快照/降级）= 空。排序同写后刷新
     // （规则在 kz-core `sort_for_library`，接口列表与界面共用）。
@@ -366,6 +384,7 @@ pub fn build_app_ctx(
         wall_cards,
         official_version,
         media,
+        card_images,
         top_bar: widgets::top_bar::TopBar::new(),
         toast: widgets::toast::ToastHost::new(),
         hotkeys: widgets::hotkeys::default_table(),
@@ -385,6 +404,8 @@ pub fn build_app_ctx(
         window_hwnd: None,
         decks_page: pages::decks::DecksPage::default(),
         deck_new: pages::deck_new::DeckNewPage::default(),
+        deck_cover: pages::deck_cover::DeckCoverPage::default(),
+        deck_trash: pages::deck_trash::DeckTrashPage::default(),
         confirm: widgets::confirm::ConfirmDialog::default(),
         deck_join: pages::deck_join::DeckJoinPage::default(),
         deck_edit: pages::deck_edit::DeckEditPage::default(),
@@ -618,10 +639,12 @@ impl App {
             self.route.switch_to(pages::Page::Cards, ctx.time());
             self.cards.jump_to(&query, &card_id);
         }
-        // 卡组搜索点选（product-spec 98，T27）：跳卡组库 + 定位高亮（操作面板 T47 接）。
+        // 卡组搜索点选（product-spec 98，T27）：跳卡组库 + 定位描边；T47 步骤 4 =
+        // 落地自动展开它的操作面板（open_panel 一并置 M-12 起点）。
         if let Some(id) = out.deck_pick {
             self.route.switch_to(pages::Page::Decks, ctx.time());
-            self.decks_page.located = Some(id);
+            self.decks_page.located = Some(id.clone());
+            self.decks_page.open_panel(&id, ctx.time());
         }
         (count, count_label)
     }
@@ -902,6 +925,10 @@ impl App {
             if self.route.current == pages::Page::Cards {
                 self.cards
                     .show(ui, &self.data, &self.diy, &self.icon_dir, &mut self.media);
+                // 「导出列表」（T47 / 产品 28）：取走请求 → rfd 落 TSV 文件。
+                if std::mem::take(&mut self.cards.export_list_request) {
+                    self.export_cards_list(ctx);
+                }
                 // 页内跳转请求（T18 DIY 空态「去 DIY 编辑器」等）：取走并切页。
                 if let Some(p) = self.cards.requested_page.take() {
                     self.route.switch_to(p, ctx.time());
@@ -940,8 +967,14 @@ impl App {
                     .last_edited_deck
                     .as_deref()
                     .and_then(|id| self.decks.iter().find(|d| d.id == id));
-                self.decks_page
-                    .show(ui, &self.decks, &self.data, &mut self.media, last_edited);
+                self.decks_page.show(
+                    ui,
+                    &self.decks,
+                    &self.data,
+                    &self.icon_dir,
+                    &mut self.media,
+                    last_edited,
+                );
                 // 动态列（T33）：卡组库「上一次打开的卡组」→ state.recents（同卡牌库那条的写法）。
                 let opened = self.decks_page.selected.as_deref().and_then(|id| {
                     self.decks
@@ -998,6 +1031,18 @@ impl App {
                 // T47 粘贴导入（草图 G2）：剪贴板直读多码批量建组，无浮层。
                 if std::mem::take(&mut self.decks_page.paste_import_request) {
                     self.paste_import_from_clipboard(ctx);
+                }
+                // 回收站浮层（T50）：拉条目打开（产品 40）。
+                if std::mem::take(&mut self.decks_page.trash_request) {
+                    let entries = self
+                        .store
+                        .as_ref()
+                        .map(|s| s.trash_list())
+                        .transpose()
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default();
+                    self.deck_trash.open(ctx.time(), entries);
                 }
                 if self.decks_page.requested_new {
                     self.decks_page.requested_new = false;
@@ -1112,6 +1157,48 @@ impl App {
 
     /// 顶层浮层：新建卡组 / 二次确认 / 加入卡组（画在页面内容之上，不随 M-01 淡入）。
     fn show_overlays(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        // 设置卡组封面浮层（T48）：确认 → 写 cover_card_id（#102 直接覆盖）。
+        if self.deck_cover.active() {
+            if let Some((deck_id, card_id)) = self.deck_cover.show(ui, &mut self.media, &self.data)
+            {
+                self.deck_cover.close(ctx.time());
+                self.set_deck_cover(ctx, &deck_id, &card_id);
+            }
+        }
+
+        // 回收站浮层（T50 / #101④）：Purge* 动作先二次确认（confirm 盖在本浮层上）。
+        if self.deck_trash.active() {
+            if let Some(act) = self.deck_trash.show(ui) {
+                match act {
+                    pages::deck_trash::TrashAction::Restore(id) => {
+                        self.trash_restore_one(ctx, &id);
+                    }
+                    pages::deck_trash::TrashAction::RestoreAll => {
+                        self.trash_restore_everything(ctx);
+                    }
+                    pages::deck_trash::TrashAction::Purge(id) => {
+                        self.pending_confirm = PendingConfirm::PurgeTrash(id.clone());
+                        let name = self
+                            .store
+                            .as_ref()
+                            .and_then(|s| {
+                                s.trash_list().ok().and_then(|l| {
+                                    l.into_iter().find(|e| e.id == id).map(|e| e.name)
+                                })
+                            })
+                            .unwrap_or_default();
+                        self.confirm
+                            .ask(ctx.time(), format!("彻底删除「{name}」？不可找回。"));
+                    }
+                    pages::deck_trash::TrashAction::PurgeAll => {
+                        self.pending_confirm = PendingConfirm::TrashPurgeAll;
+                        self.confirm
+                            .ask(ctx.time(), "清空回收站？全部彻底删除，不可找回。");
+                    }
+                }
+            }
+        }
+
         // 新建卡组浮层（T28）：画在页面内容之上（不随 M-01 淡入透明）；
         // 「创建并进入编辑器」→ 关浮层 + 写库（M4 前编辑器未实装，回卡组库提示）。
         if self.deck_new.active() {
@@ -1123,13 +1210,15 @@ impl App {
 
         // 二次确认浮层（T29）：置顶；确认 → 执行待删 / 待转动作（T36 加 DIY 转换）。
         if self.confirm.active() && self.confirm.show(ui) {
-            match self.pending_confirm {
+            match self.pending_confirm.clone() {
                 PendingConfirm::DeleteDeck => self.delete_selected_deck(ctx),
                 PendingConfirm::ConvertDiy => {
                     // T98：转 DIY 时官方默认名形态换成 DIY 默认名（全库全局号；自定义名保留）。
                     let diy_name = self.editor_diy_default_name();
                     self.deck_edit.convert_to_diy(ctx.time(), diy_name);
                 }
+                PendingConfirm::PurgeTrash(id) => self.trash_purge_one(ctx, &id),
+                PendingConfirm::TrashPurgeAll => self.trash_purge_everything(ctx),
             }
         }
 
@@ -1363,7 +1452,14 @@ impl App {
                     ),
                 }
             }
-            PanelAction::ExportImage | PanelAction::Clone | PanelAction::Cover => {}
+            PanelAction::ExportImage => self.export_deck_image(ctx, id),
+            PanelAction::Clone => self.clone_deck(ctx, id),
+            PanelAction::Cover => {
+                // T48 封面浮层（#102：确认后直接覆盖，不二次确认）。
+                if let Some(d) = self.decks.iter().find(|d| d.id == id).cloned() {
+                    self.deck_cover.open(ctx.time(), &d, &self.data);
+                }
+            }
         }
     }
 
@@ -1440,6 +1536,326 @@ impl App {
             msg.push_str(&format!("；{}", failed.join("、")));
         }
         self.toast.show(ctx, widgets::toast::Kind::Success, msg);
+    }
+
+    // ===== T50 回收站 =====
+
+    /// 条目重装（动作落库后浮层保持打开；无库 = 清空浮层列表）。
+    fn trash_reload(&mut self) {
+        let entries = self
+            .store
+            .as_ref()
+            .map(|s| s.trash_list())
+            .transpose()
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        self.deck_trash.reload(entries);
+    }
+
+    /// 恢复单条（T50）：写回原表 + 删 trash 行 + 刷新卡组缓存。
+    pub fn trash_restore_one(&mut self, ctx: &egui::Context, id: &str) {
+        let Some(store) = self.store.as_mut() else {
+            return;
+        };
+        match store.trash_restore(id) {
+            Ok(()) => {
+                let name = store
+                    .trash_list()
+                    .ok()
+                    .and_then(|_| store.deck_get(id).ok().flatten().map(|d| d.name));
+                self.refresh_decks(ctx);
+                self.trash_reload();
+                self.toast.show(
+                    ctx,
+                    widgets::toast::Kind::Success,
+                    format!("已恢复 {}", name.as_deref().unwrap_or("卡组")),
+                );
+            }
+            Err(e) => self
+                .toast
+                .show(ctx, widgets::toast::Kind::Error, format!("恢复失败：{e}")),
+        }
+    }
+
+    /// 彻底删除单条（T50，调用方先二次确认）。
+    fn trash_purge_one(&mut self, ctx: &egui::Context, id: &str) {
+        let Some(store) = self.store.as_mut() else {
+            return;
+        };
+        match store.trash_purge(id) {
+            Ok(()) => {
+                self.trash_reload();
+                self.toast
+                    .show(ctx, widgets::toast::Kind::Success, "已彻底删除");
+            }
+            Err(e) => self.toast.show(
+                ctx,
+                widgets::toast::Kind::Error,
+                format!("彻底删除失败：{e}"),
+            ),
+        }
+    }
+
+    /// 全部恢复（T50 / #101④）。
+    fn trash_restore_everything(&mut self, ctx: &egui::Context) {
+        let Some(store) = self.store.as_mut() else {
+            return;
+        };
+        match store.trash_restore_all() {
+            Ok(n) => {
+                self.refresh_decks(ctx);
+                self.trash_reload();
+                self.toast.show(
+                    ctx,
+                    widgets::toast::Kind::Success,
+                    format!("已恢复 {n} 套卡组"),
+                );
+            }
+            Err(e) => self.toast.show(
+                ctx,
+                widgets::toast::Kind::Error,
+                format!("全部恢复失败：{e}"),
+            ),
+        }
+    }
+
+    /// 全部彻底删除（T50 / #101④，调用方先二次确认）。
+    fn trash_purge_everything(&mut self, ctx: &egui::Context) {
+        let Some(store) = self.store.as_mut() else {
+            return;
+        };
+        match store.trash_purge_all() {
+            Ok(n) => {
+                self.trash_reload();
+                self.toast.show(
+                    ctx,
+                    widgets::toast::Kind::Success,
+                    format!("已彻底删除 {n} 套卡组"),
+                );
+            }
+            Err(e) => self.toast.show(
+                ctx,
+                widgets::toast::Kind::Error,
+                format!("全部删除失败：{e}"),
+            ),
+        }
+    }
+
+    /// T48 克隆（产品 39）：复制卡表 + 高亮与全部字段，新 id + 克隆名序号
+    /// （`next_clone_name`），更新时间为现在（排序排最前）。面板「克隆」的统一出口。
+    fn clone_deck(&mut self, ctx: &egui::Context, id: &str) {
+        let Some(store) = self.store.as_mut() else {
+            self.toast
+                .show(ctx, widgets::toast::Kind::Warn, "用户库未打开，无法克隆");
+            return;
+        };
+        let Some(src) = store.deck_get(id).ok().flatten() else {
+            self.toast
+                .show(ctx, widgets::toast::Kind::Warn, "卡组不存在");
+            return;
+        };
+        let now = kz_store::now_iso();
+        let list = store.deck_list().unwrap_or_default();
+        let name = kz_core::deck::next_clone_name(
+            &list.iter().map(|d| d.name.clone()).collect::<Vec<_>>(),
+            &src.name,
+        );
+        let mut d = src;
+        d.id = kz_store::new_deck_id();
+        d.name = name.clone();
+        d.created_at = now.clone();
+        d.updated_at = now;
+        match store.deck_insert(&d) {
+            Ok(()) => {
+                self.refresh_decks(ctx);
+                self.toast.show(
+                    ctx,
+                    widgets::toast::Kind::Success,
+                    format!("已克隆为「{name}」"),
+                );
+            }
+            Err(e) => self
+                .toast
+                .show(ctx, widgets::toast::Kind::Error, format!("克隆失败：{e}")),
+        }
+    }
+
+    /// T48 封面落库（#102：直接覆盖）：写 cover_card_id + 缓存回填 + toast。
+    fn set_deck_cover(&mut self, ctx: &egui::Context, id: &str, card_id: &str) {
+        let Some(store) = self.store.as_mut() else {
+            self.toast
+                .show(ctx, widgets::toast::Kind::Warn, "用户库未打开，封面未保存");
+            return;
+        };
+        let now = kz_store::now_iso();
+        match store.deck_get(id) {
+            Ok(Some(mut d)) => {
+                d.cover_card_id = Some(card_id.to_owned());
+                match store.deck_update(&d, &now) {
+                    Ok(()) => {
+                        if let Some(c) = self.decks.iter_mut().find(|c| c.id == id) {
+                            *c = d;
+                        }
+                        self.toast
+                            .show(ctx, widgets::toast::Kind::Success, "封面已更新");
+                    }
+                    Err(e) => self.toast.show(
+                        ctx,
+                        widgets::toast::Kind::Error,
+                        format!("封面保存失败：{e}"),
+                    ),
+                }
+            }
+            Ok(None) => self
+                .toast
+                .show(ctx, widgets::toast::Kind::Warn, "卡组不存在"),
+            Err(e) => self
+                .toast
+                .show(ctx, widgets::toast::Kind::Error, format!("读卡组失败：{e}")),
+        }
+    }
+
+    /// T47 面板「出图」（产品 36 / 决策 #95②）：rfd 选路径 → kz-media 合成卡组图 PNG。
+    /// 渲染同步跑（~0.3–0.7s）——发生在模态保存框之后，与旧版同款体验；实机若超 1s
+    /// 再议后台线程（挂账实机项）。
+    fn export_deck_image(&mut self, ctx: &egui::Context, id: &str) {
+        let Some(d) = self.decks.iter().find(|d| d.id == id) else {
+            return;
+        };
+        let date = kz_store::now_iso();
+        let file = kz_media::deck_image::image_file_name(&d.name, &date[..10.min(date.len())]);
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("PNG 图片", &["png"])
+            .set_file_name(&file)
+            .save_file()
+        else {
+            return; // 用户取消
+        };
+        let png = match self.render_deck_png(d) {
+            Ok(b) => b,
+            Err(e) => {
+                self.toast.show(
+                    ctx,
+                    widgets::toast::Kind::Error,
+                    format!("生成卡组图失败：{e}"),
+                );
+                return;
+            }
+        };
+        match std::fs::write(&path, png) {
+            Ok(()) => self.toast.show(
+                ctx,
+                widgets::toast::Kind::Success,
+                format!("已导出卡组图 {}", path.display()),
+            ),
+            Err(e) => self.toast.show(
+                ctx,
+                widgets::toast::Kind::Error,
+                format!("写入文件失败：{e}"),
+            ),
+        }
+    }
+
+    /// 卡组 → PNG 字节（kz-api 第三册同款装配：core 规划 40 格 → 卡图字节/国家图标
+    /// 路径 → kz-media 合成；字体链 = 自定义 → 系统微软雅黑 → 内嵌子集兜底，#95②）。
+    fn render_deck_png(&self, deck: &kz_core::Deck) -> Result<Vec<u8>, String> {
+        let core_slots = kz_core::deck_image::deck_image_slots(deck, &self.data);
+        let owned: Vec<(Option<Vec<u8>>, Option<std::path::PathBuf>)> = core_slots
+            .iter()
+            .map(|s| match s {
+                kz_core::DeckImageSlot::Card(id) => {
+                    let card = self.data.card(id);
+                    // 未知卡码（DIY / 脏数据）：图标回落主国（M9 接 DIY 库后换）。
+                    let nation = card.map(|c| c.nation).unwrap_or(deck.main_nation);
+                    (
+                        card.and_then(|c| self.card_images.read(&c.image_rel)),
+                        self.nation_icon_path(nation),
+                    )
+                }
+                kz_core::DeckImageSlot::Hq { nation, .. }
+                | kz_core::DeckImageSlot::Blank { nation } => {
+                    (None, self.nation_icon_path(*nation))
+                }
+            })
+            .collect();
+        let slots: Vec<kz_media::deck_image::ImageSlot<'_>> = core_slots
+            .iter()
+            .zip(&owned)
+            .map(|(s, (image, icon))| match s {
+                kz_core::DeckImageSlot::Card(_) => kz_media::deck_image::ImageSlot::Card {
+                    image: image.as_deref(),
+                    icon: icon.as_deref(),
+                },
+                kz_core::DeckImageSlot::Hq { label, .. } => {
+                    kz_media::deck_image::ImageSlot::Frame {
+                        icon: icon.as_deref(),
+                        label,
+                    }
+                }
+                kz_core::DeckImageSlot::Blank { .. } => kz_media::deck_image::ImageSlot::Frame {
+                    icon: icon.as_deref(),
+                    label: "",
+                },
+            })
+            .collect();
+        let entries = kz_core::deck::ordered_entries(deck, &self.data);
+        let code =
+            kz_core::deckcode::build_code(deck.main_nation, deck.ally_nation, &entries, &self.data)
+                .unwrap_or_default();
+        let subtitle = kz_core::deck::nation_line(deck.main_nation, deck.ally_nation, false);
+        let fonts =
+            kz_media::deck_image::resolve_fonts(None, DECK_IMG_FONT_REGULAR, DECK_IMG_FONT_BOLD);
+        let spec = kz_media::deck_image::DeckImageSpec {
+            title: &deck.name,
+            subtitle: &subtitle,
+            code: &code,
+            slots: &slots,
+        };
+        kz_media::deck_image::render_png(
+            &spec,
+            &kz_media::deck_image::FontBytes {
+                regular: &fonts.regular,
+                bold: &fonts.bold,
+            },
+        )
+        .map_err(|e| format!("卡组图渲染失败：{e}"))
+    }
+
+    /// 国家图标路径（`{词干}_k.png` → `_w` → 无后缀，旧版同序；kz-api 第三册同款）。
+    fn nation_icon_path(&self, nation: kz_core::Nation) -> Option<std::path::PathBuf> {
+        let stem = nation.icon_stem()?;
+        ["_k", "_w", ""]
+            .iter()
+            .map(|s| self.icon_dir.join(format!("{stem}{s}.png")))
+            .find(|p| p.is_file())
+    }
+
+    /// T47 / 产品 28：卡牌库「导出列表」——当前筛选结果 TSV 落文件（旧版口径：
+    /// 11 列 + BOM + CRLF + 注入防护 + `卡牌列表-YYYY-MM-DD.tsv`；toast 报张数）。
+    fn export_cards_list(&mut self, ctx: &egui::Context) {
+        let (tsv, n) = self.cards.export_list(&self.data, &self.diy);
+        let date = kz_store::now_iso();
+        let file = format!("卡牌列表-{}.tsv", &date[..10.min(date.len())]);
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("TSV 表格", &["tsv"])
+            .set_file_name(&file)
+            .save_file()
+        else {
+            return; // 用户取消
+        };
+        match std::fs::write(&path, tsv.as_bytes()) {
+            Ok(()) => self.toast.show(
+                ctx,
+                widgets::toast::Kind::Success,
+                format!("已导出 {n} 张卡牌的列表"),
+            ),
+            Err(e) => self.toast.show(
+                ctx,
+                widgets::toast::Kind::Error,
+                format!("写入文件失败：{e}"),
+            ),
+        }
     }
 
     /// 当前编辑卡组转 DIY 的默认名（T98 / #91⑤）：原名是默认名形态 →

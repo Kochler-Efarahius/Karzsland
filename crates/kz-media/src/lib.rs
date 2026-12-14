@@ -434,6 +434,12 @@ impl CardMedia {
             .count()
     }
 
+    /// 图标纹理是否已完成解码（icons 表命中；pending / failed 不算）——测试等
+    /// 「真落地」用（icon_keys_with_prefix 含 pending，等落地场景会假阳性）。
+    pub fn icon_loaded(&self, key: &str) -> bool {
+        self.icons.contains_key(key)
+    }
+
     /// 全量预热：启动时把全部卡图解码入 zip 缓存（worker 并行解码、串行流式落包）。
     /// 已有可打开的缓存 = 视为完整，进度立即满格（秒过启动屏）；损坏的缓存删除重建。
     /// 返回进度原子（done 计数），total 由调用方持有。

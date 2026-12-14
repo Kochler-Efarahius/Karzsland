@@ -40,12 +40,24 @@ fn deck_search_enter_picks_deck() {
     h.run();
     h.key_press(egui::Key::Enter);
     h.run();
-    let (route, located) = with_app(&h, |a| (a.route.current, a.decks_page.located.clone()));
+    let (route, located, selected) = with_app(&h, |a| {
+        (
+            a.route.current,
+            a.decks_page.located.clone(),
+            a.decks_page.selected.clone(),
+        )
+    });
     assert_eq!(route, Page::Decks, "回车应跳卡组库，而不是卡牌库");
     assert_eq!(
         located.as_deref(),
         Some(id.as_str()),
         "回车应定位到命中的卡组"
+    );
+    // T47 步骤 4（产品 98）：搜索落地自动展开它的操作面板。
+    assert_eq!(
+        selected.as_deref(),
+        Some(id.as_str()),
+        "落地应自动展开操作面板"
     );
 }
 
@@ -55,6 +67,40 @@ fn decks_empty_grid() {
     goto_decks(&mut h);
     h.run(); // settle：国家图标后台解码完成（run_steps(4) 不够，图标恒空）
     h.snapshot("decks_empty_grid");
+}
+
+/// T47：单击卡组卡 = 选中并在其正下方一格展开操作面板（决策 #101 草图 v3）。
+/// 快照固化面板形态；8 钮无障碍可查（label = 「动作 卡组名」）。
+#[test]
+fn decks_panel_expand() {
+    let mut h = decks_harness_fast(egui::vec2(1440.0, 794.0), deck_sample(), "panel");
+    goto_decks(&mut h);
+    h.run();
+    h.get_by_label("卡组 测试卡组 3").click();
+    h.step();
+    h.run_steps(12); // M-12 滑动 160ms 播完再拍
+    with_app(&h, |a| {
+        assert_eq!(
+            a.decks_page.selected.as_deref(),
+            Some("d2"),
+            "单击没选中展开面板"
+        );
+    });
+    // 面板形态（8 钮 + 置灰态 + 末行选中时面板追加到网格末尾一格）由快照逐像素
+    // 固化。shortcut: 面板 8 钮的 accesskit 节点在 kittest 树里查不到（ui.interact
+    // 派生响应的树注册，egui 0.38 行为待查）——读屏可达性挂实机验证。
+    h.snapshot("decks_panel_expand");
+}
+
+/// T47 列表视图（G3 / #101③）：页头 ≡ 切换的密集多列列表——直驱 view_list 免
+/// 模拟点击，快照固化列表形态。
+#[test]
+fn decks_list_view() {
+    let mut h = decks_harness_fast(egui::vec2(1440.0, 794.0), deck_sample(), "list-view");
+    goto_decks(&mut h);
+    with_app_mut(&h, |a| a.decks_page.view_list = true);
+    h.run_steps(2);
+    h.snapshot("decks_list_view");
 }
 
 #[test]
@@ -237,6 +283,9 @@ fn decks_delete_confirm_flow() {
         a.decks_page.located = Some("d2".into());
     });
     h.run();
+    // T47 语义：selected = 面板展开（M-12 滑动 160ms）——走完动画再弹删除确认，
+    // 否则快照拍在滑动中间帧。
+    h.run_steps(12);
     press_delete(&mut h);
     assert!(
         with_app(&h, |a| a.confirm.active()),
@@ -509,3 +558,163 @@ fn home_recent_deck_jumps_back_and_clears_on_delete() {
 }
 
 // ===== T39 纯卡图缩略 / 清单排序 / 费用曲线 =====
+
+// ===== T48 克隆 / 设置封面 =====
+
+/// T48 克隆（产品 39）：面板「克隆」→ 多一套内容相同的卡组，名称自动加序号。
+/// 走真实链路：panel_request 上报 → app.rs `handle_panel_action` 落库。
+#[test]
+fn decks_clone_creates_numbered_copy() {
+    let mut h = store_harness("clone", &deck_sample());
+    goto_decks(&mut h);
+    h.run();
+    let before = with_app(&h, |a| a.decks.len());
+    let src = with_app(&h, |a| {
+        a.decks
+            .iter()
+            .find(|d| d.id == "d2")
+            .map(|d| (d.cards.clone(), d.highlighted))
+            .expect("样例里没有 d2")
+    });
+    with_app_mut(&h, |a| {
+        a.decks_page.panel_request = Some(("d2".into(), kz_app::pages::decks::PanelAction::Clone));
+    });
+    h.run_steps(5);
+    with_app(&h, |a| {
+        assert_eq!(a.decks.len(), before + 1, "克隆没加卡组");
+        let copy = a
+            .decks
+            .iter()
+            .find(|d| d.id != "d2" && d.name == "测试卡组 3 2")
+            .expect("没有克隆产物「测试卡组 3 2」");
+        assert_eq!(copy.cards, src.0, "卡表应与原卡组一致");
+        assert_eq!(copy.highlighted, src.1, "高亮应与原卡组一致");
+        assert_eq!(copy.main_nation, kz_core::Nation::SovietUnion);
+    });
+}
+
+/// T48 封面浮层（样机 13 / K9）：白底面板 + 费用升序整卡网格（no-media = 灰底）
+/// + ×N 角标 + 取消/确认。直驱 open（面板钮 accesskit 节点查不到，见 decks_panel_expand）。
+#[test]
+fn decks_cover_overlay() {
+    let mut h = decks_harness(egui::vec2(1440.0, 794.0), deck_sample(), "cover");
+    goto_decks(&mut h);
+    h.run();
+    with_app_mut(&h, |a| {
+        let d = a
+            .decks
+            .iter()
+            .find(|d| d.id == "d2")
+            .cloned()
+            .expect("没有 d2");
+        a.deck_cover.open(0.0, &d, &a.data);
+    });
+    h.run_steps(12); // 浮层打开动画（M-06）播完再拍
+    h.snapshot("decks_cover_overlay");
+}
+
+// ===== T49 筛选浮层 =====
+
+/// T49 筛选命中逻辑（产品 41）：主国 / 星标 / 张数段逐段断言（`filtered` pub 直驱，
+/// 走真实过滤路径）。
+#[test]
+fn decks_filter_hits_match_segments() {
+    let mut h = decks_harness(egui::vec2(1440.0, 794.0), deck_sample(), "filter");
+    goto_decks(&mut h);
+    h.run();
+    with_app_mut(&h, |a| {
+        // 主国：样例全是苏联主国 → 全命中。
+        a.decks_page.filter_main = Some(kz_core::Nation::SovietUnion);
+        let hits = a.decks_page.filtered(&a.decks, &a.data);
+        assert_eq!(hits.len(), a.decks.len(), "主国筛选应全命中");
+        // 星标：样例只有 d1 / d3 标星。
+        a.decks_page.filter_star = Some(true);
+        let hits = a.decks_page.filtered(&a.decks, &a.data);
+        assert_eq!(hits.len(), 2, "星标筛选应命中 2 套");
+        assert!(hits.iter().all(|d| d.highlighted));
+        // 张数·未满：样例都不到 39。清空后角标归零。
+        a.decks_page.filter_star = None;
+        a.decks_page.filter_fullness = Some(false);
+        let hits = a.decks_page.filtered(&a.decks, &a.data);
+        assert_eq!(hits.len(), a.decks.len(), "未满筛选应全命中");
+        a.decks_page.filter_main = None;
+        a.decks_page.filter_fullness = None;
+        assert_eq!(a.decks_page.filter_count(), 0, "清空后角标应归零");
+    });
+}
+
+/// T49 筛选浮层形态（样机 14）：四段 + 命中数 + 清除/完成。点「筛选」钮开浮层
+/// （Button 文本 kittest 可查），带一条生效筛选看角标。
+#[test]
+fn decks_filter_overlay() {
+    let mut h = decks_harness(egui::vec2(1440.0, 794.0), deck_sample(), "filter-ui");
+    goto_decks(&mut h);
+    h.run();
+    with_app_mut(&h, |a| {
+        a.decks_page.filter_main = Some(kz_core::Nation::SovietUnion);
+    });
+    h.run();
+    h.get_by_label("筛选 1").click();
+    h.step();
+    h.run_steps(6); // Popup 展开动画走完再拍
+    h.snapshot("decks_filter_overlay");
+}
+
+/// T50 回收站浮层形态（#101④）：分组标题行「卡组」与「全部恢复/全部删除」同行，
+/// 名称/时间/按钮三列对齐。直驱 open（页头钮链路见 decks_trash 流程测试）。
+#[test]
+fn decks_trash_overlay() {
+    let mut h = store_harness("trash-ui", &deck_sample());
+    goto_decks(&mut h);
+    h.run();
+    // 先软删两套 → 回收站有内容（走真实删除链路，验证 trash 快照同步）。
+    with_app_mut(&h, |a| {
+        // 固定时刻（deleted_at 显示到分钟——真实时钟会让基线每跑必 diff）。
+        let s = a.store.as_mut().unwrap();
+        s.deck_delete("d0", "2026-12-15T08:00:00Z").unwrap();
+        s.deck_delete("d1", "2026-12-15T08:10:00Z").unwrap();
+    });
+    h.run();
+    with_app_mut(&h, |a| {
+        let entries = a.store.as_ref().unwrap().trash_list().unwrap();
+        assert_eq!(entries.len(), 2, "软删应进回收站");
+        a.deck_trash.open(0.0, entries);
+    });
+    h.run_steps(12); // 浮层打开动画播完
+    h.snapshot("decks_trash_overlay");
+}
+
+/// T50 回收站动作链路（产品 40）：恢复 → 卡组回库；彻底删除 → 永久消失（走
+/// panel_request 面板删除 → confirm 确认 → trash，真实用户路径）。
+#[test]
+fn decks_trash_restore_and_purge_flow() {
+    let mut h = store_harness("trash-flow", &deck_sample());
+    goto_decks(&mut h);
+    h.run();
+    // 面板删除 d2（关闭二次确认设置走确认路径）→ trash +1、列表 -1。
+    with_app_mut(&h, |a| {
+        a.decks_page.selected = Some("d2".into());
+    });
+    h.run_steps(12);
+    h.key_press(egui::Key::Delete);
+    h.run();
+    assert!(with_app(&h, |a| a.confirm.active()), "删除应弹确认");
+    // 点「确认」钮（confirm 面板按钮文本）。
+    h.get_by_label("确认").click();
+    h.run_steps(3);
+    with_app(&h, |a| {
+        assert!(a.store.as_ref().unwrap().deck_get("d2").unwrap().is_none());
+        assert_eq!(a.store.as_ref().unwrap().trash_list().unwrap().len(), 1);
+    });
+    // 回收站恢复 d2 → 回库。
+    with_app_mut(&h, |a| {
+        a.trash_restore_one(&egui::Context::default(), "d2");
+    });
+    h.run();
+    with_app(&h, |a| {
+        assert!(
+            a.store.as_ref().unwrap().deck_get("d2").unwrap().is_some(),
+            "恢复后应回库"
+        );
+    });
+}

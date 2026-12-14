@@ -10,4 +10,4 @@ pub mod decks;
 pub mod settings;
 
 pub use db::{now_iso, open_user_db, Error, OpenReport, Result, Store};
-pub use decks::new_deck_id;
+pub use decks::{new_deck_id, TrashEntry};

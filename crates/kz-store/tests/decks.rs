@@ -220,3 +220,54 @@ fn migrate_deck_classification_persists_and_idempotent() {
 
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// T50 回收站全链路：软删 → trash 有快照 → 恢复回活 → 再删 → 彻底删除 → 行消失；
+/// 全部恢复 / 全部删除（#101④）计数正确。
+#[test]
+fn deck_trash_flow_restore_and_purge() {
+    let dir = temp_dir("trash");
+    let mut s = Store::open(&dir.join("trash.db")).expect("打开临时库");
+    let now = kz_store::now_iso();
+    for i in 0..3 {
+        let mut d = deck(
+            &format!("d{i}"),
+            &format!("苏联卡组 {}", i + 1),
+            "2026-12-15T00:00:00Z",
+        );
+        d.id = format!("d{i}");
+        s.deck_insert(&d).expect("插入样例");
+    }
+    // 软删两套 → 列表剩 1，trash 有 2。
+    s.deck_delete("d0", &now).expect("软删 d0");
+    s.deck_delete("d1", &now).expect("软删 d1");
+    assert_eq!(s.deck_list().expect("列表").len(), 1);
+    let trash = s.trash_list().expect("trash 列表");
+    assert_eq!(trash.len(), 2, "软删应进回收站");
+    assert!(trash
+        .iter()
+        .any(|e| e.id == "d0" && e.name.contains("苏联")));
+
+    // 恢复 d0 → 回到列表、trash 剩 1；恢复后的卡表与原样一致。
+    s.trash_restore("d0").expect("恢复 d0");
+    assert_eq!(s.trash_list().expect("列表").len(), 1);
+    let d0 = s.deck_get("d0").expect("查询").expect("d0 应回活");
+    assert_eq!(d0.id, "d0");
+
+    // 再删 d0 → 彻底删除 → decks 无行、trash 无行。
+    s.deck_delete("d0", &now).expect("再删 d0");
+    s.trash_purge("d0").expect("彻底删除 d0");
+    assert_eq!(s.deck_get("d0").expect("查询"), None);
+    assert!(s.trash_list().expect("列表").iter().all(|e| e.id != "d0"));
+
+    // 全部恢复（剩 d1 在 trash）→ 2 套回活；全部删除（先删两套）→ 清空。
+    let n = s.trash_restore_all().expect("全部恢复");
+    assert_eq!(n, 1);
+    // d0 已被彻底删除，恢复后 = d1 + d2。
+    assert_eq!(s.deck_list().expect("列表").len(), 2);
+    s.deck_delete("d1", &now).expect("删 d1");
+    s.deck_delete("d2", &now).expect("删 d2");
+    let n = s.trash_purge_all().expect("全部彻底删除");
+    assert_eq!(n, 2);
+    assert!(s.trash_list().expect("列表").is_empty());
+    assert!(s.deck_list().expect("列表").is_empty());
+}

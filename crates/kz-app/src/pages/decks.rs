@@ -17,8 +17,9 @@
 //! 全局跑 app.rs:424；零重绘语义 = 稳定态不再请求）——快捷照固化首态（图标占位），实机
 //! 一两帧后到位。
 
-use crate::widgets::pixel;
-use egui::{Align2, Color32, FontId, Id, Pos2, Rect, Stroke, Vec2};
+use crate::widgets::{self, pixel};
+use egui::{Align2, Color32, FontId, Id, Pos2, Rect, RichText, Stroke, Vec2};
+use std::collections::{BTreeMap, BTreeSet};
 
 use kz_core::deck::{is_soviet_flag_egg, nation_line, DECK_CAP_TOTAL};
 use kz_core::{deck_cover_pick, Deck, Nation, OfficialData};
@@ -82,14 +83,26 @@ pub struct DecksPage {
     pub panel_request: Option<(String, PanelAction)>,
     /// 页头「粘贴导入」点击上报（T47）：剪贴板直读多码批量建组，无浮层。
     pub paste_import_request: bool,
+    /// 页头「回收站」点击上报（T50）：app.rs 拉条目开浮层。
+    pub trash_request: bool,
     /// 视图切换（T47 / 草图 G3）：false = 网格（默认），true = 密集多列列表。
     pub view_list: bool,
+    /// 筛选浮层开合（T49 修订：手动 Area 自持——Popup toggle 被页面重绘重置，
+    /// 点面板内按键面板消失，2026-12-16 反馈）。
+    pub filter_open: bool,
     /// 面板展开动画起点（M-12 滑动：面板从被点卡下方滑出，clip 高 0→178）。
     panel_opened_at: Option<f64>,
     /// 筛选主国（T49 面板接线；Some = 已筛选）。
     pub filter_main: Option<Nation>,
     /// 筛选盟国（Some = 已筛选）。
     pub filter_ally: Option<Nation>,
+    /// 筛选·现役状态（T49 / 产品 41）：Some(true) = 含预备卡 / Some(false) = 含现役卡
+    /// （旧库 decks.py 口径 = 卡表内 any 卡属该池）。
+    pub filter_pool: Option<bool>,
+    /// 筛选·张数（T49）：Some(true) = 已满（39）/ Some(false) = 未满。
+    pub filter_fullness: Option<bool>,
+    /// 筛选·星标（T49）：Some(true) = 已标星。
+    pub filter_star: Option<bool>,
     /// 星标切换请求（T29）：(卡组 id, 新状态)——app.rs 写库 + 重排缓存。
     pub highlight_request: Option<(String, bool)>,
     /// 重排淡入起点（T29 / M-11：星标切换触发网格整片淡入一次）。
@@ -119,40 +132,88 @@ impl DecksPage {
         self.egg_tex.as_ref()
     }
 
+    /// T47 步骤 4（产品 98）：搜索落地自动展开操作面板——selected 与 M-12 起点一并
+    /// 置上，与点卡展开同一条动画口径（外部入口；页内点卡的 toggle 逻辑不受影响）。
+    pub fn open_panel(&mut self, id: &str, at: f64) {
+        self.selected = Some(id.to_owned());
+        self.panel_opened_at = Some(at);
+    }
+
+    /// T49 筛选命中（产品 41）：主/盟国精确匹配；现役状态 = 卡表内 any 卡属该池
+    /// （旧库 decks.py 口径）；张数 = 已满（39）/ 未满；星标 = highlighted。
+    pub fn filtered<'a>(&self, decks: &'a [Deck], data: &OfficialData) -> Vec<&'a Deck> {
+        decks
+            .iter()
+            .filter(|d| {
+                self.filter_main.is_none_or(|n| d.main_nation == n)
+                    && self.filter_ally.is_none_or(|n| d.ally_nation == n)
+                    && self.filter_pool.is_none_or(|reserve| {
+                        d.cards.keys().any(|c| {
+                            data.card(c)
+                                .is_some_and(|card| (card.pool == "预备") == reserve)
+                        })
+                    })
+                    && self
+                        .filter_fullness
+                        .is_none_or(|full| (d.total_count() >= DECK_CAP_TOTAL) == full)
+                    && self.filter_star.is_none_or(|star| d.highlighted == star)
+            })
+            .collect()
+    }
+
+    /// 筛选生效条件数（角标）：主国 + 盟国各算一条，其余三段各算一条（样机 14「筛选 3」）。
+    pub fn filter_count(&self) -> usize {
+        usize::from(self.filter_main.is_some())
+            + usize::from(self.filter_ally.is_some())
+            + usize::from(self.filter_pool.is_some())
+            + usize::from(self.filter_fullness.is_some())
+            + usize::from(self.filter_star.is_some())
+    }
+
+    /// 筛选浮层里的分段钮（「全部」+ 各选项；选中黑底白字）——样机 14 形态。
+    /// 返回 Some(新值) = 用户点了某钮（点「全部」回 None）。
+    fn seg(
+        ui: &mut egui::Ui,
+        items: &[(&str, Option<bool>)],
+        on: Option<bool>,
+    ) -> Option<Option<bool>> {
+        let mut out = None;
+        ui.spacing_mut().item_spacing = egui::Vec2::new(6.0, 0.0);
+        let btn = |ui: &mut egui::Ui, label: &str, sel: bool| {
+            ui.add(
+                egui::Button::new(
+                    egui::RichText::new(label)
+                        .font(FontId::proportional(11.0))
+                        .color(if sel { style::ON_INK } else { style::INK }),
+                )
+                .fill(if sel { style::INK } else { style::BG })
+                .stroke(Stroke::new(1.0, if sel { style::INK } else { style::HAIR }))
+                .corner_radius(0.0),
+            )
+        };
+        if btn(ui, "全部", on.is_none()).clicked() {
+            out = Some(None);
+        }
+        for (label, v) in items {
+            if btn(ui, label, on == *v).clicked() {
+                out = Some(*v);
+            }
+        }
+        out
+    }
+
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
         decks: &[Deck],
         data: &OfficialData,
+        icon_dir: &std::path::Path,
         media: &mut kz_media::CardMedia,
         last_edited: Option<&Deck>,
     ) {
-        // 页头（K1：标题 + 提示 + 计数；「筛选」按钮随 T49 筛选面板一起上）。
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            ui.add_space(24.0);
-            ui.label(
-                egui::RichText::new("卡组库")
-                    .font(FontId::proportional(20.0))
-                    .strong(),
-            );
-            ui.add_space(12.0);
-            ui.label(
-                egui::RichText::new("点击卡组查看操作")
-                    .font(FontId::proportional(12.0))
-                    .color(style::DIM),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(24.0);
-                ui.label(
-                    egui::RichText::new(format!("{} / {} 套", decks.len(), decks.len()))
-                        .font(FontId::proportional(12.0))
-                        .color(style::DIM),
-                );
-            });
-        });
-        ui.add_space(8.0);
-
+        // T49 筛选（产品 41）：页内遮蔽命中列表——网格 / 列表 / 计数 / 面板全走命中序。
+        let total = decks.len();
+        let decks: Vec<&Deck> = self.filtered(decks, data);
         // 列数自适应 + 留白线性适配（需求方 2026-12-12）：全屏 = 10 列贴留白禁止线
         // （#69②，留白 = 全宽/12 ≈ 1 列卡宽）；窗口缩小 → 留白按全宽/12 线性收窄 +
         // 降列保单卡 ≥ MIN_TILE_W（文本可读）。
@@ -164,18 +225,223 @@ impl DecksPage {
         let tile_h = tile_w * ART_RATIO;
         let row_h = tile_h + GAP;
 
-        // 页头操作行（T47 / 草图 v3）：筛选(T49)、粘贴导入、回收站(T50)、zip(T51)——
-        // 未接通的置灰占位（形态一次成型，按批次接通）；右侧视图切换 ⊞/≡。
-        ui.add_space(8.0);
+        // 页头一行（2026-12-16 需求方反馈）：标题 + 操作钮一排；右侧 = 计数 + 视图 toggle
+        // （单钮：网格态白底黑线、列表态黑底白线）。
         ui.horizontal(|ui| {
-            ui.add_space(margin);
+            ui.add_space(24.0);
+            ui.label(
+                egui::RichText::new("卡组库")
+                    .font(FontId::proportional(20.0))
+                    .strong(),
+            );
+            ui.add_space(12.0);
             let txt = |s: &str| egui::RichText::new(s).font(FontId::proportional(11.0));
-            ui.add(
-                egui::Button::new(txt("筛选").color(style::MUTED2))
+            // 筛选（T49 / 产品 41 / 样机 14）：钮带生效条件数角标；浮层四段实时过滤，
+            // 点外自动关（egui Popup toggle）。
+            let n = self.filter_count();
+            let f_label = if n > 0 {
+                format!("筛选 {n}")
+            } else {
+                "筛选".to_owned()
+            };
+            let f_resp = ui.add(
+                egui::Button::new(txt(&f_label).color(style::INK))
                     .fill(style::BG)
                     .stroke(Stroke::new(1.0, style::HAIR))
                     .corner_radius(0.0),
             );
+            if f_resp.clicked() {
+                self.filter_open = !self.filter_open;
+            }
+            if self.filter_open {
+                // 手动 Area 浮层（2026-12-16 反馈：Popup toggle 状态被页面重绘重置，
+                // 点面板内按键面板就消失）——开合自持 `filter_open`，点面板外 / Esc 关。
+                let mut panel_hover = false;
+                egui::Area::new(Id::unique("decks_filter_panel"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(f_resp.rect.left_bottom() + Vec2::new(0.0, 4.0))
+                    .show(ui, |ui| {
+                        egui::Frame::new()
+                            .fill(style::BG)
+                            .stroke(Stroke::new(1.0, style::INK))
+                            .inner_margin(12.0)
+                            .show(ui, |ui| {
+                                ui.set_min_width(330.0);
+                                // ── 国家：上行 = 主国候选，下行 = 盟国候选（主国未选
+                                // 灰置——deck_new M-10 同款灰置方式，需求方 2026-12-16
+                                // 指定）；格高 = 卡牌比例（格宽 × 585/416）──
+                                ui.label(
+                                    RichText::new("国家")
+                                        .font(FontId::proportional(12.0))
+                                        .strong(),
+                                );
+                                let locked = self.filter_main.is_none();
+                                let nation_rows = vec![
+                                    widgets::nation_grid::NationRow {
+                                        nations: crate::pages::deck_new::MAJORS.to_vec(),
+                                        wide: false,
+                                        locked: false,
+                                    },
+                                    widgets::nation_grid::NationRow {
+                                        nations: crate::pages::deck_new::MINORS.to_vec(),
+                                        wide: false,
+                                        locked,
+                                    },
+                                ];
+                                let cell_w =
+                                    widgets::nation_grid::cell_width(ui.available_width(), 5);
+                                let cell_h = cell_w * ART_RATIO;
+                                let mut selected = BTreeSet::new();
+                                if let Some(m) = self.filter_main {
+                                    selected.insert(m);
+                                }
+                                if let Some(a) = self.filter_ally {
+                                    selected.insert(a);
+                                }
+                                let count = |_: Nation| 0usize;
+                                // 角标先物化（NationGrid 借引用期间 on_toggle 回调要可变
+                                // 借 self——闭包活借会双借报错）。
+                                let mut tags: BTreeMap<Nation, &'static str> = BTreeMap::new();
+                                if let Some(m) = self.filter_main {
+                                    tags.insert(m, "主国");
+                                }
+                                if let Some(a) = self.filter_ally {
+                                    tags.insert(a, "盟国");
+                                }
+                                let tag = |n: Nation| tags.get(&n).copied();
+                                let hit = decks.len();
+                                let ctx = ui.ctx().clone();
+                                widgets::nation_grid::NationGrid {
+                                    rows: nation_rows,
+                                    selected: &selected,
+                                    count: &count,
+                                    tag: &tag,
+                                    cell_h,
+                                    show_count: false,
+                                }
+                                .show(
+                                    ui,
+                                    media,
+                                    icon_dir,
+                                    &mut |n| {
+                                        // 上行 toggle 主国（清主国连带清盟国）；下行盟国
+                                        // toggle（主国已选才解锁，locked 已拦）。
+                                        if crate::pages::deck_new::MAJORS.contains(&n) {
+                                            if self.filter_main == Some(n) {
+                                                self.filter_main = None;
+                                                self.filter_ally = None;
+                                            } else {
+                                                self.filter_main = Some(n);
+                                            }
+                                        } else if self.filter_ally == Some(n) {
+                                            self.filter_ally = None;
+                                        } else if self.filter_main.is_some() {
+                                            self.filter_ally = Some(n);
+                                        }
+                                        self.reorder_at = Some(ctx.time());
+                                    },
+                                );
+                                ui.add_space(4.0);
+                                // ── 现役状态（旧库口径：卡表内 any 卡属该池）──
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new("现役状态")
+                                            .font(FontId::proportional(12.0))
+                                            .strong(),
+                                    );
+                                });
+                                ui.horizontal(|ui| {
+                                    if let Some(v) = Self::seg(
+                                        ui,
+                                        &[("现役", Some(false)), ("预备", Some(true))],
+                                        self.filter_pool,
+                                    ) {
+                                        self.filter_pool = v;
+                                        self.reorder_at = Some(ui.ctx().time());
+                                    }
+                                });
+                                ui.add_space(4.0);
+                                // ── 张数 ──
+                                ui.label(
+                                    RichText::new("张数")
+                                        .font(FontId::proportional(12.0))
+                                        .strong(),
+                                );
+                                ui.horizontal(|ui| {
+                                    if let Some(v) = Self::seg(
+                                        ui,
+                                        &[("已满", Some(true)), ("未满", Some(false))],
+                                        self.filter_fullness,
+                                    ) {
+                                        self.filter_fullness = v;
+                                        self.reorder_at = Some(ui.ctx().time());
+                                    }
+                                });
+                                ui.add_space(4.0);
+                                // ── 星标 ──
+                                ui.label(
+                                    RichText::new("星标")
+                                        .font(FontId::proportional(12.0))
+                                        .strong(),
+                                );
+                                ui.horizontal(|ui| {
+                                    if let Some(v) =
+                                        Self::seg(ui, &[("已标星", Some(true))], self.filter_star)
+                                    {
+                                        self.filter_star = v;
+                                        self.reorder_at = Some(ui.ctx().time());
+                                    }
+                                });
+                                ui.add_space(8.0);
+                                // ── 底部：命中数 + 清除 | 完成 ──
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(format!("{hit} / {total} 套"))
+                                            .font(FontId::proportional(11.0))
+                                            .color(style::DIM),
+                                    );
+                                    if ui
+                                        .add(
+                                            egui::Button::new(txt("清除").color(style::MUTED))
+                                                .frame(false),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.filter_main = None;
+                                        self.filter_ally = None;
+                                        self.filter_pool = None;
+                                        self.filter_fullness = None;
+                                        self.filter_star = None;
+                                        self.reorder_at = Some(ui.ctx().time());
+                                    }
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(
+                                                        txt("完成").color(style::ON_INK),
+                                                    )
+                                                    .fill(style::INK)
+                                                    .corner_radius(0.0),
+                                                )
+                                                .clicked()
+                                            {
+                                                self.filter_open = false;
+                                            }
+                                        },
+                                    );
+                                });
+                                panel_hover = ui.rect_contains_pointer(ui.min_rect());
+                            });
+                    });
+                // 点面板外 / Esc 关（面板内点击不算外——含面板按钮自身）。
+                let any_click = ui.input(|i| i.pointer.any_click());
+                let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                if esc || (any_click && !panel_hover && !f_resp.hovered()) {
+                    self.filter_open = false;
+                }
+            }
             if ui
                 .add(
                     egui::Button::new(txt("粘贴导入").color(style::ON_INK))
@@ -186,7 +452,18 @@ impl DecksPage {
             {
                 self.paste_import_request = true;
             }
-            for label in ["回收站", "导入 zip", "导出 zip"] {
+            if ui
+                .add(
+                    egui::Button::new(txt("回收站").color(style::INK))
+                        .fill(style::BG)
+                        .stroke(Stroke::new(1.0, style::HAIR))
+                        .corner_radius(0.0),
+                )
+                .clicked()
+            {
+                self.trash_request = true;
+            }
+            for label in ["导入 zip", "导出 zip"] {
                 ui.add(
                     egui::Button::new(txt(label).color(style::MUTED2))
                         .fill(style::BG)
@@ -194,28 +471,21 @@ impl DecksPage {
                         .corner_radius(0.0),
                 );
             }
-            // 视图切换（T47 G3）：网格 ⊞ / 列表 ≡，选中态黑底白字。
+            // 视图切换单钮（2026-12-16 需求方反馈：两钮合一）——恒 ≡ 三横线自绘
+            // （T08 子集无 U+2261，epaint 缺字 panic，坑 #73）：网格态白底黑线（点了
+            // 去列表）、列表态黑底白线（点了回网格）；计数在钮左侧（「靠前」）。
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(12.0);
-                let sw = |ui: &mut egui::Ui, label: &str, on: bool| {
-                    ui.add(
-                        egui::Button::new(txt(label).color(if on {
-                            style::ON_INK
-                        } else {
-                            style::INK
-                        }))
-                        .fill(if on { style::INK } else { style::BG })
-                        .stroke(Stroke::new(1.0, if on { style::INK } else { style::HAIR }))
-                        .corner_radius(0.0),
-                    )
-                    .clicked()
-                };
-                if sw(ui, "≡", self.view_list) {
-                    self.view_list = true;
+                ui.add_space(24.0);
+                if view_toggle(ui, self.view_list) {
+                    self.view_list = !self.view_list;
+                    self.reorder_at = Some(ui.ctx().time());
                 }
-                if sw(ui, "⊞", !self.view_list) {
-                    self.view_list = false;
-                }
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new(format!("{} / {} 套", decks.len(), total))
+                        .font(FontId::proportional(12.0))
+                        .color(style::DIM),
+                );
             });
         });
 
@@ -291,14 +561,24 @@ impl DecksPage {
         } else if self.view_list {
             // 密集多列列表（T47 / 草图 G3）：条目 = 序号 / 主国 / 盟国 / 名称，行高 28。
             let item_h = 28.0;
-            let total_cells = decks.len() + 2;
-            let total_rows = total_cells.div_ceil(list_cols);
             let selected_cell = self
                 .selected
                 .as_deref()
                 .and_then(|id| decks.iter().position(|d| d.id == id))
                 .map(|p| p + 2);
-            let panel_cell = selected_cell.map(|c| c + list_cols);
+            // 面板占位同网格口径：正下方一格，末行溢出 → 追加到列表末尾一格。
+            let deck_last_cell = decks.len() + 2;
+            let panel_cell = selected_cell.map(|c| {
+                let below = c + list_cols;
+                if below < deck_last_cell {
+                    below
+                } else {
+                    deck_last_cell
+                }
+            });
+            let total_cells =
+                deck_last_cell + usize::from(panel_cell.is_some_and(|c| c == deck_last_cell));
+            let total_rows = total_cells.div_ceil(list_cols);
             let reorder_t = self.reorder_at.map(|t0| {
                 let e = (ui.ctx().time() - t0) as f32;
                 if e < 0.20 {
@@ -328,7 +608,7 @@ impl DecksPage {
                                     egui::Sense::click(),
                                 );
                                 if Some(cell) == panel_cell {
-                                    paint_action_panel(ui, rect, &resp, self, decks, data);
+                                    paint_action_panel(ui, rect, &resp, self, &decks, data);
                                 } else {
                                     if resp.clicked() {
                                         let want = (cell >= 2).then(|| decks[cell - 2].id.clone());
@@ -344,7 +624,7 @@ impl DecksPage {
                                     if Some(cell) == selected_cell {
                                         paint_state_border(ui, rect, &resp, true, false);
                                     }
-                                    paint_list_item(ui, rect, &resp, cell, decks, data);
+                                    paint_list_item(ui, rect, &resp, cell, &decks, data);
                                     veil_over(
                                         ui,
                                         rect,
@@ -364,15 +644,26 @@ impl DecksPage {
             let viewport_h = (ROWS * tile_h + ROWS * GAP + PEEK * tile_h)
                 .min(ui.available_height())
                 .max(row_h);
-            let total_cells = decks.len() + 2; // 新建卡 idx0 + 继续编辑 idx1（#84）
-            let total_rows = total_cells.div_ceil(cols);
             // T47 三层：面板(顶) > 置灰(中) > 卡组(底)。面板 = 被点卡正下方一格占位。
             let selected_cell = self
                 .selected
                 .as_deref()
                 .and_then(|id| decks.iter().position(|d| d.id == id))
                 .map(|p| p + 2);
-            let panel_cell = selected_cell.map(|c| c + cols);
+            // 面板 = 被点卡正下方一格占位（#101）；最后一行没有下一格 → 追加到网格
+            // 末尾一格（total_cells 相应 +1，行数多一行），面板不消失。
+            let deck_last_cell = decks.len() + 2; // 新建卡 idx0 + 继续编辑 idx1（#84）
+            let panel_cell = selected_cell.map(|c| {
+                let below = c + cols;
+                if below < deck_last_cell {
+                    below
+                } else {
+                    deck_last_cell
+                }
+            });
+            let total_cells =
+                deck_last_cell + usize::from(panel_cell.is_some_and(|c| c == deck_last_cell));
+            let total_rows = total_cells.div_ceil(cols);
 
             // located → 滚动到目标卡组所在行（product-spec 98 跳转定位，用后不清——
             // 描边保留至点击别处，同 cards.rs 口径）。
@@ -451,14 +742,14 @@ impl DecksPage {
                                 }
                                 i => {
                                     if Some(cell) == panel_cell {
-                                        paint_action_panel(ui, rect, &resp, self, decks, data);
+                                        paint_action_panel(ui, rect, &resp, self, &decks, data);
                                     } else {
                                         let di = i - 2;
                                         paint_deck_card(
                                             ui,
                                             rect,
                                             &resp,
-                                            &decks[di],
+                                            decks[di],
                                             di,
                                             data,
                                             &icon_dir,
@@ -568,6 +859,10 @@ fn paint_deck_card(
     egg_tex: Option<&egui::TextureHandle>,
 ) {
     let painter = ui.painter();
+    // 卡格四边落物理像素网格（坑 #47 口径）：tile_h = tile_w × 1.406 常是小数——
+    // 封面区与黑栏的接缝落在两行物理像素之间，1px 缝摊两行各六成；蒙白置灰后
+    // 背景变亮缝更扎眼（2026-12-16 需求方实机反馈「图与底栏没对齐」）。
+    let rect = pixel::snap_rect(rect, ui.ctx().pixels_per_point());
     // 封面：显式封面 > 主国卡池循环取（product-spec 42，deck_cover_pick 纯函数）。
     let cover_id = deck.cover_card_id.clone().or_else(|| {
         // 池 = 主国**可构筑**卡（决策 #33：老兵 / 衍生物不可构筑——漏滤会抽到
@@ -786,6 +1081,37 @@ fn paint_new_card(ui: &mut egui::Ui, rect: Rect, resp: &egui::Response, subtitle
     resp.clicked()
 }
 
+/// 视图切换单钮（2026-12-16 反馈）：恒三横线；列表态黑底白线（激活）、网格态白底黑线。
+/// painter 自绘——字体子集（T08）无 U+2261，epaint 缺字 panic（坑 #73）；
+/// 方案 A 直角语言同源，零字体依赖。
+fn view_toggle(ui: &mut egui::Ui, list: bool) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(24.0, 20.0), egui::Sense::click());
+    let p = ui.painter();
+    p.rect_filled(rect, 0.0, if list { style::INK } else { style::BG });
+    pixel::stroke_rect(
+        p,
+        rect,
+        Stroke::new(1.0, if list { style::INK } else { style::HAIR }),
+        egui::StrokeKind::Inside,
+    );
+    let ink = if list { style::ON_INK } else { style::INK };
+    let c = rect.center();
+    let arm = Stroke::new(1.0, ink);
+    // 恒三横线（≡）——单钮表意「列表开关」。
+    for dy in [-4.0, 0.0, 4.0] {
+        pixel::line(
+            p,
+            [
+                Pos2::new(c.x - 6.0, c.y + dy),
+                Pos2::new(c.x + 6.0, c.y + dy),
+            ],
+            arm,
+        );
+    }
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, "切换视图"));
+    resp.clicked()
+}
+
 /// 「上次编辑 / 继续编辑」虚线卡（决策 #84 + #87，恒第一行第二列）：版式对标新建卡——
 /// 灰主国图标占「+」位（cy−16）、标题与「新建卡组」同排（cy+10）、小字与「主国+盟国」同排
 /// （cy+28）。有上次编辑 = 标题「上次编辑」+ 卡组名；无 = 「继续编辑」+「暂无上次编辑」置灰。
@@ -972,7 +1298,7 @@ fn paint_action_panel(
     rect: Rect,
     resp: &egui::Response,
     page: &mut DecksPage,
-    decks: &[Deck],
+    decks: &[&Deck],
     data: &OfficialData,
 ) {
     let Some(deck_id) = page.selected.clone() else {
@@ -1005,16 +1331,8 @@ fn paint_action_panel(
         (Some(PanelAction::Highlight), "高亮"),
         (Some(PanelAction::Delete), "删除"),
     ];
-    // 接通批次：克隆/封面 T48、分析 M8——置灰占位（形态一次成型）。
-    let enabled = |a: Option<PanelAction>| {
-        // 出图接线随下一批（kz-app 字体/卡图装配未建）——本轮置灰。
-        !matches!(
-            a,
-            None | Some(PanelAction::Clone)
-                | Some(PanelAction::Cover)
-                | Some(PanelAction::ExportImage)
-        )
-    };
+    // 接通批次：分析 M8——置灰占位（形态一次成型）；其余 7 钮已接（T47/T48）。
+    let enabled = |a: Option<PanelAction>| a.is_some();
     let (w, h) = (rect.width(), rect.height());
     for (gi, (action, label)) in ops.iter().enumerate() {
         let sub = Rect::from_min_size(
@@ -1086,7 +1404,7 @@ fn paint_list_item(
     rect: Rect,
     resp: &egui::Response,
     cell: usize,
-    decks: &[Deck],
+    decks: &[&Deck],
     data: &OfficialData,
 ) {
     let painter = ui.painter();
@@ -1100,9 +1418,10 @@ fn paint_list_item(
         [rect.left_bottom(), rect.right_bottom()],
         Stroke::new(1.0, style::HAIR),
     );
-    let Some(d) = decks.get(cell.saturating_sub(2)) else {
-        return;
-    };
+    if cell < 2 {
+        return; // cell 0/1 = 新建 / 继续编辑占位，不画条目（saturating_sub 会错拿 decks[0] 且 cell-1 溢出）
+    }
+    let d = &decks[cell - 2];
     // 数量类违规（官方卡组）：总张数超 39 / 盟国超 12 / 同名超上限。
     let bad_reason = if d.mode == kz_core::MODE_OFFICIAL {
         kz_core::deck::validate_deck(d, data).into_iter().find(|v| {

@@ -135,6 +135,21 @@ pub fn next_default_import_name(existing: &[String]) -> String {
     format!("{PREFIX}{}", max + 1)
 }
 
+/// T48 克隆默认名（产品 39「名称自动加序号」）：副本名 = 原名 + 「 N」（N 从 2 起
+/// 找空号）——原名恒为前缀不剥尾：「测试卡组 3」克隆 → 「测试卡组 3 2」，它的克隆
+/// → 「测试卡组 3 3」（副本编号，语义 = 「X 2」是 X 的第 2 个副本）。
+pub fn next_clone_name(existing: &[String], base: &str) -> String {
+    let base = base.trim_end();
+    let mut n = 2;
+    loop {
+        let cand = format!("{base} {n}");
+        if !existing.contains(&cand) {
+            return cand;
+        }
+        n += 1;
+    }
+}
+
 /// T47：把 (卡码, 张数) 逐张过 [`can_add`] 加进卡组，返回问题行（卡名 + 中文原因）。
 /// 违规处该码停止续加（与接口导入同一套把关——界面粘贴导入与 `decks/import` 共用）。
 pub fn import_cards_into(
@@ -707,6 +722,18 @@ mod tests {
         // 别国前缀与「卡组 」裸名不计入本前缀
         let mixed = vec!["美国卡组 9".to_string(), "我的卡组".to_string()];
         assert_eq!(next_default_name(&mixed, Nation::SovietUnion), "苏联卡组 1");
+    }
+
+    #[test]
+    fn clone_name_appends_copy_number() {
+        assert_eq!(next_clone_name(&[], "苏美卡组"), "苏美卡组 2");
+        let taken = vec!["苏美卡组 2".to_string()];
+        assert_eq!(next_clone_name(&taken, "苏美卡组"), "苏美卡组 3");
+        // 克隆的克隆：原名恒为前缀（「X 2」的副本编号继续 +1）。
+        assert_eq!(next_clone_name(&taken, "苏美卡组 2"), "苏美卡组 2 2");
+        // 默认名形态的原名不剥尾：「测试卡组 3」→「测试卡组 3 2」（不是「测试卡组 4」）。
+        let defaults: Vec<String> = (1..=4).map(|i| format!("测试卡组 {i}")).collect();
+        assert_eq!(next_clone_name(&defaults, "测试卡组 3"), "测试卡组 3 2");
     }
 
     #[test]

@@ -17,7 +17,7 @@ use rusqlite::{Connection, OptionalExtension};
 const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
 /// 最新 schema 版本。新增迁移：加 `v{n}` 函数、在 [`migrate`] 的 match 补分支、把此值 +1。
-const LATEST_VERSION: u32 = 1;
+const LATEST_VERSION: u32 = 2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -114,6 +114,7 @@ fn migrate(conn: &Connection) -> Result<()> {
         let tx = conn.unchecked_transaction()?;
         match next {
             1 => v1_create_core_tables(&tx)?,
+            2 => v2_create_trash(&tx)?,
             _ => unreachable!("迁移函数缺失：v{next}"),
         }
         tx.execute(
@@ -156,6 +157,22 @@ fn v1_create_core_tables(conn: &Connection) -> Result<()> {
             created_at       TEXT NOT NULL,
             updated_at       TEXT NOT NULL,
             deleted_at       TEXT
+        );",
+    )?;
+    Ok(())
+}
+
+/// v2：统一回收站表（T50）。软删时把条目快照（JSON）写进 trash；恢复 = 按类型写回
+/// 原表 + 删 trash 行；彻底删除 = 删 trash 行 + 原表行。`kind` 现只有 'deck'——
+/// 白板 / DIY 随 T61 / T81 接入（M7 / M9），不为本轮写死。
+fn v2_create_trash(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE trash (
+            id         TEXT PRIMARY KEY,
+            kind       TEXT NOT NULL,
+            name       TEXT NOT NULL,
+            payload    TEXT NOT NULL,
+            deleted_at TEXT NOT NULL
         );",
     )?;
     Ok(())

@@ -252,6 +252,8 @@ pub struct CardsPage {
     /// 「加入卡组」请求（T31）：App 层取走后打开加入浮层（卡组数据在 App，页面不自持）。
     pub requested_join: bool,
     pub requested_page: Option<Page>,
+    /// 「导出列表」点击上报（T47 / 产品 28）：App 层 rfd 选路径落 TSV（页面不自持文件 IO）。
+    pub export_list_request: bool,
     // ---- 可嵌入化（T35 编辑器复用整个浏览区；卡牌库全部保持默认值）----
     /// 候选宇宙锁：只出这些国家且可构筑；None = 全量。
     pub base_nations: Option<Vec<Nation>>,
@@ -345,6 +347,15 @@ impl CardsPage {
     pub fn hit_count(&mut self, data: &OfficialData, diy: &[DiyCard]) -> usize {
         let entries = self.entries(data, diy);
         self.hits_cached(&entries).len()
+    }
+
+    /// T47 / 产品 28：当前筛选命中（所见即所得序）→ TSV 文本 + 行数（toast 报数用）。
+    pub fn export_list(&mut self, data: &OfficialData, diy: &[DiyCard]) -> (String, usize) {
+        let entries = self.entries(data, diy);
+        let hits = self.hits_cached(&entries);
+        let picked: Vec<CardEntry<'_>> = hits.iter().map(|&i| entries[i]).collect();
+        let n = picked.len();
+        (kz_core::export::cards_list_tsv(&picked), n)
     }
 
     /// 模式切换（T95 测试驱动入口）：直赋值不记 content_switched_at——语义 =
@@ -708,27 +719,45 @@ impl CardsPage {
 
         let hits = self.hits_cached(entries);
 
-        // chips 行
+        // chips 行 + 「导出列表」（T47 / 产品 28：恒可用 = 旧版语义——导出对象 =
+        // 当前筛选结果，无筛选即全量；旧版 B 方案按钮在页头副条，方案 A 无副条，
+        // 落 chips 行尾，位置收尾时报告需求方）。编辑器嵌入态（hide_detail）不画
+        // ——导出是卡牌库功能，编辑器布局也不该多一行。
         let chips = self.active_chips();
-        if !chips.is_empty() {
+        if !chips.is_empty() || !self.hide_detail {
             ui.horizontal_wrapped(|ui| {
                 for (dim, label, value) in &chips {
                     if chip(ui, label).clicked() {
                         self.filter.remove_value(*dim, value);
                     }
                 }
-                if ui
-                    .add(
-                        egui::Button::new(
-                            egui::RichText::new("清空全部")
-                                .color(style::MUTED)
-                                .font(style::label()),
+                if !chips.is_empty()
+                    && ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("清空全部")
+                                    .color(style::MUTED)
+                                    .font(style::label()),
+                            )
+                            .frame(false),
                         )
-                        .frame(false),
-                    )
-                    .clicked()
+                        .clicked()
                 {
                     self.filter.clear();
+                }
+                if !self.hide_detail
+                    && ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("导出列表")
+                                    .color(style::MUTED)
+                                    .font(style::label()),
+                            )
+                            .frame(false),
+                        )
+                        .clicked()
+                {
+                    self.export_list_request = true;
                 }
             });
             ui.add_space(2.0);

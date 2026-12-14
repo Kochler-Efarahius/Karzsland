@@ -426,6 +426,23 @@ fn deck_edit_invalid_rows_grey_but_removable() {
     let mut h = store_harness("t36-bad", std::slice::from_ref(&deck));
     goto_deck_edit(&mut h, "t36bad");
     h.run();
+    // 坑 #35 同款（deck_edit_nation_group 口径）：store_harness 落点 = 首页，icon
+    // worker 队列被首页大图占着，左栏主/盟国家格图标要显式轮询等落地再拍——
+    // 否则基线记成虚线空框，队列时序一变就误报。
+    let mut landed = false;
+    for _ in 0..120 {
+        h.run_steps(1);
+        std::thread::sleep(std::time::Duration::from_millis(12));
+        if with_app(&h, |a| {
+            a.media.icon_loaded("sov_k") && a.media.icon_loaded("usa_k")
+        }) {
+            landed = true;
+            break;
+        }
+    }
+    assert!(landed, "主/盟国家格图标没落地（快照会是虚线空框）");
+    h.run_steps(2); // poll 帧末收割纹理 → 再走帧把它画进输出（nation_group 同口径）
+    h.run_steps(1);
     h.snapshot("deck_edit_invalid");
     h.get_by_label(&format!("减少 {}", gold.name)).click();
     h.run();

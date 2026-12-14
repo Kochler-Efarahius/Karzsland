@@ -46,6 +46,9 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 # raw-window-handle 取自身 HWND。release 依赖图零新增。
 image = { version = "0.25", optional = true }
 raw-window-handle = { version = "0.6", optional = true }
+# T47 出图 / 导出列表保存对话框（M5 T40 选型拍板「rfd +2KB 延到 T47」，2026-12-15
+# 需求方最终批复「是」；Windows 原生 IFileDialog，同步模态）。
+rfd = "0.18"
 
 [features]
 dev-shot = ["dep:image", "dep:raw-window-handle"]

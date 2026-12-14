@@ -85,20 +85,112 @@ impl Store {
         })
     }
 
-    /// 软删（deleted_at 置时刻）；留痕 = tracing 日志（决策 #22 删除留痕）。
+    /// 软删（deleted_at 置时刻）+ 回收站快照（T50：同事务写 trash，恢复/彻底删除的后盾）；
+    /// 留痕 = tracing 日志（决策 #22 删除留痕）。
     pub fn deck_delete(&mut self, id: &str, now: &str) -> Result<()> {
         let deck = self
             .deck_get(id)?
             .ok_or_else(|| Error::NotFound(format!("卡组 {id}")))?;
+        let payload = serde_json::to_string(&deck).map_err(|e| Error::BadData(e.to_string()))?;
         self.write_tx(|conn| {
             conn.execute(
                 "UPDATE decks SET deleted_at=?2 WHERE id=?1 AND deleted_at IS NULL",
                 params![id, now],
             )?;
+            conn.execute(
+                "INSERT INTO trash(id, kind, name, payload, deleted_at)
+                 VALUES(?1, 'deck', ?2, ?3, ?4)
+                 ON CONFLICT(id) DO UPDATE SET
+                   kind='deck', name=?2, payload=?3, deleted_at=?4",
+                params![id, deck.name, payload, now],
+            )?;
             Ok(())
         })?;
         tracing::info!(deck_id = %deck.id, deck_name = %deck.name, at = %now, "deck deleted");
         Ok(())
+    }
+
+    /// 回收站·卡组类条目（T50）：轻量行，新→旧。
+    pub fn trash_list(&self) -> Result<Vec<TrashEntry>> {
+        let mut stmt = self.conn().prepare(
+            "SELECT id, name, deleted_at FROM trash WHERE kind = 'deck' \
+             ORDER BY deleted_at DESC, id DESC",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(TrashEntry {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    deleted_at: r.get(2)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// 恢复（T50）：decks 行回活 + trash 行删除（同事务；id 唯一不冲突）。
+    pub fn trash_restore(&mut self, id: &str) -> Result<()> {
+        let payload: String = self
+            .conn()
+            .query_row(
+                "SELECT payload FROM trash WHERE id = ?1 AND kind = 'deck'",
+                params![id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| Error::NotFound(format!("回收站条目 {id}")))?;
+        let deck: Deck =
+            serde_json::from_str(&payload).map_err(|e| Error::BadData(format!("{e}")))?;
+        self.write_tx(|conn| {
+            conn.execute(
+                "UPDATE decks SET deleted_at = NULL WHERE id = ?1",
+                params![id],
+            )?;
+            conn.execute("DELETE FROM trash WHERE id = ?1", params![id])?;
+            Ok(())
+        })?;
+        tracing::info!(deck_id = %deck.id, deck_name = %deck.name, "deck restored");
+        Ok(())
+    }
+
+    /// 彻底删除（T50）：decks 行 + trash 行一起删（调用方先二次确认）。
+    pub fn trash_purge(&mut self, id: &str) -> Result<()> {
+        self.write_tx(|conn| {
+            conn.execute("DELETE FROM decks WHERE id = ?1", params![id])?;
+            conn.execute("DELETE FROM trash WHERE id = ?1", params![id])?;
+            Ok(())
+        })?;
+        tracing::info!(deck_id = %id, "deck purged from trash");
+        Ok(())
+    }
+
+    /// 全部恢复（T50 / #101④）：处理条目数返回（toast 报数用）。
+    pub fn trash_restore_all(&mut self) -> Result<usize> {
+        let entries = self.trash_list()?;
+        self.write_tx(|conn| {
+            for e in &entries {
+                conn.execute(
+                    "UPDATE decks SET deleted_at = NULL WHERE id = ?1",
+                    params![e.id],
+                )?;
+                conn.execute("DELETE FROM trash WHERE id = ?1", params![e.id])?;
+            }
+            Ok(())
+        })?;
+        Ok(entries.len())
+    }
+
+    /// 全部彻底删除（T50 / #101④）：调用方先二次确认。
+    pub fn trash_purge_all(&mut self) -> Result<usize> {
+        let entries = self.trash_list()?;
+        self.write_tx(|conn| {
+            for e in &entries {
+                conn.execute("DELETE FROM decks WHERE id = ?1", params![e.id])?;
+                conn.execute("DELETE FROM trash WHERE id = ?1", params![e.id])?;
+            }
+            Ok(())
+        })?;
+        Ok(entries.len())
     }
 
     /// 单个活动卡组（软删行视同不存在）。
@@ -229,4 +321,12 @@ fn get_nation(r: &Row<'_>, col: &str) -> rusqlite::Result<kz_core::Nation> {
             format!("未知国家标签「{s}」").into(),
         )
     })
+}
+
+/// 回收站条目（T50）：列表用轻量行（payload 不出 store——恢复在 store 内解释）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrashEntry {
+    pub id: String,
+    pub name: String,
+    pub deleted_at: String,
 }
