@@ -1,0 +1,233 @@
+//! 装配：纯 Router、数据加载、Host 校验、`karzsland serve` 入口。
+
+use std::{fs::File, net::SocketAddr, path::Path, sync::Arc, time::Instant};
+
+use axum::{
+    extract::DefaultBodyLimit,
+    http::{header::HOST, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use serde_json::Value;
+use utoipa::OpenApi;
+use utoipa_swagger_ui::SwaggerUi;
+
+use kz_core::{
+    error::KzError,
+    index::OfficialData,
+    loader::{
+        load_hq_placeholders_from_reader, load_official_from_reader, load_relations_from_reader,
+    },
+};
+
+use crate::error::*;
+use crate::openapi::ApiDoc;
+use crate::routes::cards::{card_detail, cards, health, meta, random_cards, stats};
+use crate::routes::decks::{
+    decks_add_card, decks_create, decks_delete, decks_detail, decks_list, decks_update,
+};
+use crate::routes::export::{decks_export, decks_import};
+use crate::routes::settings::{settings_get, settings_list, settings_put};
+use crate::state::{ApiState, ImageAssets};
+
+// ── 装配 ─────────────────────────────────────────────────────────────
+
+/// 纯 API Router（无 Host 校验、无日志——契约测试直连；`run_serve` 再包安全层）。
+pub fn router(state: ApiState) -> Router {
+    Router::new()
+        .route("/api/v1/health", get(health))
+        .route("/api/v1/meta", get(meta))
+        .route("/api/v1/stats", get(stats))
+        .route("/api/v1/cards", get(cards))
+        .route("/api/v1/cards/random", get(random_cards))
+        .route("/api/v1/cards/{id}", get(card_detail))
+        // 第二册（T32）：decks / settings。
+        .route("/api/v1/decks", get(decks_list).post(decks_create))
+        // 第三册（T46）：导入 + 导出（code / text / image）。
+        .route("/api/v1/decks/import", post(decks_import))
+        .route("/api/v1/decks/{id}/export", get(decks_export))
+        .route(
+            "/api/v1/decks/{id}",
+            get(decks_detail).patch(decks_update).delete(decks_delete),
+        )
+        .route("/api/v1/decks/{id}/cards", post(decks_add_card))
+        .route("/api/v1/settings", get(settings_list))
+        .route(
+            "/api/v1/settings/{key}",
+            get(settings_get).put(settings_put),
+        )
+        // SwaggerUi `.url()` 同时注册 /api/v1/openapi.json 与 /swagger-ui 页（勿重复注册）。
+        .merge(SwaggerUi::new("/swagger-ui").url("/api/v1/openapi.json", ApiDoc::openapi()))
+        .layer(DefaultBodyLimit::max(8 * 1024 * 1024)) // 桩定稿口径
+        .with_state(state)
+}
+
+/// 数据加载（与 GUI 同源 `data/` 布局：官方导出_official/ 两件 + AI索引 hqs/counts）。
+/// 布局即契约：打包后 `KARZS_DATA_DIR` 指向同一结构。
+pub fn load_data(data_dir: &Path) -> Result<ApiState, KzError> {
+    let open = |name: &str| -> Result<File, KzError> {
+        File::open(data_dir.join(name)).map_err(|e| KzError::Data(format!("打开 {name}: {e}")))
+    };
+    let cards = load_official_from_reader(open("官方导出_official/cards.jsonl")?)?;
+    let relations = load_relations_from_reader(open("官方导出_official/relations.jsonl")?)?;
+    let hqs = load_hq_placeholders_from_reader(open("AI索引_ai-index/hqs.json")?)?;
+    Ok(ApiState {
+        data: Arc::new(OfficialData::build(cards, relations, hqs)?),
+        official_version: read_official_version(data_dir),
+        store: None,
+        images: None,
+    })
+}
+
+/// counts.json `official_version`（数据侧维护自动跟随，不写死；读失败 = "—"）。
+fn read_official_version(data_dir: &Path) -> String {
+    File::open(data_dir.join("AI索引_ai-index/counts.json"))
+        .ok()
+        .and_then(|f| serde_json::from_reader::<_, Value>(f).ok())
+        .and_then(|v| {
+            v.get("official_version")
+                .and_then(|x| x.as_str())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "—".into())
+}
+
+/// Host 白名单判定（防 DNS rebinding）：**去端口后精确相等**。
+/// `starts_with("localhost")` 会放过 `localhost.evil.com` / `127.0.0.1.attacker.net`——
+/// 那正是这段校验要防的：攻击者域名解析到 127.0.0.1 后就能改 user.db。
+fn host_allowed(header: &str) -> bool {
+    let host = match header.rsplit_once(':') {
+        // 只剥真端口：`[::1]:8080` 的 `:1` 在括号内，`[::1]` 整体是 host。
+        Some((host, port)) if port.chars().all(|c| c.is_ascii_digit()) => host,
+        _ => header,
+    };
+    matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+}
+
+/// Host 校验中间件（只挂在 `run_serve`，`router` 本体不带——接口契约测试直连）。
+async fn host_guard(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let ok = req
+        .headers()
+        .get(HOST)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(host_allowed);
+    if !ok {
+        let body = ErrorBody {
+            error: ErrorDetail {
+                code: "forbidden".into(),
+                message: "Host 不在允许列表（127.0.0.1/localhost）".into(),
+                details: Vec::new(),
+            },
+        };
+        return (StatusCode::FORBIDDEN, Json(body)).into_response();
+    }
+    next.run(req).await
+}
+
+/// `karzsland serve` 入口（阻塞；自建 tokio 运行时）。永不弹窗（#28）：
+/// 失败返回 Err 文本，由调用方 stderr + 退出码处理。
+///
+/// serve 的静态资源目录（第三册卡组图导出用；`kz-app` 的 bin 负责给）。
+pub struct ServeAssets<'a> {
+    pub icon_dir: &'a Path,
+    pub font_dir: &'a Path,
+}
+
+/// `data_dir` = 官方数据根（只读）；`user_dir` = 用户数据根（里面的 `user.db` / `backups/`，
+/// 与界面同一个文件——第二册端点读写它，由 SQLite 串行）。
+///
+/// # Errors
+/// 数据加载失败 / 用户库打不开且无副本可恢复 / 卡组图资源读不到 / 端口绑定失败。
+pub fn run_serve(
+    data_dir: &Path,
+    user_dir: &Path,
+    port: u16,
+    assets: ServeAssets<'_>,
+) -> Result<(), String> {
+    let images = ImageAssets::load(
+        &data_dir.join("卡牌图片_images"),
+        assets.icon_dir,
+        assets.font_dir,
+    )?;
+    let (state, recovered_from) = load_data(data_dir)
+        .map_err(|e| format!("数据加载失败：{e}"))?
+        .with_user_db(&user_dir.join("user.db"), &user_dir.join("backups"))?;
+    let state = state.with_image_assets(images);
+    println!(
+        "[serve] 数据就绪：{} 卡 / {} 关系（官方库版本 {}）",
+        state.data.cards.len(),
+        state.data.relations.len(),
+        state.official_version
+    );
+    println!(
+        "[serve] 用户库 = {}（KARZS_USER_DIR 可改根）",
+        user_dir.join("user.db").display()
+    );
+    if let Some(from) = &recovered_from {
+        println!("[serve] 用户库已从安全副本恢复：{}", from.display());
+    }
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("tokio 运行时创建失败：{e}"))?;
+    runtime.block_on(async move {
+        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        let listener = tokio::net::TcpListener::bind(addr)
+            .await
+            .map_err(|e| format!("绑定 {addr} 失败：{e}"))?;
+        println!("[serve] 监听 http://{addr}/（接口 = /api/v1/*，文档 = /swagger-ui）");
+        let app = router(state)
+            .layer(axum::middleware::from_fn(request_log))
+            .layer(axum::middleware::from_fn(host_guard));
+        axum::serve(listener, app)
+            .await
+            .map_err(|e| format!("serve 中止：{e}"))
+    })
+}
+
+/// 请求日志（stdout，serve 层专用）。
+async fn request_log(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let method = req.method().clone();
+    let path = req.uri().path().to_owned();
+    let start = Instant::now();
+    let res = next.run(req).await;
+    println!(
+        "[serve] {} {} → {}（{:?}）",
+        method,
+        path,
+        res.status().as_u16(),
+        start.elapsed()
+    );
+    res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::host_allowed;
+
+    /// Host 校验必须是「去端口后精确相等」：前缀匹配会放过 rebinding 用的恶意域名。
+    #[test]
+    fn host_allowlist_is_exact_after_port() {
+        for ok in [
+            "127.0.0.1",
+            "127.0.0.1:8080",
+            "localhost",
+            "localhost:3000",
+            "[::1]",
+            "[::1]:8080",
+        ] {
+            assert!(host_allowed(ok), "{ok} 应放行");
+        }
+        for bad in [
+            "localhost.evil.com",
+            "localhost.evil.com:80",
+            "127.0.0.1.attacker.net",
+            "127.0.0.1.attacker.net:80",
+            "example.com",
+            "",
+        ] {
+            assert!(!host_allowed(bad), "{bad} 应拒绝");
+        }
+    }
+}

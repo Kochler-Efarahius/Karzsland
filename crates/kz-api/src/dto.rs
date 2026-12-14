@@ -1,0 +1,289 @@
+//! 契约 DTO（与领域模型解耦——模型演进不破契约）与领域 → DTO 转换。
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use utoipa::ToSchema;
+
+use kz_core::{
+    filter::{nation_label, rarity_label},
+    index::OfficialData,
+    model::Card,
+};
+
+// ── 响应 DTO（契约面，与领域模型解耦——模型演进不破契约） ─────────────
+
+#[derive(Serialize, ToSchema)]
+pub struct CardDto {
+    pub id: String,
+    pub name: String,
+    pub official_name: String,
+    pub english: String,
+    /// 中文标签（苏联 / 德国 / …）。
+    pub nation: String,
+    pub cost: Option<u8>,
+    pub action_cost: Option<u8>,
+    pub attack: Option<u8>,
+    pub defense: Option<u8>,
+    /// 中文标签（金卡 / 银卡 / …）。
+    pub rarity: String,
+    /// 显式命名不走 jsonl 的 `type`（保留字）。
+    pub card_type: String,
+    pub series: String,
+    /// 中文类别（官方 / 老兵 / 衍生物）。
+    pub category: String,
+    pub variant: String,
+    /// 活跃 / 预备 / 衍生（数据原样）。
+    pub pool: String,
+    pub keywords: Vec<String>,
+    pub triggers: Vec<String>,
+    pub effects: Vec<String>,
+    pub targets: Vec<String>,
+    pub import_code: Option<String>,
+    /// 正文平文本。
+    pub text_flat: String,
+    /// 卡图相对路径（data/ 内）。
+    pub image_rel: String,
+    /// 可构筑（仅官方卡，决策 #32/#33）。
+    pub buildable: bool,
+}
+
+impl From<&Card> for CardDto {
+    fn from(c: &Card) -> Self {
+        Self {
+            id: c.id.clone(),
+            name: c.name.clone(),
+            official_name: c.official_name.clone(),
+            english: c.english.clone(),
+            nation: nation_label(c.nation).into(),
+            cost: c.cost,
+            action_cost: c.action_cost,
+            attack: c.attack,
+            defense: c.defense,
+            rarity: rarity_label(c.rarity).into(),
+            card_type: c.card_type.clone(),
+            series: c.series.clone(),
+            category: match c.category {
+                kz_core::model::Category::Official => "官方",
+                kz_core::model::Category::Veteran => "老兵",
+                kz_core::model::Category::Derivative => "衍生物",
+            }
+            .into(),
+            variant: c.variant.clone(),
+            pool: c.pool.clone(),
+            keywords: c.keywords.clone(),
+            triggers: c.triggers.clone(),
+            effects: c.effects.clone(),
+            targets: c.targets.clone(),
+            import_code: c.import_code.clone(),
+            text_flat: c.text_flat.clone(),
+            image_rel: c.image_rel.clone(),
+            buildable: c.buildable(),
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct RelationDto {
+    /// 老兵 / 衍生物 / 衍生（数据原样）。
+    pub relation_type: String,
+    /// `来源`（本卡由谁派生）/ `去向`（本卡派生出谁）。
+    pub direction: String,
+    pub card: CardDto,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct HealthResponse {
+    pub status: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CountsSchema {
+    pub cards: usize,
+    pub relations: usize,
+    /// 可构筑官方卡数（决策 #32/#33）。
+    pub buildable: usize,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct MetaResponse {
+    pub official_version: String,
+    pub counts: CountsSchema,
+    /// 国家 → 默认总部占位名（决策 #30：总部只是占位符，无 HQ 接口）。
+    pub hq_defaults: BTreeMap<String, String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct StatsResponse {
+    pub by_nation: BTreeMap<String, usize>,
+    pub by_rarity: BTreeMap<String, usize>,
+    pub by_pool: BTreeMap<String, usize>,
+    /// 费用桶（kz-core `cost_bucket`：12+ 并桶；衍生物无费用不计入）。
+    pub by_cost_bucket: BTreeMap<String, usize>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CardListResponse {
+    /// 筛选命中总数（分页前）。
+    pub total: usize,
+    pub offset: usize,
+    pub count: usize,
+    pub items: Vec<CardDto>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct CardDetailResponse {
+    pub card: CardDto,
+    /// 入边 + 出边（卡牌库同源数据），无关系为空表。
+    pub relations: Vec<RelationDto>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct RandomResponse {
+    pub items: Vec<CardDto>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct DeckCardDto {
+    pub card_id: String,
+    pub count: u8,
+}
+
+/// 卡组对象（第二册：列表项 = 详情，只有这一种形状）。
+#[derive(Serialize, ToSchema)]
+pub struct DeckDto {
+    pub id: String,
+    pub name: String,
+    /// `official`；DIY 卡组随 M9。
+    pub mode: String,
+    pub main_nation: String,
+    pub ally_nation: String,
+    /// 自定义总部占位名；null = `GET /meta` 的 `hq_defaults[main_nation]`。
+    pub hq_name: Option<String>,
+    pub cover_card_id: Option<String>,
+    pub highlighted: bool,
+    /// 自定义上限；null = 规则默认（主 39 / 盟 12 / 盟国禁金）。
+    pub main_cap: Option<u16>,
+    pub ally_cap: Option<u16>,
+    pub ally_gold_allowed: Option<bool>,
+    /// 卡表总张数（不含总部占位）。
+    pub total: u16,
+    /// 卡 id → 张数，按卡 id 排序。
+    pub cards: Vec<DeckCardDto>,
+    /// kz-core `validate_deck` 的中文违规说明；空数组 = 合规。
+    pub violations: Vec<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+pub(crate) fn deck_dto(deck: &kz_core::Deck, data: &OfficialData) -> DeckDto {
+    DeckDto {
+        id: deck.id.clone(),
+        name: deck.name.clone(),
+        mode: deck.mode.clone(),
+        main_nation: nation_label(deck.main_nation).into(),
+        ally_nation: nation_label(deck.ally_nation).into(),
+        hq_name: deck.hq_name.clone(),
+        cover_card_id: deck.cover_card_id.clone(),
+        highlighted: deck.highlighted,
+        main_cap: deck.main_cap,
+        ally_cap: deck.ally_cap,
+        ally_gold_allowed: deck.ally_gold_allowed,
+        total: deck.total_count(),
+        cards: deck
+            .cards
+            .iter()
+            .map(|(card_id, &count)| DeckCardDto {
+                card_id: card_id.clone(),
+                count,
+            })
+            .collect(),
+        violations: kz_core::deck::validate_deck(deck, data)
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
+        created_at: deck.created_at.clone(),
+        updated_at: deck.updated_at.clone(),
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct DeckListResponse {
+    pub total: usize,
+    pub items: Vec<DeckDto>,
+}
+
+// 请求体一律 deny_unknown_fields：字段名打错 = 400，不静默当成「没给」。
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateDeckRequest {
+    /// 中文国名。
+    pub main_nation: String,
+    /// 中文国名；不能与主国相同。
+    pub ally_nation: String,
+    /// 卡组名；缺省 = 自动编号「{主国}卡组 N」。
+    pub name: Option<String>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateDeckRequest {
+    /// 新名字（去掉首尾空白后不能为空）；省略 = 不改。
+    pub name: Option<String>,
+    /// 是否高亮（置顶）；省略 = 不改。
+    pub highlighted: Option<bool>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddCardRequest {
+    /// 官方卡 id（= 卡图文件名去扩展名）。
+    pub card_id: String,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SettingValueRequest {
+    /// 新值，形状按键而定（布尔 / 整数 / 字符串 / null / 数组 / 对象）。
+    #[schema(value_type = Object)]
+    pub value: Value,
+}
+
+/// 全部设置：键 → 值（kz-core 键表的键都在，缺省值补齐）。
+#[derive(Serialize, ToSchema)]
+pub struct SettingsResponse {
+    #[schema(value_type = HashMap<String, Object>)]
+    pub settings: serde_json::Map<String, Value>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SettingDto {
+    pub key: String,
+    #[schema(value_type = Object)]
+    pub value: Value,
+}
+
+/// 导入请求：卡组码或文本卡表（自动识别——文本里的 `%%` 行按卡组码补充）。
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImportRequest {
+    /// 卡组码（`%%…`）或文本卡表全文。
+    pub content: String,
+}
+
+/// 导出查询：`format` ∈ `code`（缺省）/ `text` / `image`。
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExportQuery {
+    pub format: Option<String>,
+}
+
+/// 码 / 文本导出的 JSON 形态（图片直接回 `image/png` 字节）。
+#[derive(Serialize, ToSchema)]
+pub struct ExportDto {
+    /// `code` / `text`。
+    pub format: String,
+    pub content: String,
+}
