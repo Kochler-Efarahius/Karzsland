@@ -217,7 +217,7 @@ pub(crate) fn editor_harness_images(
 pub(crate) fn store_harness(tag: &str, decks: &[kz_core::Deck]) -> Harness<'static, HeldApp> {
     let temp = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
     // 清 guard 改名后没删干净的残留（*-dead 无活连接，跨进程可删——E 轮）。
-    if let Ok(entries) = std::fs::read_dir(&temp) {
+    if let Ok(entries) = std::fs::read_dir(temp) {
         for entry in entries.flatten() {
             if let Ok(name) = entry.file_name().into_string() {
                 if name.starts_with("kz-app-test-") && name.ends_with("-dead") {
