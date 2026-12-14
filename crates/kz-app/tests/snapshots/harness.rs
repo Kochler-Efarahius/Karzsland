@@ -22,9 +22,32 @@ pub(crate) fn opts() -> SnapshotOptions {
         .output_path(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots"))
 }
 
+/// 临时库目录守卫（E 轮）。目录用 `CARGO_TARGET_TMPDIR`（target/tmp/）而非系统
+/// `%TEMP%`——残留本来拖垮过 `Store::open`（补记八十五/八十七）；guard 在 harness
+/// drop 时尽力即时删，SQLite 句柄未释放时 rename/删除失败也只留在 target/tmp，
+/// `cargo clean` 一并清掉，不再积累在系统临时目录。挂在 [`harness_with`] 的
+/// `keep_alive` 上：闭包持有 Arc，harness drop → 闭包 drop → guard drop。
+/// 先改名再删；改名产物（`*-dead`）无活连接，由下一次 [`store_harness`] 开头清。
+pub(crate) struct TempDbGuard(PathBuf);
+
+impl Drop for TempDbGuard {
+    fn drop(&mut self) {
+        let dead = self.0.with_file_name(format!(
+            "{}-dead",
+            self.0.file_name().unwrap_or_default().to_string_lossy()
+        ));
+        if std::fs::rename(&self.0, &dead).is_ok() {
+            let _ = std::fs::remove_dir_all(dead);
+        } else {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
 /// 统一 harness 构造（C8：原 decks / editor / fast / images / store 五份副本合一）。
 /// `decks = Some(..)` 覆盖 App 卡组缓存；`None` 保留既有（store_harness 走库加载）。
 /// `step_dt = Some(..)` 同时放大步数上限（动效 / toast 需要跑满）。
+/// `keep_alive = Some(..)` 把 Drop guard 的寿命绑进 harness（临时库目录清理用）。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn harness_with(
     size: egui::Vec2,
@@ -34,6 +57,7 @@ pub(crate) fn harness_with(
     media_dir: Option<PathBuf>,
     step_dt: Option<f32>,
     store: Option<kz_store::Store>,
+    keep_alive: Option<Arc<TempDbGuard>>,
 ) -> Harness<'static, HeldApp> {
     let holder: HeldApp = Default::default();
     let setup_holder = holder.clone();
@@ -50,7 +74,8 @@ pub(crate) fn harness_with(
             *setup_holder.lock().unwrap() = Some(app);
         })
         .build_ui_state(
-            |ui, app: &mut HeldApp| {
+            move |ui, app: &mut HeldApp| {
+                let _keep_alive = &keep_alive; // guard 寿命 ≥ harness（见 TempDbGuard）
                 app.lock()
                     .unwrap()
                     .as_mut()
@@ -68,7 +93,16 @@ pub(crate) fn harness(
     state: AppState,
     img_dir: Option<PathBuf>,
 ) -> Harness<'static, HeldApp> {
-    harness_with(size, data, state, Some(Vec::new()), img_dir, None, None)
+    harness_with(
+        size,
+        data,
+        state,
+        Some(Vec::new()),
+        img_dir,
+        None,
+        None,
+        None,
+    )
 }
 
 /// 1440×794 标准窗（T96 并排核验口径）+ 真数据 + 免预热 + 卡图指向空路径（瓦片全
@@ -89,6 +123,7 @@ pub(crate) fn harness_1440() -> Harness<'static, HeldApp> {
         Some(PathBuf::from(".kittest-no-media")),
         None,
         None,
+        None,
     )
 }
 
@@ -104,6 +139,7 @@ pub(crate) fn decks_harness(
         AppState::default(),
         Some(decks),
         Some(PathBuf::from(".kittest-no-media")),
+        None,
         None,
         None,
     )
@@ -128,6 +164,7 @@ pub(crate) fn editor_harness(
         Some(PathBuf::from(".kittest-no-media")),
         None,
         None,
+        None,
     )
 }
 
@@ -145,6 +182,7 @@ pub(crate) fn decks_harness_fast(
         Some(decks),
         Some(PathBuf::from(".kittest-no-media")),
         Some(1.0 / 60.0),
+        None,
         None,
     )
 }
@@ -167,6 +205,7 @@ pub(crate) fn editor_harness_images(
         Some(kz_app::app::data_root().join("卡牌图片_images")),
         None,
         None,
+        None,
     )
 }
 
@@ -176,7 +215,18 @@ pub(crate) fn editor_harness_images(
 /// 临时库按（进程号, 标签）定名、开库前先清上次残留；断言失败会留下目录，下次同标签
 /// 测试启动时清掉。
 pub(crate) fn store_harness(tag: &str, decks: &[kz_core::Deck]) -> Harness<'static, HeldApp> {
-    let db = std::env::temp_dir().join(format!("kz-app-test-{}-{tag}", std::process::id()));
+    let temp = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    // 清 guard 改名后没删干净的残留（*-dead 无活连接，跨进程可删——E 轮）。
+    if let Ok(entries) = std::fs::read_dir(&temp) {
+        for entry in entries.flatten() {
+            if let Ok(name) = entry.file_name().into_string() {
+                if name.starts_with("kz-app-test-") && name.ends_with("-dead") {
+                    let _ = std::fs::remove_dir_all(temp.join(name));
+                }
+            }
+        }
+    }
+    let db = temp.join(format!("kz-app-test-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&db);
     let mut store = kz_store::Store::open(&db).expect("打开临时用户库");
     for d in decks {
@@ -190,6 +240,7 @@ pub(crate) fn store_harness(tag: &str, decks: &[kz_core::Deck]) -> Harness<'stat
         Some(PathBuf::from(".kittest-no-media")),
         Some(1.0 / 60.0),
         Some(store),
+        Some(Arc::new(TempDbGuard(db))),
     );
     goto_decks(&mut h);
     h
