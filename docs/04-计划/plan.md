@@ -53,8 +53,8 @@
 |---|---|---|
 | A 止血 | 10 项 bug/静默失败（Ctrl+S 聚焦 / 卡组搜索回车 / DIY 模式接通 / 同国守卫 / 读库失败出声 / 退出与失败重试 / Host 精确匹配 / 导入过规则 / 总数饱和 / 墨滴抖动） | ✅ 代码完成（2026-12-14，门禁 201/201 + clippy 0）；**A4/A6/A7 待需求方实机复验** |
 | B 工具下沉与去重 | `widgets/browse.rs`、`widgets/modal.rs`（三浮层外壳）、`widgets/text.rs`、上限常量收敛（`cap_cards`/`cap_ally`）、死代码、`blocked_mask`/`add_allowed` | ✅ 完成（2026-12-14，门禁 202/202 + 38 张快照逐像素不变；`style::fade` 留 D 轮） |
-| D 性能 | ✅ D1 sw 每帧 bbox 复用 + 带外早退 + 统计门控 / D2 卡牌库 hits+facet 指纹缓存 / D3 编辑器 `Rc<Deck>` 去每帧 clone | ✅ 完成（2026-12-14 实测：cards 11.75→9.10ms、ui 3.80→1.20ms；decks 8.30→7.90ms；快照 65/65 + workspace 202/202 + clippy 0） |
-| E 仓库与文档 | README / docs/README 状态指针化、current-state 拆段、target 体积 | ⬜ |
+| D 性能 | ✅ D1 sw 每帧 bbox 复用 + 带外早退 + 统计门控 / D2 卡牌库 hits+facet 指纹缓存 / D3 编辑器 `Rc<Deck>` 去每帧 clone | ✅ 完成（2026-12-14 实测：cards 11.75→9.10ms、ui 3.80→1.20ms；decks 8.30→7.90ms） |
+| E 仓库与文档 | E1 store_harness 临时库迁 target/tmp + Drop guard / E2 README/docs 指针化 / E3 current-state 拆段 / E4 target 体积说明 | ✅ 完成（2026-12-14；fuck-u-code 复测 **77.66**，72.89→+4.77；%TEMP% 零新增；[进度补记八十八](05-进度/2026-12/2026-12-14.md)）。**优化轮次 A/B/C/D/E ✅ 全部收官** |
 | C 大文件拆分 | ✅ 8/8：C1 `app.rs::ui()` 676→27 / C2+C2b `cards` → mod+sidebar+detail+rows / C3 `deck_edit` → mod+list+curve / C4 `top_bar` → mod+search / C5 `sw` → mod+frame+raster+window+stats / C6 `home` → mod+hero+carousel+wall+today+footer / C7 `kz-api` → 11 模块 / C8 `snapshots` → 6 文件 + `harness_with` 合一 | ✅ 完成（2026-12-14；每项独立 commit，门禁 202/202 + 快照 65/65 + clippy 0）；[进度补记八十六](05-进度/2026-12/2026-12-14.md) |
 
 
