@@ -55,7 +55,7 @@
 | B 工具下沉与去重 | `widgets/browse.rs`、`widgets/modal.rs`（三浮层外壳）、`widgets/text.rs`、上限常量收敛（`cap_cards`/`cap_ally`）、死代码、`blocked_mask`/`add_allowed` | ✅ 完成（2026-12-14，门禁 202/202 + 38 张快照逐像素不变；`style::fade` 留 D 轮） |
 | D 性能 | sw 计数器门控 + bbox 预算、卡牌库命中集缓存、编辑器去每帧 clone（**实测对比后才算完成**） | ⬜ |
 | E 仓库与文档 | README / docs/README 状态指针化、current-state 拆段、target 体积 | ⬜ |
-| C 大文件拆分 | app.rs `ui()` 673 行 → 9 方法；cards / deck_edit / top_bar / home / sw / kz-api / snapshots 拆目录 | ⬜ **待需求方定排期**（原拍板 M11 后；建议 M6 收口后插窗口） |
+| C 大文件拆分 | ✅ C1 `app.rs::ui()` 676→27 行（10 方法）/ C3 `deck_edit` → mod+list+curve / C2 `cards` → mod+sidebar；⏳ 剩 C2b 详情与列表行、C4 top_bar、C5 sw、C6 home、C7 kz-api、C8 snapshots | 🔨 3/8 完成（2026-12-14，每项独立 commit + 快照逐像素不变）；**切法已写进 [进度补记八十五](05-进度/2026-12/2026-12-14.md)** |
 
 
 ## 已完成
