@@ -545,7 +545,6 @@ impl App {
             }
             self.preheat = None; // 预热完成，进入主界面
         }
-        #[cfg(debug_assertions)]
         true
     }
 
