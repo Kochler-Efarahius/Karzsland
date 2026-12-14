@@ -1,6 +1,6 @@
 //! draw 编排：一帧 = 输入 → App::ui → tess → TexturesDelta → 光栅化 → BitBlt。
 
-use super::raster::{apply_textures, rasterize_mesh};
+use super::raster::{apply_textures, mesh_bbox, rasterize_mesh, MeshBbox};
 use super::stats::*;
 use super::*;
 
@@ -99,6 +99,16 @@ impl SwApp {
             // src-over 逐像素独立无跨界混合，带间零同步；带外三角被 bbox 早退砍。
             let n_bands = rayon::current_num_threads().clamp(1, 16);
             let band = (h as usize).div_ceil(n_bands);
+            // D1：mesh bbox 每帧算一次（原本每带重算一遍顶点 bbox，16 带 = 16×）；
+            // 统计计数只在 KARZS_FPS 下累加（热路径原子操作归零）。
+            let stats = self.fps_log;
+            let metas: Vec<Option<MeshBbox>> = prims
+                .iter()
+                .map(|prim| match &prim.primitive {
+                    egui::epaint::Primitive::Mesh(m) => Some(mesh_bbox(m, ppp)),
+                    _ => None,
+                })
+                .collect();
             let bands: Vec<&mut [u32]> = data.chunks_mut(band * stride).collect();
             bands
                 .into_par_iter()
@@ -106,15 +116,28 @@ impl SwApp {
                 .for_each(|(bi, band_slice)| {
                     let y_off = (bi * band) as i32;
                     let band_h = (band_slice.len() / stride) as u32;
-                    for prim in &prims {
-                        let (clip, mesh) = match &prim.primitive {
-                            egui::epaint::Primitive::Mesh(m) => (&prim.clip_rect, m),
+                    let y0 = y_off as f32;
+                    let y1 = y_off as f32 + band_h as f32;
+                    for (pi, prim) in prims.iter().enumerate() {
+                        let (clip, mesh, bbox) = match (&prim.primitive, &metas[pi]) {
+                            (egui::epaint::Primitive::Mesh(m), Some(b)) => (&prim.clip_rect, m, b),
                             _ => continue,
                         };
-                        FRAME_MESHES.fetch_add(1, Ordering::Relaxed);
-                        FRAME_TRIS.fetch_add(mesh.indices.len() / 3, Ordering::Relaxed);
+                        if stats {
+                            FRAME_MESHES.fetch_add(1, Ordering::Relaxed);
+                            FRAME_TRIS.fetch_add(mesh.indices.len() / 3, Ordering::Relaxed);
+                            MESH_TOTAL.fetch_add(1, Ordering::Relaxed);
+                        }
+                        // 带外 bbox 预算：整 mesh 与本带无交集 → 不进光栅化（省 clip 换算）。
+                        if bbox.y1 < y0 || bbox.y0 > y1 {
+                            if stats {
+                                MESH_SKIPPED.fetch_add(1, Ordering::Relaxed);
+                            }
+                            continue;
+                        }
                         rasterize_mesh(
                             band_slice, stride, w, band_h, clip, mesh, ppp, &self.tex, y_off, h,
+                            bbox, stats,
                         );
                     }
                 });

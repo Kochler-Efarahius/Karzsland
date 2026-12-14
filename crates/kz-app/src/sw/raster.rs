@@ -7,6 +7,32 @@ use super::stats::*;
 /// egui 纹理像素表（TexturesDelta 应用目标）：TextureId → RGBA8 预乘位图。
 pub(super) type TexTable = std::collections::HashMap<egui::TextureId, (Vec<u8>, usize, usize)>;
 
+/// mesh 物理像素 bbox（每帧算一次，各行带复用——D1「每带 bbox 预算」）。
+#[derive(Clone, Copy)]
+pub(super) struct MeshBbox {
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+}
+
+pub(super) fn mesh_bbox(mesh: &egui::epaint::Mesh, ppp: f32) -> MeshBbox {
+    let (mut b, mut min_max) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
+    for v in &mesh.vertices {
+        let (x, y) = (v.pos[0] * ppp, v.pos[1] * ppp);
+        b.0 = b.0.min(x);
+        b.1 = b.1.min(y);
+        min_max.0 = min_max.0.max(x);
+        min_max.1 = min_max.1.max(y);
+    }
+    MeshBbox {
+        x0: b.0,
+        y0: b.1,
+        x1: min_max.0,
+        y1: min_max.1,
+    }
+}
+
 /// TexturesDelta → 位图表（全量 set/free + atlas 局部补丁 memcpy，评审 P0-1 语义）。
 pub(super) fn apply_textures(tex: &mut TexTable, delta: &egui::TexturesDelta) {
     for (id, deltas) in &delta.set {
@@ -59,6 +85,8 @@ pub(super) fn rasterize_mesh(
     tex: &TexTable,
     y_off: i32,
     h_full: u32,
+    bbox: &MeshBbox,
+    stats: bool,
 ) {
     // 坐标域约定：clip 入参 = 逻辑屏域；sh = 带高；h_full = 全屏高。
     // 内部把 clip ∩ 带 ∩ 屏幕换算成「物理带域」传 raster_tri——bbox/clip/顶点
@@ -67,24 +95,15 @@ pub(super) fn rasterize_mesh(
     let idx = &mesh.indices;
     let tex_bits = mesh.texture_id;
     let img = tex.get(&tex_bits);
-    MESH_TOTAL.fetch_add(1, Ordering::Relaxed);
-    let dump = MESH_DETAIL_FRAME.load(Ordering::Relaxed) > 0;
+    let dump = stats && MESH_DETAIL_FRAME.load(Ordering::Relaxed) > 0;
     let px_before = if dump {
         FRAME_PIXELS.load(Ordering::Relaxed)
     } else {
         0
     };
 
-    // mesh 级 bbox 早退（S3）：与 clip×屏幕交集不相交的 mesh 整个跳过——首页墙
-    // 120 瓦片多数在视口外，全屏重光栅化的最大无效功（41fps 的主要去向）。
-    let (mut bx0, mut by0, mut bx1, mut by1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-    for v in verts {
-        let (x, y) = (v.pos[0] * ppp, v.pos[1] * ppp);
-        bx0 = bx0.min(x);
-        by0 = by0.min(y);
-        bx1 = bx1.max(x);
-        by1 = by1.max(y);
-    }
+    // mesh 级 bbox 早退（S3）：bbox 由 frame 每帧算一次复用（D1），这里只做相交判定。
+    let (bx0, by0, bx1, by1) = (bbox.x0, bbox.y0, bbox.x1, bbox.y1);
     let cx0 = (clip.min.x * ppp).max(0.0);
     let cx1 = (clip.max.x * ppp).min(sw as f32);
     // clip ∩ 带 ∩ 屏幕（屏域物理坐标）。
@@ -93,12 +112,10 @@ pub(super) fn rasterize_mesh(
         .min(h_full as f32)
         .min(y_off as f32 + sh as f32);
     // 空区间（含首页固定视口墙的屏外 clip / 带外区间）→ 整 mesh 跳过。
-    if cx0 > cx1 || cy0s > cy1s {
-        MESH_SKIPPED.fetch_add(1, Ordering::Relaxed);
-        return;
-    }
-    if bx1 < cx0 || bx0 > cx1 || by1 < cy0s || by0 > cy1s {
-        MESH_SKIPPED.fetch_add(1, Ordering::Relaxed);
+    if cx0 > cx1 || cy0s > cy1s || bx1 < cx0 || bx0 > cx1 || by1 < cy0s || by0 > cy1s {
+        if stats {
+            MESH_SKIPPED.fetch_add(1, Ordering::Relaxed);
+        }
         return;
     }
     // 物理带域 clip（raster_tri 直接用；y 已减带顶，x 保持物理）。
@@ -114,7 +131,9 @@ pub(super) fn rasterize_mesh(
             verts[*i1 as usize],
             verts[*i2 as usize],
         );
-        raster_tri(data, stride, sw, sh, &phys_clip, a, b, c, img, ppp, y_off);
+        raster_tri(
+            data, stride, sw, sh, &phys_clip, a, b, c, img, ppp, y_off, stats,
+        );
     }
     if dump {
         let px = FRAME_PIXELS.load(Ordering::Relaxed) - px_before;
@@ -146,6 +165,7 @@ pub(super) fn raster_tri(
     img: Option<&(Vec<u8>, usize, usize)>,
     ppp: f32,
     y_off: i32,
+    stats: bool,
 ) {
     // 物理带域坐标：顶点 ×ppp 后立即减带顶（bbox/扫描全带域一致）。
     let mut vs = [a, b, c];
@@ -166,10 +186,14 @@ pub(super) fn raster_tri(
         vs[0].pos[1].max(vs[1].pos[1]).max(vs[2].pos[1]),
     );
     if tx1 < cx0 || tx0 > cx1 || ty1 < cy0 || ty0 > cy1 {
-        TRI_SKIPPED.fetch_add(1, Ordering::Relaxed);
+        if stats {
+            TRI_SKIPPED.fetch_add(1, Ordering::Relaxed);
+        }
         return;
     }
-    TRI_TOTAL.fetch_add(1, Ordering::Relaxed);
+    if stats {
+        TRI_TOTAL.fetch_add(1, Ordering::Relaxed);
+    }
     let mut pixel_cover = 0usize;
     vs.sort_by(|p, q| p.pos[1].total_cmp(&q.pos[1]));
     let (t, m, btm) = (vs[0], vs[1], vs[2]);
@@ -248,7 +272,9 @@ pub(super) fn raster_tri(
                     }
                 }
             }
-            FRAME_PIXELS.fetch_add(pixel_cover, Ordering::Relaxed);
+            if stats {
+                FRAME_PIXELS.fetch_add(pixel_cover, Ordering::Relaxed);
+            }
             return;
         }
     }
@@ -350,7 +376,9 @@ pub(super) fn raster_tri(
             c[3] += dcl[3];
         }
     }
-    FRAME_PIXELS.fetch_add(pixel_cover, Ordering::Relaxed);
+    if stats {
+        FRAME_PIXELS.fetch_add(pixel_cover, Ordering::Relaxed);
+    }
 }
 
 /// egui 标准混合：src = 顶点色 × 纹理色（分量乘，均预乘）；out = src + dst×(1−src.a)。
