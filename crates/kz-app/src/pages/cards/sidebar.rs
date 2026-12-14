@@ -15,18 +15,6 @@ use kz_core::{
 use super::*;
 
 impl CardsPage {
-    fn facet_count(
-        &self,
-        entries: &[CardEntry<'_>],
-        skip: Dim,
-        keep: impl Fn(&CardEntry<'_>) -> bool,
-    ) -> usize {
-        entries
-            .iter()
-            .filter(|e| self.filter.passes_entry_excluding(e, Some(skip)) && keep(e))
-            .count()
-    }
-
     // ---------- 左筛选栏 ----------
 
     pub(super) fn sidebar(

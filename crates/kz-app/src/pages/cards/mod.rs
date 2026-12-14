@@ -26,7 +26,7 @@ use crate::widgets::nation_grid::NationRow;
 use crate::widgets::overlay::{centered_target, Overlay};
 use crate::widgets::text::{fmt_thousands, underline};
 use kz_core::{
-    cost_bucket, nation_label, rarity_label, sort_entry_hits, CardEntry, Category, DiyCard,
+    cost_bucket, nation_label, rarity_label, sort_entry_hits, CardEntry, Category, Dim, DiyCard,
     FilterState, Nation, OfficialData, SortKey,
 };
 use kz_media::CardMedia;
@@ -50,6 +50,20 @@ const LIST_TILED_COLS_MAX: usize = 4;
 const COMPACT_CELL_MIN_W: f32 = 140.0;
 /// 编辑器候选项（网格瓦片 / 列表行）右侧加卡角标槽宽。
 const ADD_SLOT: f32 = 20.0;
+
+/// facet 缓存按 `Dim as usize` 索引（顺序 = kz-core::Dim 声明序，D2）。
+const DIMS: [Dim; 10] = [
+    Dim::Search,
+    Dim::Category,
+    Dim::Branch,
+    Dim::Cost,
+    Dim::Nation,
+    Dim::Rarity,
+    Dim::Series,
+    Dim::Status,
+    Dim::Pool,
+    Dim::Relation,
+];
 
 /// 视图（C1：「卡片」「列表」两枚按钮，选中黑底）。内存态（任务卡：本次运行内记住），持久化随 T26。
 /// pub（T95）：kittest 快照测试经 set_view 驱动同一枚举值，基线绑定 UI 真实状态。
@@ -263,6 +277,15 @@ pub struct CardsPage {
     branch_opts: Vec<(String, String)>,
     series_opts: Vec<String>,
     cost_opts: Vec<u8>,
+    // ---- D2 派生缓存：筛选指纹不变时每帧零重算 ----
+    /// 筛选 / 排序 / 模式 / 条目数的指纹（不含视图与选中态）。
+    filter_fp: u64,
+    cache_ready: bool,
+    /// 各维度「豁免该维度」的命中下标（facet 计数基数）。
+    views: [Vec<usize>; 10],
+    /// 当前筛选命中（排序后）；Rc 让每帧取用只加引用计数。
+    hits: std::rc::Rc<Vec<usize>>,
+    hits_ready: bool,
 }
 
 impl CardsPage {
@@ -318,13 +341,10 @@ impl CardsPage {
         }
     }
 
-    /// 当前筛选命中数（顶栏收起态计数用，跟随模式）。
-    pub fn hit_count(&self, data: &OfficialData, diy: &[DiyCard]) -> usize {
+    /// 当前筛选命中数（顶栏收起态计数用，跟随模式）。走 D2 缓存：指纹不变时零重算。
+    pub fn hit_count(&mut self, data: &OfficialData, diy: &[DiyCard]) -> usize {
         let entries = self.entries(data, diy);
-        entries
-            .iter()
-            .filter(|e| self.filter.matches_entry(e))
-            .count()
+        self.hits_cached(&entries).len()
     }
 
     /// 模式切换（T95 测试驱动入口）：直赋值不记 content_switched_at——语义 =
@@ -567,16 +587,88 @@ impl CardsPage {
 
     // ---------- 筛选逻辑（facet 按维度豁免；实现 = kz-core::filter 条目域） ----------
 
-    /// 当前筛选命中（排序后，条目域）。grid / list 两个视图共用同一份结果（只换渲染）。
-    fn hits(&self, entries: &[CardEntry<'_>]) -> Vec<usize> {
-        let mut hits: Vec<usize> = entries
+    /// 派生缓存指纹：只看会影响命中集/facet 的输入（模式 / 排序 / 全部筛选 / 条目数）。
+    fn filter_fp(&self, entries_len: usize) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (self.mode as u8).hash(&mut h);
+        (self.sort as u8).hash(&mut h);
+        self.filter.search.hash(&mut h);
+        self.filter.invert.hash(&mut h);
+        self.filter.category.label().hash(&mut h);
+        for v in &self.filter.branches {
+            v.hash(&mut h);
+        }
+        for v in &self.filter.costs {
+            v.hash(&mut h);
+        }
+        for v in &self.filter.nations {
+            v.hash(&mut h);
+        }
+        for v in &self.filter.rarities {
+            v.hash(&mut h);
+        }
+        for v in &self.filter.series {
+            v.hash(&mut h);
+        }
+        for v in &self.filter.status {
+            v.hash(&mut h);
+        }
+        for v in &self.filter.pools {
+            v.hash(&mut h);
+        }
+        for v in &self.filter.relations {
+            v.hash(&mut h);
+        }
+        self.buildable_only.hash(&mut h);
+        self.base_nations.as_ref().map(Vec::len).hash(&mut h);
+        entries_len.hash(&mut h);
+        h.finish()
+    }
+
+    /// 指纹变了才重建 facet 视图（每维一次全量；不变时零成本）。
+    fn ensure_views(&mut self, entries: &[CardEntry<'_>]) {
+        let fp = self.filter_fp(entries.len());
+        if self.cache_ready && fp == self.filter_fp {
+            return;
+        }
+        for (i, dim) in DIMS.iter().enumerate() {
+            self.views[i] = (0..entries.len())
+                .filter(|&k| self.filter.passes_entry_excluding(&entries[k], Some(*dim)))
+                .collect();
+        }
+        self.filter_fp = fp;
+        self.cache_ready = true;
+        self.hits_ready = false;
+    }
+
+    /// facet 计数（D2）：基数 = 豁免该维度的命中视图，只对每个选项跑一次廉价判定。
+    fn facet_count(
+        &mut self,
+        entries: &[CardEntry<'_>],
+        dim: Dim,
+        keep: impl Fn(&CardEntry<'_>) -> bool,
+    ) -> usize {
+        self.ensure_views(entries);
+        self.views[dim as usize]
             .iter()
-            .enumerate()
-            .filter(|(_, e)| self.filter.matches_entry(e))
-            .map(|(i, _)| i)
+            .filter(|&&i| keep(&entries[i]))
+            .count()
+    }
+
+    /// 当前筛选命中（排序后，条目域）。指纹不变时返回缓存（Rc 只加引用计数）。
+    fn hits_cached(&mut self, entries: &[CardEntry<'_>]) -> std::rc::Rc<Vec<usize>> {
+        self.ensure_views(entries);
+        if self.hits_ready {
+            return self.hits.clone();
+        }
+        let mut hits: Vec<usize> = (0..entries.len())
+            .filter(|&i| self.filter.matches_entry(&entries[i]))
             .collect();
         sort_entry_hits(entries, &mut hits, self.sort);
-        hits
+        self.hits = std::rc::Rc::new(hits);
+        self.hits_ready = true;
+        self.hits.clone()
     }
 
     /// 中央内容：chips 行 + 空态 + 视图分发（M-08：视图 / 模式切换后内容区淡入）。
@@ -614,7 +706,7 @@ impl CardsPage {
             return;
         }
 
-        let hits = self.hits(entries);
+        let hits = self.hits_cached(entries);
 
         // chips 行
         let chips = self.active_chips();
@@ -653,9 +745,10 @@ impl CardsPage {
             return;
         }
 
+        let hits = hits.as_slice();
         match self.view {
-            CardView::Grid => self.grid_view(ui, data, media, entries, &hits),
-            CardView::List => self.list_view(ui, data, media, entries, &hits),
+            CardView::Grid => self.grid_view(ui, data, media, entries, hits),
+            CardView::List => self.list_view(ui, data, media, entries, hits),
         }
     }
 
