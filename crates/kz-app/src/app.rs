@@ -250,12 +250,18 @@ pub struct App {
     pub deck_cover: pages::deck_cover::DeckCoverPage,
     /// 回收站浮层（T50 / #101④）：动作上报，落库与二次确认在 app.rs。
     pub deck_trash: pages::deck_trash::DeckTrashPage,
+    /// zip 导出勾选浮层（T51 / #101⑤ B 方案）。
+    pub pack_export: pages::pack_io::PackExportPage,
+    /// zip 导入结果浮层（T51 / #101⑤，设置键可关）。
+    pub pack_report: pages::pack_io::PackReportPage,
     /// 通用二次确认浮层（T29：删除卡组等危险操作共用）。
     pub confirm: widgets::confirm::ConfirmDialog,
     /// 加入卡组浮层（T31；内存态不落盘）。
     pub deck_join: pages::deck_join::DeckJoinPage,
     /// 卡组编辑器（T35；内存态，卡组本体仍在 decks 缓存 / user.db）。
     pub deck_edit: pages::deck_edit::DeckEditPage,
+    /// 测评白板（T55；工作副本内存态，离页 flush 落库——不做自动保存，T60 接）。
+    pub board: pages::board::BoardPage,
     /// 当前挂起的确认动作（T36：删除卡组 / 官方转 DIY 共用 confirm 浮层）。
     pending_confirm: PendingConfirm,
     /// 系统剪贴板（T47 粘贴导入读侧；写侧走 egui `copy_text` 平台出口）。
@@ -406,9 +412,12 @@ pub fn build_app_ctx(
         deck_new: pages::deck_new::DeckNewPage::default(),
         deck_cover: pages::deck_cover::DeckCoverPage::default(),
         deck_trash: pages::deck_trash::DeckTrashPage::default(),
+        pack_export: pages::pack_io::PackExportPage::default(),
+        pack_report: pages::pack_io::PackReportPage::default(),
         confirm: widgets::confirm::ConfirmDialog::default(),
         deck_join: pages::deck_join::DeckJoinPage::default(),
         deck_edit: pages::deck_edit::DeckEditPage::default(),
+        board: pages::board::BoardPage::default(),
         pending_confirm: PendingConfirm::DeleteDeck,
         // SAFETY: 不传显示句柄（Windows 的 arboard 不需要；sw 探针同款，坑 #0 口径）。
         clipboard: unsafe { egui_winit::clipboard::Clipboard::new(None) },
@@ -426,6 +435,7 @@ impl App {
         self.report_perf(ui);
 
         self.leave_editor_flush(ui);
+        self.leave_board_flush(ui);
         self.evict_home_icons_once();
         self.first_frame(ui);
 
@@ -504,6 +514,38 @@ impl App {
             }
             self.deck_edit = pages::deck_edit::DeckEditPage::default();
             self.refresh_decks(ui.ctx());
+        }
+    }
+
+    /// 离开白板页（T55）：工作副本 flush 落库一次（本任务不做自动保存，T60 接），
+    /// 随后重置页面状态——下次进页 ensure_board 重新加载。编辑器离页 flush 同模式。
+    fn leave_board_flush(&mut self, ui: &egui::Ui) {
+        if self.route.current == pages::Page::Board || self.board.loaded_id.is_none() {
+            return;
+        }
+        let ctx = ui.ctx().clone();
+        self.persist_board(&ctx);
+        self.board = pages::board::BoardPage::default();
+    }
+
+    /// 白板工作副本落库（`board_for_save` = dirty 才有值；失败 toast 出声保留 dirty，
+    /// 用户重进页面前离页再 flush 兜底——编辑器 persist_editor_deck 同纪律）。
+    fn persist_board(&mut self, ctx: &egui::Context) {
+        let Some(store) = self.store.as_mut() else {
+            return;
+        };
+        let now = kz_store::now_iso();
+        let Some(mut board) = self.board.board_for_save() else {
+            return;
+        };
+        board.updated_at = now.clone();
+        match store.board_update(&board, &now) {
+            Ok(()) => self.board.mark_saved(),
+            Err(e) => self.toast.show(
+                ctx,
+                widgets::toast::Kind::Error,
+                format!("白板保存失败：{e}"),
+            ),
         }
     }
 
@@ -861,6 +903,12 @@ impl App {
                     self.toast
                         .show(ctx, widgets::toast::Kind::Warn, "送入白板——后续里程碑接入");
                 }
+                Some(widgets::hotkeys::Action::NewNote)
+                    if self.route.current == pages::Page::Board =>
+                {
+                    // T56：W 置位便签请求标志（坑 #61 置位点；T57 便签弹窗消费并清除）。
+                    self.board.want_new_note = true;
+                }
                 Some(widgets::hotkeys::Action::NewNote) => {
                     self.toast
                         .show(ctx, widgets::toast::Kind::Warn, "新建便签——后续里程碑接入");
@@ -1044,6 +1092,14 @@ impl App {
                         .unwrap_or_default();
                     self.deck_trash.open(ctx.time(), entries);
                 }
+                // zip 导出（T51 / #101⑤）：先开勾选浮层，确认后才 rfd 保存。
+                if std::mem::take(&mut self.decks_page.export_zip_request) {
+                    self.pack_export.open(ctx.time());
+                }
+                // zip 导入（T51）：rfd 选文件 → 备份 + 整包事务导入。
+                if std::mem::take(&mut self.decks_page.import_zip_request) {
+                    self.import_zip(ctx);
+                }
                 if self.decks_page.requested_new {
                     self.decks_page.requested_new = false;
                     self.open_deck_new(ctx);
@@ -1099,6 +1155,14 @@ impl App {
                 if let Some(p) = self.deck_edit.requested_page.take() {
                     self.route.switch_to(p, ctx.time());
                 }
+            } else if self.route.current == pages::Page::Board {
+                // T55：进页第一步 = 空库兜底一块默认板（T54 ensure_default_board 接线，
+                // 懒加载一次）；随后整页自管（画布 / 交互 / 撤销都在 BoardPage 内）。
+                if let Some(store) = self.store.as_mut() {
+                    self.board.ensure_board(store);
+                }
+                // T56：库句柄进页——标签行新建 / 切换 / 重命名 / 删除直接落库。
+                self.board.show(ui, self.store.as_mut());
             } else if self.route.current == pages::Page::Home {
                 // T22-②③：一二三屏+页底（hero M-19 + 轮播 + 今日一卡 + 页底三列）。
                 let shots_dir = self.shots_dir.clone();
@@ -1197,6 +1261,19 @@ impl App {
                     }
                 }
             }
+        }
+
+        // zip 导出勾选浮层（T51 / #101⑤ B 方案）：确认 → rfd 保存 → pack_export。
+        if self.pack_export.active() {
+            if let Some(include_images) = self.pack_export.show(ui, self.decks.len()) {
+                self.pack_export.close(ctx.time());
+                self.export_zip(ctx, include_images);
+            }
+        }
+
+        // zip 导入结果浮层（T51 / #101⑤）：设置键 import_result_popup 关时改 toast。
+        if self.pack_report.active() {
+            self.pack_report.show(ui);
         }
 
         // 新建卡组浮层（T28）：画在页面内容之上（不随 M-01 淡入透明）；
@@ -1642,38 +1719,28 @@ impl App {
         }
     }
 
-    /// T48 克隆（产品 39）：复制卡表 + 高亮与全部字段，新 id + 克隆名序号
-    /// （`next_clone_name`），更新时间为现在（排序排最前）。面板「克隆」的统一出口。
+    /// T48 克隆（产品 39）：复制卡表 + 高亮与全部字段，新 id + 克隆名序号。
+    /// 落库逻辑 = [`kz_store::Store::deck_clone`]（与 T52 接口共用一份）。
     fn clone_deck(&mut self, ctx: &egui::Context, id: &str) {
         let Some(store) = self.store.as_mut() else {
             self.toast
                 .show(ctx, widgets::toast::Kind::Warn, "用户库未打开，无法克隆");
             return;
         };
-        let Some(src) = store.deck_get(id).ok().flatten() else {
-            self.toast
-                .show(ctx, widgets::toast::Kind::Warn, "卡组不存在");
-            return;
-        };
         let now = kz_store::now_iso();
-        let list = store.deck_list().unwrap_or_default();
-        let name = kz_core::deck::next_clone_name(
-            &list.iter().map(|d| d.name.clone()).collect::<Vec<_>>(),
-            &src.name,
-        );
-        let mut d = src;
-        d.id = kz_store::new_deck_id();
-        d.name = name.clone();
-        d.created_at = now.clone();
-        d.updated_at = now;
-        match store.deck_insert(&d) {
-            Ok(()) => {
+        match store.deck_clone(id, &now) {
+            Ok(d) => {
+                let name = d.name.clone();
                 self.refresh_decks(ctx);
                 self.toast.show(
                     ctx,
                     widgets::toast::Kind::Success,
                     format!("已克隆为「{name}」"),
                 );
+            }
+            Err(kz_store::Error::NotFound(_)) => {
+                self.toast
+                    .show(ctx, widgets::toast::Kind::Warn, "卡组不存在");
             }
             Err(e) => self
                 .toast
@@ -1754,6 +1821,105 @@ impl App {
                 widgets::toast::Kind::Error,
                 format!("写入文件失败：{e}"),
             ),
+        }
+    }
+
+    /// T51 zip 导出（产品 62 / #101⑤）：勾选浮层确认后 rfd 落 `卡组库-YYYY-MM-DD.zip`。
+    /// 含图时渲染同步跑（release ~0.2s/套，藏在本浮层之后）——与 T47 出图同口径，
+    /// 实机明显卡顿再议后台线程（挂账实机项）。
+    fn export_zip(&mut self, ctx: &egui::Context, include_images: bool) {
+        let Some(store) = self.store.as_ref() else {
+            self.toast
+                .show(ctx, widgets::toast::Kind::Warn, "用户库未打开，无法导出");
+            return;
+        };
+        let date = kz_store::now_iso();
+        let file = format!("卡组库-{}.zip", &date[..10.min(date.len())]);
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("zip 压缩包", &["zip"])
+            .set_file_name(&file)
+            .save_file()
+        else {
+            return; // 用户取消
+        };
+        let zip = store.pack_export(&self.data, include_images, |d| self.render_deck_png(d).ok());
+        match zip {
+            Ok(bytes) => match std::fs::write(&path, &bytes) {
+                Ok(()) => self.toast.show(
+                    ctx,
+                    widgets::toast::Kind::Success,
+                    format!("已导出卡组库 {}", path.display()),
+                ),
+                Err(e) => self.toast.show(
+                    ctx,
+                    widgets::toast::Kind::Error,
+                    format!("写入文件失败：{e}"),
+                ),
+            },
+            Err(e) => self
+                .toast
+                .show(ctx, widgets::toast::Kind::Error, format!("导出失败：{e}")),
+        }
+    }
+
+    /// T51 zip 导入（产品 62）：rfd 选文件 → 备份 + 整包事务导入 → 结果浮层
+    /// （设置键 import_result_popup 关时只 toast 摘要，#101⑤）。
+    fn import_zip(&mut self, ctx: &egui::Context) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("zip 压缩包", &["zip"])
+            .pick_file()
+        else {
+            return; // 用户取消
+        };
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) => {
+                self.toast.show(
+                    ctx,
+                    widgets::toast::Kind::Error,
+                    format!("读取文件失败：{e}"),
+                );
+                return;
+            }
+        };
+        let report = match self.store.as_mut() {
+            Some(store) => {
+                let now = kz_store::now_iso();
+                let backups = user_root().join("backups");
+                store.pack_import(&self.data, &bytes, &now, &backups)
+            }
+            None => {
+                self.toast
+                    .show(ctx, widgets::toast::Kind::Warn, "用户库未打开，无法导入");
+                return;
+            }
+        };
+        match report {
+            Ok(report) => {
+                let popup = self
+                    .store
+                    .as_ref()
+                    .and_then(|s| {
+                        s.setting_get_typed::<bool>(kz_core::settings::keys::IMPORT_RESULT_POPUP)
+                            .ok()
+                    })
+                    .unwrap_or(true);
+                self.refresh_decks(ctx);
+                let summary = format!(
+                    "已导入 {} 套 · 跳过 {} · 错误 {}",
+                    report.imported,
+                    report.skipped.len(),
+                    report.errors.len()
+                );
+                if popup {
+                    self.pack_report.open(ctx.time(), report);
+                } else {
+                    self.toast.show(ctx, widgets::toast::Kind::Success, summary);
+                }
+            }
+            Err(e) => self
+                .toast
+                .show(ctx, widgets::toast::Kind::Error, format!("导入失败：{e}")),
         }
     }
 
@@ -1993,12 +2159,27 @@ impl App {
         }
     }
 
+    /// 退出路径的白板 flush（T55：dirty 工作副本关窗前落一次；失败只打日志不阻断退出）。
+    pub fn flush_board_on_exit(&mut self) {
+        if let Some(store) = self.store.as_mut() {
+            let now = kz_store::now_iso();
+            if let Some(mut board) = self.board.board_for_save() {
+                board.updated_at = now.clone();
+                if let Err(e) = store.board_update(&board, &now) {
+                    eprintln!("[kz] 退出时白板落库失败: {e}");
+                }
+            }
+        }
+    }
+
     /// 退出落盘（T22-①，决策 #56⑤：上次退出页 / 各页最后位置 / 动态列对象名）。
     /// state.json 是体验加速器（state.rs 模块注释）：写失败只打日志，绝不阻断退出。
     /// sw 后端退出（CloseRequested / ViewportCommand::Close / exiting 兜底）时调用。
     pub fn save_on_exit(&mut self) {
         // 编辑器未落库改动（含未提交名称）：关窗路径最后 flush 一次（失败不阻断退出）。
         self.flush_editor_on_exit();
+        // 白板未落库改动（T55）：同款关窗兜底。
+        self.flush_board_on_exit();
         // 编辑器不持久化（决策 #84）：退出时在编辑器 → 记卡组库，重启回落卡组库。
         let page = self.route.current.nav_page();
         self.state.last_page = Some(page.key().to_owned());

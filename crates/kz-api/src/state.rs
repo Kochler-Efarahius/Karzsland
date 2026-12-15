@@ -25,6 +25,8 @@ pub struct ApiState {
     pub official_version: String,
     /// 用户库（第二册 decks / settings 用）。`None` = 只读装配，这些端点一律 503。
     pub store: Option<SharedStore>,
+    /// 包导入的备份目录（T52；`with_user_db` 时与库一起注入）。`None` = packs 导入 503。
+    pub backups_dir: Option<PathBuf>,
     /// 卡组图导出的静态资源（第三册）。`None` = 图片端点 503（只读装配 / 测试）。
     /// **必须 Arc**：`State<ApiState>` 每个请求 clone 一份（axum `FromRef for T: Clone`），
     /// 字体是 ~36MB 的 `Vec<u8>`，裸存会让每个请求 memcpy 一次。
@@ -84,6 +86,7 @@ impl ApiState {
         let report = kz_store::open_user_db(db_path, backups_dir)
             .map_err(|e| format!("用户库打开失败：{e}"))?;
         self.store = Some(Arc::new(Mutex::new(report.store)));
+        self.backups_dir = Some(backups_dir.to_path_buf());
         Ok((self, report.recovered_from))
     }
 

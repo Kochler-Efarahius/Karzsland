@@ -223,3 +223,32 @@ fn cards_narrow_hides_detail() {
     );
     h.snapshot("cards_480_narrow");
 }
+
+/// 中立国家格（2026-12-15 neu 菱形圈接入）：窗高 1000 让国家 facet 全量入画，
+/// 拍横排中立行——原为虚线空框，现为图标。图标走 kz-media 异步解码（坑 #35，同
+/// decks_continue_card 的等待方式），解码未就绪时该格仍是空框，故先等落地再拍。
+/// （794 标准窗下中立行在视口外，既有黄金图全都不含它——侧栏 scroll_down 事件
+/// 实测不生效，遂用高窗。）
+#[test]
+fn cards_sidebar_neutral_icon() {
+    let data = load_official().expect("测试加载官方数据失败");
+    let mut h = harness(
+        egui::vec2(1440.0, 1000.0),
+        data,
+        AppState {
+            last_page: Some("cards".into()),
+            ..AppState::default()
+        },
+        Some(PathBuf::from(".kittest-no-media")),
+    );
+    h.run();
+    for _ in 0..30 {
+        h.run_steps(1);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        if with_app(&h, |a| a.media.icon_keys_with_prefix("neu") > 0) {
+            break;
+        }
+    }
+    h.run_steps(2);
+    h.snapshot("cards_sidebar_neutral");
+}

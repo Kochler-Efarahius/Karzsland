@@ -20,6 +20,10 @@ serde_json = "1"
 thiserror = "2"
 # T26：删除留痕（决策 #22）与备份/自愈日志——仅门面，subscriber 由 kz-app 装配
 tracing = "0.1"
+# T51 卡组库压缩包：与 kz-media 同款（default-features = false = 只 Stored，T40
+# 「zip 零增量」口径；依赖树零新增包）。本仓产出的包旧版 Python 可读；旧版
+# deflate 包反向不兼容（读侧报错，记验收文档）。
+zip = { version = "9.9.0", default-features = false }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 rusqlite = { version = "0.43", features = ["bundled"] }

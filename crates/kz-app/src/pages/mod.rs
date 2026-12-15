@@ -1,6 +1,7 @@
 //! 页面路由（T15 抽出）：页面清单、切换计数、淡入动画 id、未实现页空态。
 //! main.rs 只做启动与顶层布局；新增页面改这里，不动外壳。
 
+pub mod board;
 pub mod cards;
 pub mod deck_cover;
 pub mod deck_edit;
@@ -9,6 +10,7 @@ pub mod deck_new;
 pub mod deck_trash;
 pub mod decks;
 pub mod home;
+pub mod pack_io;
 
 use crate::style;
 
@@ -83,7 +85,7 @@ impl Page {
     pub fn implemented(self) -> bool {
         matches!(
             self,
-            Self::Home | Self::Cards | Self::Decks | Self::DeckEdit
+            Self::Home | Self::Cards | Self::Decks | Self::DeckEdit | Self::Board
         )
     }
 

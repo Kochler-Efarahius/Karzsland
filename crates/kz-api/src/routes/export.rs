@@ -174,7 +174,7 @@ pub(crate) async fn decks_export(
 }
 
 /// 卡组 → PNG 字节：core 规划 40 格，这里拼图片/图标路径并交给 kz-media 合成。
-fn render_deck_png(
+pub(crate) fn render_deck_png(
     deck: &kz_core::Deck,
     data: &OfficialData,
     assets: &ImageAssets,

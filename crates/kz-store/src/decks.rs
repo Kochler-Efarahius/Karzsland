@@ -28,31 +28,7 @@ const DECK_COLS: &str = "id, name, mode, main_nation, ally_nation, hq_name, card
 impl Store {
     /// 新建卡组行（id 冲突视为程序错误——[`new_deck_id`] 保证单机唯一）。
     pub fn deck_insert(&mut self, deck: &Deck) -> Result<()> {
-        self.write_tx(|conn| {
-            conn.execute(
-                "INSERT INTO decks(id, name, mode, main_nation, ally_nation, hq_name, cards_json, \
-                 cover_card_id, highlighted, main_cap, ally_cap, ally_gold_allowed, \
-                 created_at, updated_at, deleted_at)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,NULL)",
-                params![
-                    deck.id,
-                    deck.name,
-                    deck.mode,
-                    nation_to_col(deck.main_nation),
-                    nation_to_col(deck.ally_nation),
-                    deck.hq_name,
-                    cards_json(deck)?,
-                    deck.cover_card_id,
-                    deck.highlighted as i64,
-                    deck.main_cap.map(i64::from),
-                    deck.ally_cap.map(i64::from),
-                    deck.ally_gold_allowed.map(|b| b as i64),
-                    deck.created_at,
-                    deck.created_at, // 新建时 updated_at = created_at
-                ],
-            )?;
-            Ok(())
-        })
+        self.write_tx(|conn| insert_deck_in_tx(conn, deck, &deck.created_at))
     }
 
     /// 全列覆盖更新（不含 created_at）；`now` = 新 updated_at（[`super::db::now_iso`]）。
@@ -263,6 +239,26 @@ impl Store {
         Ok(n)
     }
 
+    /// 克隆（T48 / T52 接口共用一份逻辑）：复制卡表与全部字段，新 id + 克隆名序号
+    /// （[`kz_core::deck::next_clone_name`]），created/updated = `now`（排序排最前）。
+    /// 返回新卡组。
+    pub fn deck_clone(&mut self, id: &str, now: &str) -> Result<Deck> {
+        let src = self
+            .deck_get(id)?
+            .ok_or_else(|| Error::NotFound(format!("卡组 {id}")))?;
+        let list = self.deck_list()?;
+        let mut d = src;
+        d.id = new_deck_id();
+        d.name = kz_core::deck::next_clone_name(
+            &list.iter().map(|x| x.name.clone()).collect::<Vec<_>>(),
+            &d.name,
+        );
+        d.created_at = now.to_owned();
+        d.updated_at = now.to_owned();
+        self.deck_insert(&d)?;
+        Ok(d)
+    }
+
     /// 加 1 张卡（T31）：kz-core `can_add` 把关——违规 = [`Error::Rule`]，整次调用不写库
     /// （「能不能加」只认这一个出口，界面置灰与将来接口都走它）。返回卡组名供提示。
     pub fn deck_add_card(
@@ -281,6 +277,39 @@ impl Store {
         self.deck_update(&deck, now)?;
         Ok(deck.name)
     }
+}
+
+/// INSERT 一行 decks（[`Store::deck_insert`] 与包导入 T51 事务内共用一份 SQL——
+/// 两处各写一遍必然漂移）。`updated_at` 由调用方给：新建 = `created_at`，
+/// 包导入 = 批次时刻。
+pub(crate) fn insert_deck_in_tx(
+    conn: &rusqlite::Connection,
+    deck: &Deck,
+    updated_at: &str,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO decks(id, name, mode, main_nation, ally_nation, hq_name, cards_json, \
+         cover_card_id, highlighted, main_cap, ally_cap, ally_gold_allowed, \
+         created_at, updated_at, deleted_at)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,NULL)",
+        params![
+            deck.id,
+            deck.name,
+            deck.mode,
+            nation_to_col(deck.main_nation),
+            nation_to_col(deck.ally_nation),
+            deck.hq_name,
+            cards_json(deck)?,
+            deck.cover_card_id,
+            deck.highlighted as i64,
+            deck.main_cap.map(i64::from),
+            deck.ally_cap.map(i64::from),
+            deck.ally_gold_allowed.map(|b| b as i64),
+            deck.created_at,
+            updated_at,
+        ],
+    )?;
+    Ok(())
 }
 
 fn cards_json(deck: &Deck) -> Result<String> {

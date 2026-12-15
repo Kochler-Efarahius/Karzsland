@@ -9,6 +9,7 @@
 //! 渲染：kittest wgpu renderer（仅测试构建）。C8 起按页面分文件：
 //! `harness`（统一构造 + 工具 + 样例）/ `cards` / `home` / `decks` / `editor`。
 
+mod board;
 mod cards;
 mod decks;
 mod editor;

@@ -6,7 +6,7 @@ use axum::{
     extract::DefaultBodyLimit,
     http::{header::HOST, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use serde_json::Value;
@@ -25,10 +25,13 @@ use crate::error::*;
 use crate::openapi::ApiDoc;
 use crate::routes::cards::{card_detail, cards, health, meta, random_cards, stats};
 use crate::routes::decks::{
-    decks_add_card, decks_create, decks_delete, decks_detail, decks_list, decks_update,
+    decks_add_card, decks_clone, decks_create, decks_delete, decks_detail, decks_list,
+    decks_set_cover, decks_stats, decks_update,
 };
 use crate::routes::export::{decks_export, decks_import};
+use crate::routes::packs::{packs_export, packs_import};
 use crate::routes::settings::{settings_get, settings_list, settings_put};
+use crate::routes::trash::{trash_list, trash_purge, trash_restore};
 use crate::state::{ApiState, ImageAssets};
 
 // ── 装配 ─────────────────────────────────────────────────────────────
@@ -52,6 +55,19 @@ pub fn router(state: ApiState) -> Router {
             get(decks_detail).patch(decks_update).delete(decks_delete),
         )
         .route("/api/v1/decks/{id}/cards", post(decks_add_card))
+        // 第 4 册（T52）：卡组库管理——克隆 / 封面 / 统计 / 回收站 / 压缩包。
+        .route("/api/v1/decks/{id}/clone", post(decks_clone))
+        .route("/api/v1/decks/{id}/cover", put(decks_set_cover))
+        .route("/api/v1/decks/stats", get(decks_stats))
+        .route("/api/v1/trash", get(trash_list))
+        .route("/api/v1/trash/{id}/restore", post(trash_restore))
+        .route("/api/v1/trash/{id}", delete(trash_purge))
+        .route("/api/v1/packs/export", get(packs_export))
+        // 含图包可达数十 MB：本路由单独放宽（全局 8MB 桩口径不动）。
+        .route(
+            "/api/v1/packs/import",
+            post(packs_import).layer(DefaultBodyLimit::max(crate::routes::packs::PACK_BODY_LIMIT)),
+        )
         .route("/api/v1/settings", get(settings_list))
         .route(
             "/api/v1/settings/{key}",
@@ -76,6 +92,7 @@ pub fn load_data(data_dir: &Path) -> Result<ApiState, KzError> {
         data: Arc::new(OfficialData::build(cards, relations, hqs)?),
         official_version: read_official_version(data_dir),
         store: None,
+        backups_dir: None,
         images: None,
     })
 }

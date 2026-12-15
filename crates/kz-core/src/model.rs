@@ -106,7 +106,8 @@ impl Card {
 }
 
 impl Nation {
-    /// 国家图标的资源词干（`assets/nations/{词干}_k.png` 的命名契约；中立无图标）。
+    /// 国家图标的资源词干（`assets/nations/{词干}_k.png` 的命名契约；中立 = "neu"
+    /// 菱形圈，2026-12-15 接入，内芯透明）。
     /// UI 组件（kz-app `nation_grid`）与卡组图/接口导出共用这一份映射。
     pub fn icon_stem(self) -> Option<&'static str> {
         Some(match self {
@@ -120,7 +121,7 @@ impl Nation {
             Self::Poland => "pol",
             Self::Finland => "fin",
             Self::Anzac => "anz",
-            Self::Neutral => return None,
+            Self::Neutral => "neu",
         })
     }
 }

@@ -92,15 +92,147 @@ fn decks_panel_expand() {
     h.snapshot("decks_panel_expand");
 }
 
+/// 置灰层动效（2026-12-15）：MOTION_SMALL 进 180ms / 出 120ms。像素探针 = 被蒙卡
+/// 信息条（纯黑 INK）：蒙白 178 静止时探针恰 178；起蒙一帧远低于 178（淡入初期）；
+/// 点置灰收起后一帧介于 178 与原色 0 之间（淡出中），退完回原色；淡出期豁免
+/// 上一次被选中的那张（不蒙白）。步长 1/60 = 一帧 16.7ms，读像素写法同
+/// one_px_border_is_one_physical_row_at_125。
+#[test]
+fn decks_veil_fades_in_and_out() {
+    let mut h = decks_harness_fast(egui::vec2(1440.0, 794.0), deck_sample(), "veil");
+    goto_decks(&mut h);
+    h.run();
+    // 探针点 = 卡格信息条内、文字外（左缘 +3、底缘上 4）。
+    let probe = |h: &Harness<'static, HeldApp>, label: &str| {
+        let r = h.get_by_label(label).rect();
+        egui::Pos2::new(r.left() + 3.0, r.bottom() - 4.0)
+    };
+    let p_veiled = probe(&h, "卡组 测试卡组 6"); // 不被点 → 蒙白
+    let p_exempt = probe(&h, "卡组 测试卡组 3"); // 被点 → 淡出期豁免
+    let px = |h: &mut Harness<'static, HeldApp>, p: egui::Pos2| {
+        h.render()
+            .expect("渲染当前帧")
+            .get_pixel(p.x as u32, p.y as u32)
+            .0[0]
+    };
+    // —— 淡入：click 排 3 事件，step 一帧派发一个；松开帧的 veil_t 在帧头已算完
+    // （selected 尚未翻转）仍是 0，再走两帧 = 淡入初期 ≈64（MOTION_SMALL 进 180ms
+    // cubic_out，kittest predicted_dt = 步长 1/60）——远低于静止值 178。
+    h.get_by_label("卡组 测试卡组 3").click();
+    h.step();
+    h.run_steps(2);
+    let rising = px(&mut h, p_veiled);
+    assert!(
+        rising > 10 && rising < 120,
+        "起蒙两帧应在淡入初期（10–120）：{rising}，静止值 178"
+    );
+    h.run_steps(20); // 180ms 播完
+    let rest = px(&mut h, p_veiled);
+    assert!((178i32 - rest as i32).abs() <= 2, "静止蒙白应 ≈178：{rest}");
+    // —— 收起：点被蒙的卡组 6——置灰层注册在上，点击被它吸收 = 收起（若落到
+    // 下层卡会把选中切成卡组 6，selected 就不是 None 了）。松开帧仍画满 178，
+    // 再走两帧 = 淡出中（出 120ms cubic_in）≈88，介于 178 与原色 0 之间。
+    h.get_by_label("卡组 测试卡组 6").click();
+    h.step();
+    h.run_steps(2);
+    assert!(
+        with_app(&h, |a| a.decks_page.selected.is_none()),
+        "点置灰没收起面板"
+    );
+    let falling = px(&mut h, p_veiled);
+    assert!(
+        falling > 20 && falling < 158,
+        "收起一帧应在淡出中（介于 178 与原色 0 之间）：{falling}"
+    );
+    // 淡出期豁免：上一次被选中的卡组 3 不蒙白（探针回到原色纯黑）。
+    let exempt = px(&mut h, p_exempt);
+    assert!(exempt <= 2, "淡出期上一次被选中的卡不应蒙白：{exempt}");
+    h.run_steps(20); // 120ms 播完
+    let settled = px(&mut h, p_veiled);
+    assert!(settled <= 2, "淡出完成后应回到未蒙白原色 0：{settled}");
+}
+
 /// T47 列表视图（G3 / #101③）：页头 ≡ 切换的密集多列列表——直驱 view_list 免
-/// 模拟点击，快照固化列表形态。
+/// 模拟点击，快照固化列表形态。切页淡入要走完再拍：goto_decks 把切页时刻记在
+/// 第 1 秒，run_steps(2) 时钟才 ~0.03s、淡入未开始——旧黄金图整面黑、列表空白
+/// 对空白恒过（2026-12-15 修复）。
 #[test]
 fn decks_list_view() {
     let mut h = decks_harness_fast(egui::vec2(1440.0, 794.0), deck_sample(), "list-view");
     goto_decks(&mut h);
     with_app_mut(&h, |a| a.decks_page.view_list = true);
-    h.run_steps(2);
+    h.run(); // 淡入播完（请求重绘的帧 run 自己会续跑）
     h.snapshot("decks_list_view");
+}
+
+/// 列表视口撑满剩余高度（决策 #104 追加批注 2026-12-15「把写死的部分改好」）：
+/// 旧实现写死 4 行半 ≈149px，卡组再多也只在 149px 里滚。30 套样例下「卡组 29」
+/// 在第 7 行（top ≈ 243 > 75+149 = 224，旧视口看不到；撑满后视口 ≈719 一定在屏）。
+#[test]
+fn decks_list_viewport_full() {
+    let base = deck_sample();
+    let mut decks = base.clone();
+    while decks.len() < 30 {
+        let i = decks.len();
+        let mut d = base[i % base.len()].clone();
+        d.id = format!("d{i}");
+        d.name = format!("测试卡组 {}", i + 1);
+        decks.push(d);
+    }
+    let mut h = decks_harness_fast(egui::vec2(1440.0, 794.0), decks, "list-viewport");
+    goto_decks(&mut h);
+    with_app_mut(&h, |a| a.decks_page.view_list = true);
+    h.run();
+    let r29 = h.get_by_label("卡组 测试卡组 29").rect();
+    assert!(
+        (r29.top() - 243.0).abs() < 1.5 && r29.top() < 794.0,
+        "第 7 行应在撑满后的视口内（top ≈243）：{}",
+        r29.top()
+    );
+    h.snapshot("decks_list_30");
+}
+
+/// 列表视图走真实入口：点页头「切换视图」钮（≡，无障碍 label）→ view_list 翻真，
+/// 列表可见非空白（回归：列表分支透明度曾反向写成淡出，实机整面空白）。
+/// 一行 5 条断言（#101③ + 决策 #104 追加批注「按 5 条修改」）：1440 标准窗下第一行
+/// = [新建占位][继续占位][卡组1][卡组2][卡组3]——条目 1 与 3 同行、条目 4 换行
+/// （4 条时卡组 3 就会掉到第二行）；条目宽 ≈ (1185−4×8)/5 ≈ 230.6（4 等分是 290）。
+#[test]
+fn decks_list_view_toggled() {
+    let mut h = decks_harness_fast(egui::vec2(1440.0, 794.0), deck_sample(), "list-toggled");
+    goto_decks(&mut h);
+    h.run();
+    h.get_by_label("切换视图").click();
+    h.run();
+    assert!(
+        with_app(&h, |a| a.decks_page.view_list),
+        "点切换视图钮没切到列表"
+    );
+    let r1 = h.get_by_label("卡组 测试卡组 1").rect();
+    let r3 = h.get_by_label("卡组 测试卡组 3").rect();
+    let r4 = h.get_by_label("卡组 测试卡组 4").rect();
+    // 一行 5 条 = 第一行 [新建占位][继续占位][卡组1][卡组2][卡组3]：条目 1 与 3 同行、
+    // 条目 4 换行（4 条时卡组 3 就会掉到第二行）；条目宽 ≈ (1185−4×8)/5 ≈ 230.6
+    // （4 等分是 290）。
+    assert!(
+        (r1.top() - r3.top()).abs() < 1.0 && r4.top() > r3.top() + 1.0,
+        "一行应 5 条：r1 top={} r3 top={} r4 top={}",
+        r1.top(),
+        r3.top(),
+        r4.top()
+    );
+    assert!(
+        (r1.width() - 230.6).abs() < 1.0,
+        "条目宽应 ≈230.6（5 等分）：{}",
+        r1.width()
+    );
+    let r7 = h.get_by_label("卡组 测试卡组 7").rect();
+    assert!(
+        r7.top() < 794.0,
+        "视口撑满剩余高度后第二行应在首屏：条目 7 top={}",
+        r7.top()
+    );
+    h.snapshot("decks_list_view_toggled");
 }
 
 #[test]
@@ -613,6 +745,51 @@ fn decks_cover_overlay() {
     h.snapshot("decks_cover_overlay");
 }
 
+/// T48 封面确认走真实链路（2026-12-15 修复：点卡从未写回 selected——选中框不动、
+/// 「确认」返回的一直是打开时的旧封面）。d3 有两种卡（7Z ×18 + great_patriotic_war
+/// ×1），点后者格（label = 「设为封面 {卡名}」）→「确认」→ 落库 cover_card_id = 被点的卡。
+/// 直驱 open（面板钮 accesskit 节点查不到，见 decks_panel_expand 注）。
+#[test]
+fn decks_cover_pick_then_confirm() {
+    let mut h = store_harness("cover-pick", &deck_sample());
+    with_app_mut(&h, |a| {
+        let d = a
+            .decks
+            .iter()
+            .find(|d| d.id == "d3")
+            .cloned()
+            .expect("样例里没有 d3");
+        assert_eq!(d.cover_card_id, None, "样例 d3 应无封面");
+        a.deck_cover.open(0.0, &d, &a.data);
+    });
+    h.run_steps(12); // 浮层打开动画播完
+    let name = with_app(&h, |a| {
+        a.data
+            .card("great_patriotic_war")
+            .map(|c| c.name.clone())
+            .expect("great_patriotic_war 不在官方数据")
+    });
+    h.get_by_label(&format!("设为封面 {name}")).click();
+    h.run(); // 点选写回 selected（黑粗框下一帧出现）
+    h.get_by_label("确认").click();
+    h.run();
+    with_app(&h, |a| {
+        let cover = a
+            .store
+            .as_ref()
+            .unwrap()
+            .deck_get("d3")
+            .unwrap()
+            .unwrap()
+            .cover_card_id;
+        assert_eq!(
+            cover.as_deref(),
+            Some("great_patriotic_war"),
+            "确认没把点选的卡落成封面"
+        );
+    });
+}
+
 // ===== T49 筛选浮层 =====
 
 /// T49 筛选命中逻辑（产品 41）：主国 / 星标 / 张数段逐段断言（`filtered` pub 直驱，
@@ -657,6 +834,17 @@ fn decks_filter_overlay() {
     h.get_by_label("筛选 1").click();
     h.step();
     h.run_steps(6); // Popup 展开动画走完再拍
+                    // 右缘对齐（2026-12-15）：面板实矩形（Area 响应）右缘 = 「导出 zip」按钮右缘，
+                    // 容差 0.51（实现细节内的亚像素误差；黄金图实测右边框同列）。
+    with_app(&h, |a| {
+        let panel = a.decks_page.filter_panel_rect.expect("筛选面板矩形没记录");
+        let right = a.decks_page.export_btn_right;
+        assert!(
+            (panel.right() - right).abs() <= 0.51,
+            "面板右缘 {} 没对准「导出 zip」右缘 {right}",
+            panel.right()
+        );
+    });
     h.snapshot("decks_filter_overlay");
 }
 

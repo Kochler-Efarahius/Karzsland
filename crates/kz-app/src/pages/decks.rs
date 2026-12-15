@@ -32,6 +32,11 @@ const COLS: usize = 10;
 /// 单卡最小宽（窗口自适应：卡宽低于此值降列数保文本可读——需求方 2026-12-12 指令；
 /// 120 = 「苏联 + 美国」+双图标+名称省略的可读下限示意值，可调）。
 const MIN_TILE_W: f32 = 120.0;
+/// 列表条目最小宽（#101③「一行 5 条自适应」）：1440 标准窗可用内容宽 ≈1187 →
+/// 1187 / 232 = 5.1 出满 5 条；窄窗照旧降列。232 = 序号 + 双国名（各 46）+ 名称区
+/// ≈134px（11px 字号约 12 个汉字）的可读下限。原 240 在 1440 下只出 4 条
+/// （1187 / 240 = 4.94 向下取整），2026-12-15 需求方批注「按 5 条修改」。
+const LIST_ITEM_MIN_W: f32 = 232.0;
 /// 间隙 8px（决策 #69④，卡牌库 GAP 同款）。
 const GAP: f32 = 8.0;
 /// 整卡比例 = 卡图同款 416:585（样机 `.kz-dcard::before` aspect-ratio 实值；
@@ -43,13 +48,23 @@ const META_H: f32 = 52.0;
 const ROWS: f32 = 4.0;
 /// 第五行露出比例（滚动暗示，卡牌库 PEEK_FRACTION 同款口径）。
 const PEEK: f32 = 0.2;
-/// 封面裁剪区域（需求方 2026-12-12 裁剪示范定稿：原图 416×585 → x 13..403 / y 84..392，
-/// 归一化——去掉卡牌边框/名称栏/费用柱等 UI 元素，只留中部艺术区）。
-const COVER_CROP: (f32, f32, f32, f32) = (13.0 / 416.0, 84.0 / 585.0, 403.0 / 416.0, 392.0 / 585.0);
+/// 封面裁剪区域（需求方 2026-12-15 画图手裁定稿，替换 12-12 的 x 13..403 / y 84..392）：
+/// 在原图 416×585 的 **3 倍放大副本**上框选，框 = x 34..1214 / y 253..1118（放大图像素），
+/// 逐字节匹配回原图后除 3、再归一化。纵向 ≈84–373：上缘在单位卡标题栏之下，下缘在
+/// 指令卡「！」徽记与单位卡攻防盾之上——指令卡与单位卡共用同一块，不分卡型。
+const COVER_CROP: (f32, f32, f32, f32) = (
+    34.0 / 3.0 / 416.0,
+    253.0 / 3.0 / 585.0,
+    1214.0 / 3.0 / 416.0,
+    1118.0 / 3.0 / 585.0,
+);
 /// 彩蛋金锤镰★图案（需求方成品图抠金 292×403 透明底，#69⑦；include_bytes 内嵌
 /// 零运行时 IO，#25 报备 ~4KB）。
 const EGG_IMG: &[u8] = include_bytes!("../../assets/hammer-sickle-gold.png");
 const EGG_RATIO: f32 = 292.0 / 403.0;
+/// 筛选浮层 Frame 内边距与描边宽（内容宽 = 外宽 − 2×(内边距+描边)；曾散落写死）。
+const FILTER_PAD: f32 = 12.0;
+const FILTER_STROKE: f32 = 1.0;
 
 /// 卡组库页状态（T27）：选中与定位均为内存态；操作面板随 T47。
 /// T47 操作面板动作（面板 8 格 → app.rs 统一判定出口；「分析」置灰不发、
@@ -85,13 +100,24 @@ pub struct DecksPage {
     pub paste_import_request: bool,
     /// 页头「回收站」点击上报（T50）：app.rs 拉条目开浮层。
     pub trash_request: bool,
+    /// 页头「导出 zip」点击上报（T51）：app.rs 开导出勾选浮层（#101⑤ B 方案）。
+    pub export_zip_request: bool,
+    /// 页头「导入 zip」点击上报（T51）：app.rs rfd 选文件 → pack_import。
+    pub import_zip_request: bool,
     /// 视图切换（T47 / 草图 G3）：false = 网格（默认），true = 密集多列列表。
     pub view_list: bool,
     /// 筛选浮层开合（T49 修订：手动 Area 自持——Popup toggle 被页面重绘重置，
     /// 点面板内按键面板消失，2026-12-16 反馈）。
     pub filter_open: bool,
+    /// 页头「导出 zip」按钮右缘（筛选浮层右缘对齐目标，2026-12-15；浮层画在该钮
+    /// 之前，用的是上一帧值——≤ 0 = 还没量到，本帧不画面板）。
+    pub export_btn_right: f32,
+    /// 筛选浮层面板实矩形（Area 响应；测试断言与「导出 zip」右缘对齐用）。
+    pub filter_panel_rect: Option<Rect>,
     /// 面板展开动画起点（M-12 滑动：面板从被点卡下方滑出，clip 高 0→178）。
     panel_opened_at: Option<f64>,
+    /// 上一次被选中的卡组 id（置灰收起的淡出期豁免这张——白幕退去不蒙它，2026-12-15）。
+    veil_last: Option<String>,
     /// 筛选主国（T49 面板接线；Some = 已筛选）。
     pub filter_main: Option<Nation>,
     /// 筛选盟国（Some = 已筛选）。
@@ -253,20 +279,26 @@ impl DecksPage {
             if f_resp.clicked() {
                 self.filter_open = !self.filter_open;
             }
-            if self.filter_open {
+            if self.filter_open && self.export_btn_right > 0.0 {
                 // 手动 Area 浮层（2026-12-16 反馈：Popup toggle 状态被页面重绘重置，
                 // 点面板内按键面板就消失）——开合自持 `filter_open`，点面板外 / Esc 关。
                 let mut panel_hover = false;
-                egui::Area::new(Id::unique("decks_filter_panel"))
+                // 右缘对齐「导出 zip」（需求方 2026-12-15 拍板：左上角位置不变、国家格
+                // 比例不变、面板右边框 = 按钮右边框）。外宽钉死 = 按钮右缘 − 筛选钮左缘；
+                // 内容宽 = 外宽 − 2×(内边距+描边)（Frame 描边画 Inside，egui frame.rs）。
+                // set_width 同时钉 min/max——曾用 set_min_width(330.0)，只是下限，面板
+                // 被 Area 首帧默认 600 宽和国家格 available_width 撑成 600（2026-12-15 修复）。
+                let outer_w = self.export_btn_right - f_resp.rect.left();
+                let area = egui::Area::new(Id::unique("decks_filter_panel"))
                     .order(egui::Order::Foreground)
                     .fixed_pos(f_resp.rect.left_bottom() + Vec2::new(0.0, 4.0))
                     .show(ui, |ui| {
                         egui::Frame::new()
                             .fill(style::BG)
-                            .stroke(Stroke::new(1.0, style::INK))
-                            .inner_margin(12.0)
+                            .stroke(Stroke::new(FILTER_STROKE, style::INK))
+                            .inner_margin(FILTER_PAD)
                             .show(ui, |ui| {
-                                ui.set_min_width(330.0);
+                                ui.set_width(outer_w - 2.0 * (FILTER_PAD + FILTER_STROKE));
                                 // ── 国家：上行 = 主国候选，下行 = 盟国候选（主国未选
                                 // 灰置——deck_new M-10 同款灰置方式，需求方 2026-12-16
                                 // 指定）；格高 = 卡牌比例（格宽 × 585/416）──
@@ -435,6 +467,7 @@ impl DecksPage {
                                 panel_hover = ui.rect_contains_pointer(ui.min_rect());
                             });
                     });
+                self.filter_panel_rect = Some(area.response.rect);
                 // 点面板外 / Esc 关（面板内点击不算外——含面板按钮自身）。
                 let any_click = ui.input(|i| i.pointer.any_click());
                 let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
@@ -463,13 +496,28 @@ impl DecksPage {
             {
                 self.trash_request = true;
             }
-            for label in ["导入 zip", "导出 zip"] {
-                ui.add(
-                    egui::Button::new(txt(label).color(style::MUTED2))
+            // zip 导入导出（T51）：占位灰字转正——导出开勾选浮层、导入 rfd 选文件。
+            if ui
+                .add(
+                    egui::Button::new(txt("导入 zip").color(style::INK))
                         .fill(style::BG)
                         .stroke(Stroke::new(1.0, style::HAIR))
                         .corner_radius(0.0),
-                );
+                )
+                .clicked()
+            {
+                self.import_zip_request = true;
+            }
+            let export_resp = ui.add(
+                egui::Button::new(txt("导出 zip").color(style::INK))
+                    .fill(style::BG)
+                    .stroke(Stroke::new(1.0, style::HAIR))
+                    .corner_radius(0.0),
+            );
+            // 筛选浮层右缘对齐目标（浮层画在本帧靠前处，用的是上一帧的这个值）。
+            self.export_btn_right = export_resp.rect.right();
+            if export_resp.clicked() {
+                self.export_zip_request = true;
             }
             // 视图切换单钮（2026-12-16 需求方反馈：两钮合一）——恒 ≡ 三横线自绘
             // （T08 子集无 U+2261，epaint 缺字 panic，坑 #73）：网格态白底黑线（点了
@@ -489,8 +537,9 @@ impl DecksPage {
             });
         });
 
-        // 列表视图列数（T47 G3 密集多列）：条目下限 240 宽，窄窗降列（网格同款思路）。
-        let list_cols = ((content_w / 240.0).floor() as usize).clamp(2, COLS);
+        // 列表视图列数（T47 G3 / #101③ 一行 5 条）：条目下限 [`LIST_ITEM_MIN_W`]，
+        // 窄窗降列（网格同款思路）。
+        let list_cols = ((content_w / LIST_ITEM_MIN_W).floor() as usize).clamp(2, COLS);
         let list_w = (content_w - (list_cols as f32 - 1.0) * GAP) / list_cols as f32;
 
         // M-11 重排淡入：切换星标后网格整片透明度渐入（时长 = 中档；动画期自请重绘）。
@@ -502,6 +551,24 @@ impl DecksPage {
             }
             (e / dur).clamp(0.0, 1.0)
         });
+
+        // 置灰层动效（T47 三层 · MOTION_SMALL：进 180ms cubic_out / 出 120ms cubic_in）。
+        // 三个视图分支都要经过这一行，收起动画才走得完；淡出期豁免上一次被选中的
+        // 那张（白幕退去时不蒙它）。
+        if self.selected.is_some() {
+            self.veil_last = self.selected.clone();
+        }
+        let veil_exempt_cell = self
+            .veil_last
+            .as_deref()
+            .and_then(|id| decks.iter().position(|d| d.id == id))
+            .map(|p| p + 2);
+        let veil_t = anim::toggle(
+            ui.ctx(),
+            Id::unique("decks_veil"),
+            self.selected.is_some(),
+            style::MOTION_SMALL,
+        );
 
         let located = self.located.clone();
         let icon_dir = crate::app::icon_dir();
@@ -579,19 +646,16 @@ impl DecksPage {
             let total_cells =
                 deck_last_cell + usize::from(panel_cell.is_some_and(|c| c == deck_last_cell));
             let total_rows = total_cells.div_ceil(list_cols);
-            let reorder_t = self.reorder_at.map(|t0| {
-                let e = (ui.ctx().time() - t0) as f32;
-                if e < 0.20 {
-                    ui.ctx().request_repaint();
-                }
-                (e / 0.20).clamp(0.0, 1.0)
-            });
             let mut grid_ui =
                 ui.new_child(egui::UiBuilder::new().max_rect(ui.available_rect_before_wrap()));
-            if let Some(t) = reorder_t {
-                grid_ui.set_opacity(1.0 - t * 0.999);
-            }
-            let viewport_h = (4.0 * item_h + 4.0 * GAP + 0.2 * item_h).min(ui.available_height());
+            // M-11 重排淡入与网格分支同源（函数头已算好的 reorder_t，MOTION_MID）。
+            // 旧实现 1−t 写反成淡出、且时长另起 0.20 秒——动画走完停在 0.001，列表
+            // 整面近乎全透明（2026-12-15 修复）。
+            grid_ui.set_opacity(reorder_t.unwrap_or(1.0));
+            // 视口撑满剩余高度（决策 #104 追加批注 2026-12-15「把写死的部分改好」）：
+            // 旧实现写死 4 行半 ≈149px（4×28 + 4×8 + 0.2×28），卡组再多也只在这一段
+            // 里滚动——与网格分支「占满可用、窗高不足收缩」的口径不一致。
+            let viewport_h = ui.available_height();
             egui::ScrollArea::vertical()
                 .auto_shrink(false)
                 .max_height(viewport_h)
@@ -631,6 +695,8 @@ impl DecksPage {
                                         &resp,
                                         cell,
                                         selected_cell,
+                                        veil_t,
+                                        veil_exempt_cell,
                                         &mut self.selected,
                                         &mut self.panel_opened_at,
                                     );
@@ -713,6 +779,8 @@ impl DecksPage {
                                         &resp,
                                         cell,
                                         selected_cell,
+                                        veil_t,
+                                        veil_exempt_cell,
                                         &mut self.selected,
                                         &mut self.panel_opened_at,
                                     );
@@ -736,6 +804,8 @@ impl DecksPage {
                                         &resp,
                                         cell,
                                         selected_cell,
+                                        veil_t,
+                                        veil_exempt_cell,
                                         &mut self.selected,
                                         &mut self.panel_opened_at,
                                     );
@@ -826,6 +896,8 @@ impl DecksPage {
                                             &resp,
                                             cell,
                                             selected_cell,
+                                            veil_t,
+                                            veil_exempt_cell,
                                             &mut self.selected,
                                             &mut self.panel_opened_at,
                                         );
@@ -845,6 +917,18 @@ impl DecksPage {
     }
 }
 
+/// 卡组卡两块区域：封面区（上）+ 信息条（下）。输入已对齐物理像素的卡格
+/// （[`pixel::snap_rect`]）。两块共用同一对竖边——左右严格对齐（需求方 2026-12-15
+/// 实机反馈「图与底栏左右没对齐，必须严格对齐」）；接缝线单独对齐物理像素：
+/// `META_H` 在 1.1 / 1.3 这类缩放下不是整物理像素（52pt × 1.1 = 57.2px），不对齐会
+/// 落在两行像素之间（坑 #47 同类）。信息条高随之取整，与 `META_H` 差不到 1 物理像素。
+fn card_rects(rect: Rect, ppp: f32) -> (Rect, Rect) {
+    let split_y = pixel::snap(rect.bottom() - META_H, ppp);
+    let art = Rect::from_min_max(rect.min, Pos2::new(rect.right(), split_y));
+    let meta = Rect::from_min_max(Pos2::new(rect.left(), split_y), rect.max);
+    (art, meta)
+}
+
 /// 卡组卡（样机 kz-dcard + 决策 #69）：封面铺满整卡（416:585），信息条叠加卡内底部。
 #[allow(clippy::too_many_arguments)]
 fn paint_deck_card(
@@ -862,7 +946,10 @@ fn paint_deck_card(
     // 卡格四边落物理像素网格（坑 #47 口径）：tile_h = tile_w × 1.406 常是小数——
     // 封面区与黑栏的接缝落在两行物理像素之间，1px 缝摊两行各六成；蒙白置灰后
     // 背景变亮缝更扎眼（2026-12-16 需求方实机反馈「图与底栏没对齐」）。
-    let rect = pixel::snap_rect(rect, ui.ctx().pixels_per_point());
+    let ppp = ui.ctx().pixels_per_point();
+    let rect = pixel::snap_rect(rect, ppp);
+    // 封面区（上）与信息条（下）：左右严格同边、接缝落物理像素行（[`card_rects`]）。
+    let (art, meta) = card_rects(rect, ppp);
     // 封面：显式封面 > 主国卡池循环取（product-spec 42，deck_cover_pick 纯函数）。
     let cover_id = deck.cover_card_id.clone().or_else(|| {
         // 池 = 主国**可构筑**卡（决策 #33：老兵 / 衍生物不可构筑——漏滤会抽到
@@ -887,10 +974,6 @@ fn paint_deck_card(
 
     // 封面区 = 黑条**外**的上部（2026-12-12 需求方改造：原整卡铺底+黑条叠加在裁剪
     // 源图下不可用）；图等比缩放 cover-fit 居中裁切填满封面区，不留白。
-    let art = Rect::from_min_size(
-        rect.left_top(),
-        Vec2::new(rect.width(), rect.height() - META_H),
-    );
     if let Some(tex) = loaded {
         // cover-fit（需求方确认预览 2026-12-12）：先取 [`COVER_CROP`] 艺术区，区内按
         // 封面区比例居中裁切——区更扁裁图上下、区更瘦裁图左右；不留白。
@@ -914,10 +997,6 @@ fn paint_deck_card(
     }
 
     // 信息条（#69⑥⑦）：彩蛋 > 金条高亮 > 普通黑条。
-    let meta = Rect::from_min_size(
-        Pos2::new(rect.left(), rect.bottom() - META_H),
-        Vec2::new(rect.width(), META_H),
-    );
     let egg = is_soviet_flag_egg(deck);
     let gold = deck.highlighted && !egg;
     painter.rect_filled(
@@ -1260,6 +1339,11 @@ fn dashed_rect(p: &egui::Painter, rect: Rect, color: Color32, dash: f32, gap: f3
 
 /// T47 三层置灰（中间层）：面板展开时蒙住非被点格（淡白），点击 = 收起面板返回。
 /// 注册在格内容之后 = 层序在上（点击被本层吸收，下层卡不响应）。
+/// 动效 = MOTION_SMALL（`veil_t`：进 180ms / 出 120ms，2026-12-15）——
+/// - 有选中：画白（alpha = 178 × veil_t）并注册点击（点置灰收起面板）；
+/// - 无选中但仍在淡出（veil_t > 0）：只画不注册点击（点击穿透到下层卡），
+///   豁免上一次被选中的那张（`exempt_cell`）；
+/// - 其余（无选中且已退完）：直接返回。
 #[allow(clippy::too_many_arguments)]
 fn veil_over(
     ui: &mut egui::Ui,
@@ -1267,16 +1351,21 @@ fn veil_over(
     resp: &egui::Response,
     cell: usize,
     selected_cell: Option<usize>,
+    veil_t: f32,
+    exempt_cell: Option<usize>,
     selected: &mut Option<String>,
     panel_opened_at: &mut Option<f64>,
 ) {
     let is_selected = selected_cell.map(|s| cell == s).unwrap_or(false);
-    if selected.is_some() && !is_selected {
+    if selected.is_some() {
+        if is_selected {
+            return;
+        }
         let veil = ui.interact(rect, resp.id.with("veil"), egui::Sense::click());
         ui.painter().rect_filled(
             rect,
             0.0,
-            Color32::from_rgba_unmultiplied(255, 255, 255, 178),
+            Color32::from_rgba_unmultiplied(255, 255, 255, (178.0 * veil_t) as u8),
         );
         veil.widget_info(|| {
             egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, "收起操作面板")
@@ -1285,6 +1374,12 @@ fn veil_over(
             *selected = None;
             *panel_opened_at = None;
         }
+    } else if veil_t > 0.0 && exempt_cell != Some(cell) {
+        ui.painter().rect_filled(
+            rect,
+            0.0,
+            Color32::from_rgba_unmultiplied(255, 255, 255, (178.0 * veil_t) as u8),
+        );
     }
 }
 
@@ -1487,4 +1582,47 @@ fn paint_list_item(
             format!("卡组 {}", d.name),
         )
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 封面区与信息条左右严格同边、接缝落物理像素行（需求方 2026-12-15 实机反馈
+    /// 「图与底栏没对齐」的防复发线）：任意缩放、小数起点下四条边都是整物理像素。
+    #[test]
+    fn cover_and_meta_share_left_right_edges() {
+        for ppp in [1.0, 1.1, 1.25, 1.3, 1.5, 1.75, 2.0, 2.5] {
+            // 小数起点 / 小数尺寸 = 窗口自适应算出的卡格实况。
+            for (x, y, w, h) in [
+                (120.37, 74.12, 112.83, 158.67),
+                (300.0, 200.0, 126.0, 177.2),
+            ] {
+                let rect =
+                    pixel::snap_rect(Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h)), ppp);
+                let (art, meta) = card_rects(rect, ppp);
+                assert_eq!(art.left(), meta.left(), "ppp={ppp}");
+                assert_eq!(art.right(), meta.right(), "ppp={ppp}");
+                assert_eq!(art.bottom(), meta.top(), "ppp={ppp}：接缝同一行");
+                assert_eq!((art.top(), meta.bottom()), (rect.top(), rect.bottom()));
+                for v in [
+                    art.left(),
+                    art.right(),
+                    art.top(),
+                    art.bottom(),
+                    meta.left(),
+                    meta.right(),
+                    meta.bottom(),
+                ] {
+                    let px = v * ppp;
+                    assert!(
+                        (px - px.round()).abs() < 1e-3,
+                        "ppp={ppp}：{v} → {px} 不在物理像素上"
+                    );
+                }
+                // 信息条高 ≈ META_H（取整误差 < 1 物理像素）。
+                assert!((meta.height() - META_H).abs() < 1.0 / ppp);
+            }
+        }
+    }
 }

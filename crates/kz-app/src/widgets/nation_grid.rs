@@ -3,7 +3,8 @@
 //! - 图标 = `assets/nations/<词干><变体>.png`（临时资产，整目录可换——目录 README）；
 //!   常态 `_k`（旧库 cards.js:60 国家格口径），选中换 `_w` 白变体 = 反白（样机 04 苏联格白标）。
 //!   后台解码常驻缓存（kz-media::icon_texture）；换图重启生效。
-//! - 中立无图标 → 空框、独占一行（横排：空框 + 国名 + 数量——样机 04 同款）。
+//! - 中立 = `neu` 菱形圈图标（2026-12-15 接入，`_k`/`_w` 变体同其余十国），
+//!   独占一行横排（样机 04 同款）；图标未就绪/缺文件 → 空框占位（原空框样式保留）。
 //! - 「主国 / 盟国」等角标经 `tag` 回调支持（T28 新建卡组、T49 卡组库筛选复用；卡牌库暂传 None）。
 //! - 行布局由调用方给（主国行 / 盟国行 / 中立行 / DIY 行——C11 第 4 行起），不写死。
 
@@ -33,8 +34,8 @@ const ICON_MAX_W_FRAC: f32 = 0.5;
 /// 空框尺寸（样机 `.kz-none { width: 20px; height: 20px; border: 1px dashed }`）。
 const NONE_BOX: f32 = 20.0;
 
-/// 国家 → 图标文件词干（中立无图标 → None = 空框）。映射唯一事实源 = kz-core
-/// [`Nation::icon_stem`]（卡组图 / 接口导出同用）。
+/// 国家 → 图标文件词干（11 国全有图标；缺文件/解码未就绪 → None = 空框占位）。
+/// 映射唯一事实源 = kz-core [`Nation::icon_stem`]（卡组图 / 接口导出同用）。
 pub fn icon_stem(n: Nation) -> Option<&'static str> {
     n.icon_stem()
 }
@@ -230,7 +231,8 @@ fn nation_cell(
                 );
             }
             None => {
-                // 空框（中立 / 图标未就绪）：20×20 虚线框（样机 `.kz-none`）。
+                // 空框（图标未就绪/缺文件的占位——中立也已接入 neu 菱形圈）：
+                // 20×20 虚线框（样机 `.kz-none`）。
                 let r = Rect::from_center_size(center, vec2(NONE_BOX, NONE_BOX));
                 let st = Stroke::new(1.0, style::HAIR);
                 dashed_line(&p, [r.left_top(), r.right_top()], st);
@@ -342,11 +344,12 @@ pub fn stem_of(
 
 #[cfg(test)]
 mod tests {
-    //! 图标映射与资产存在性（T19）：10 国有图标、中立无；两变体文件都在 assets/nations/。
+    //! 图标映射与资产存在性（T19）：11 国全有图标（中立 = neu，2026-12-15）；
+    //! 两变体文件都在 assets/nations/。
     use super::*;
 
     #[test]
-    fn icon_stem_covers_all_flagged_nations() {
+    fn icon_stem_covers_all_nations() {
         let flagged = [
             Nation::Germany,
             Nation::UnitedKingdom,
@@ -358,6 +361,7 @@ mod tests {
             Nation::Poland,
             Nation::Finland,
             Nation::Anzac,
+            Nation::Neutral,
         ];
         let mut stems: Vec<&str> = flagged
             .iter()
@@ -365,8 +369,8 @@ mod tests {
             .collect();
         stems.sort_unstable();
         stems.dedup();
-        assert_eq!(stems.len(), 10, "10 国图标映射互不重复");
-        assert_eq!(icon_stem(Nation::Neutral), None, "中立无图标 = 空框");
+        assert_eq!(stems.len(), 11, "11 国图标映射互不重复");
+        assert_eq!(icon_stem(Nation::Neutral), Some("neu"), "中立 = neu 菱形圈");
     }
 
     #[test]
@@ -384,6 +388,7 @@ mod tests {
             Nation::Poland,
             Nation::Finland,
             Nation::Anzac,
+            Nation::Neutral,
         ] {
             let stem = icon_stem(n).expect("有图标");
             for variant in [VARIANT_NORMAL, VARIANT_SELECTED] {
@@ -392,6 +397,6 @@ mod tests {
                 checked += 1;
             }
         }
-        assert_eq!(checked, 20, "10 国 × 2 变体全部在场");
+        assert_eq!(checked, 22, "11 国 × 2 变体全部在场");
     }
 }

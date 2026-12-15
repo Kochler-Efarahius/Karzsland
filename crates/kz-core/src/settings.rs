@@ -12,6 +12,9 @@ pub mod keys {
     pub const EXPORT_DEFAULT: &str = "export_default";
     pub const CONFIRM_DELETE_DECK: &str = "confirm_delete_deck";
     pub const CONFIRM_DELETE_CARD: &str = "confirm_delete_card";
+    /// 删除白板前是否弹确认（T56 / 决策 #105：键先立默认开，设置 UI 随 M10——
+    /// 同 #101⑤「UI 随 M10、键先立」惯例）。
+    pub const CONFIRM_DELETE_BOARD: &str = "confirm_delete_board";
     pub const TOPBAR_STATS: &str = "topbar_stats";
     /// 快捷栏显示与否——P7 待定项（plan.md 待定区），默认 false 到 M10 开工前拍板。
     pub const QUICKBAR: &str = "quickbar";
@@ -25,6 +28,8 @@ pub mod keys {
     pub const WINDOW_SIZE: &str = "window_size";
     /// 键位表：动作 id → 键位字符串列表（见 [`crate::settings::default_shortcuts`]）。
     pub const SHORTCUTS: &str = "shortcuts";
+    /// zip 导入后弹结果浮层与否（T51 / #101⑤「UI 随 M10、键先立」，默认开）。
+    pub const IMPORT_RESULT_POPUP: &str = "import_result_popup";
 }
 
 /// 全部键名（读取方遍历缺省值用）。
@@ -32,6 +37,7 @@ pub const ALL_KEYS: &[&str] = &[
     keys::EXPORT_DEFAULT,
     keys::CONFIRM_DELETE_DECK,
     keys::CONFIRM_DELETE_CARD,
+    keys::CONFIRM_DELETE_BOARD,
     keys::TOPBAR_STATS,
     keys::QUICKBAR,
     keys::DIY_CAP,
@@ -39,6 +45,7 @@ pub const ALL_KEYS: &[&str] = &[
     keys::FONT_PATH,
     keys::WINDOW_SIZE,
     keys::SHORTCUTS,
+    keys::IMPORT_RESULT_POPUP,
 ];
 
 /// 键 → 缺省 value_json 字面量（库/读取方缺失该行时用）。
@@ -47,6 +54,7 @@ pub fn default_value_json(key: &str) -> Option<&'static str> {
         keys::EXPORT_DEFAULT => "true",
         keys::CONFIRM_DELETE_DECK => "true",
         keys::CONFIRM_DELETE_CARD => "true",
+        keys::CONFIRM_DELETE_BOARD => "true",
         keys::TOPBAR_STATS => "true",
         keys::QUICKBAR => "false",
         keys::DIY_CAP => "0",
@@ -56,6 +64,7 @@ pub fn default_value_json(key: &str) -> Option<&'static str> {
         keys::SHORTCUTS => {
             r#"{"focus_search":["Ctrl+S"],"open_settings":["Ctrl+Comma"],"new_deck":["N"],"send_to_board":["B","Ctrl+B"],"new_note":["W"],"close_overlay":["Esc"],"delete_deck":["Delete"]}"#
         }
+        keys::IMPORT_RESULT_POPUP => "true",
         _ => return None,
     })
 }
@@ -112,9 +121,11 @@ pub fn validate_value(key: &str, value_json: &str) -> Result<(), String> {
         keys::EXPORT_DEFAULT
         | keys::CONFIRM_DELETE_DECK
         | keys::CONFIRM_DELETE_CARD
+        | keys::CONFIRM_DELETE_BOARD
         | keys::TOPBAR_STATS
         | keys::QUICKBAR
-        | keys::SERVE_ENABLED => serde_json::from_str::<bool>(value_json)
+        | keys::SERVE_ENABLED
+        | keys::IMPORT_RESULT_POPUP => serde_json::from_str::<bool>(value_json)
             .map(|_| ())
             .map_err(|_| format!("{key} 必须是 bool")),
         keys::DIY_CAP => serde_json::from_str::<u8>(value_json)

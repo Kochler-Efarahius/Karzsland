@@ -1079,3 +1079,281 @@ fn openapi_has_third_volume_paths() {
         );
     }
 }
+
+// ── 第 4 册（T52）：克隆 / 封面 / 回收站 / 压缩包 / 卡组统计 ────────────────
+
+/// 建一套官方卡组（默认名），返回 DeckDto。
+fn create_deck(r: &axum::Router, main: &str, ally: &str) -> Value {
+    let (status, deck) = send(
+        r,
+        "POST",
+        "/api/v1/decks",
+        Some(&format!(
+            r#"{{"main_nation":"{main}","ally_nation":"{ally}"}}"#
+        )),
+    );
+    assert_eq!(status, StatusCode::CREATED, "{deck}");
+    deck
+}
+
+/// 往卡组加一张可构筑苏联卡，返回卡 id（封面 / 统计用例的垫料）。
+fn add_one_card(r: &axum::Router, deck_id: &str) -> String {
+    let list = get_list(r, "?nations=苏联&pools=可构筑&limit=1");
+    let card_id = list["items"][0]["id"].as_str().expect("卡 id").to_owned();
+    let (status, body) = send(
+        r,
+        "POST",
+        &format!("/api/v1/decks/{deck_id}/cards"),
+        Some(&format!(r#"{{"card_id":"{card_id}"}}"#)),
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    card_id
+}
+
+/// 任意方法 + 原始字节体 → (状态码, JSON；不可解析 = Null)。
+fn send_bytes(
+    router: &axum::Router,
+    method: &str,
+    uri: &str,
+    content_type: &str,
+    body: Vec<u8>,
+) -> (StatusCode, Value) {
+    let req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", content_type)
+        .body(Body::from(body))
+        .expect("请求构造");
+    let res = rt().block_on(async { router.clone().oneshot(req).await.expect("oneshot") });
+    let status = res.status();
+    let bytes = rt()
+        .block_on(async { axum::body::to_bytes(res.into_body(), 64 * 1024 * 1024).await })
+        .expect("响应体读取");
+    let value = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    };
+    (status, value)
+}
+
+#[test]
+fn decks_clone_creates_numbered_copy() {
+    let (st, dir) = state_with_store("clone");
+    let r = router(st);
+    let src = create_deck(&r, "苏联", "美国");
+    let id = src["id"].as_str().expect("id").to_owned();
+
+    let (status, clone) = send(&r, "POST", &format!("/api/v1/decks/{id}/clone"), None);
+    assert_eq!(status, StatusCode::CREATED, "{clone}");
+    assert_eq!(clone["name"], "苏联卡组 1 2", "克隆名 = 原名 + 副本序号");
+    assert_ne!(clone["id"], id, "新 id");
+    assert_eq!(clone["total"], src["total"], "卡表内容一致");
+    assert_eq!(clone["updated_at"], clone["created_at"], "时间为克隆时刻");
+
+    let (status, list) = send(&r, "GET", "/api/v1/decks", None);
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["total"], 2, "源 + 克隆");
+
+    let (status, body) = send(&r, "POST", "/api/v1/decks/nope/clone", None);
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn decks_cover_sets_and_rejects_outside_card() {
+    let (st, dir) = state_with_store("cover4");
+    let r = router(st);
+    let deck = create_deck(&r, "苏联", "美国");
+    let id = deck["id"].as_str().expect("id").to_owned();
+    let card = add_one_card(&r, &id);
+
+    let (status, body) = send(
+        &r,
+        "PUT",
+        &format!("/api/v1/decks/{id}/cover"),
+        Some(&format!(r#"{{"card_id":"{card}"}}"#)),
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["cover_card_id"], card.as_str(), "#102 直接覆盖");
+
+    // 组外卡 → 400（封面必须取自组内卡）。
+    let (status, body) = send(
+        &r,
+        "PUT",
+        &format!("/api/v1/decks/{id}/cover"),
+        Some(r#"{"card_id":"zz-not-exist"}"#),
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    let (status, _) = send(
+        &r,
+        "PUT",
+        "/api/v1/decks/nope/cover",
+        Some(r#"{"card_id":"x"}"#),
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn trash_restore_and_purge_flow() {
+    let (st, dir) = state_with_store("trash4");
+    let r = router(st);
+    let a = create_deck(&r, "苏联", "美国");
+    create_deck(&r, "英国", "日本");
+    let a_id = a["id"].as_str().expect("id").to_owned();
+
+    // 软删 A（第二册口径：204 无正文；confirm_delete_deck 只在界面）。
+    let (status, _) = send(&r, "DELETE", &format!("/api/v1/decks/{a_id}"), None);
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, trash) = send(&r, "GET", "/api/v1/trash", None);
+    assert_eq!(status, StatusCode::OK, "{trash}");
+    assert_eq!(trash["total"], 1);
+    assert_eq!(trash["items"][0]["id"], a_id.as_str());
+    assert_eq!(trash["items"][0]["name"], "苏联卡组 1");
+
+    // 恢复 → 卡组回列表、回收站清空。
+    let (status, body) = send(&r, "POST", &format!("/api/v1/trash/{a_id}/restore"), None);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["id"], a_id.as_str());
+    let (_, trash) = send(&r, "GET", "/api/v1/trash", None);
+    assert_eq!(trash["total"], 0);
+    let (_, list) = send(&r, "GET", "/api/v1/decks", None);
+    assert_eq!(list["total"], 2);
+
+    // 彻底删除 → 卡组消失。
+    let (status, _) = send(&r, "DELETE", &format!("/api/v1/decks/{a_id}"), None);
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, body) = send(&r, "DELETE", &format!("/api/v1/trash/{a_id}"), None);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, list) = send(&r, "GET", "/api/v1/decks", None);
+    assert_eq!(list["total"], 1, "只剩 B");
+    let (_, trash) = send(&r, "GET", "/api/v1/trash", None);
+    assert_eq!(trash["total"], 0);
+
+    // 不存在的条目 → 404。
+    let (status, _) = send(&r, "POST", &format!("/api/v1/trash/{a_id}/restore"), None);
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = send(&r, "DELETE", &format!("/api/v1/trash/{a_id}"), None);
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn packs_export_then_import_roundtrip() {
+    let (st, dir) = state_with_store("packs");
+    let r = router(st);
+    for (m, a) in [("苏联", "美国"), ("英国", "日本"), ("苏联", "美国")] {
+        create_deck(&r, m, a);
+    }
+
+    let (status, zip) = get_raw(&r, "/api/v1/packs/export");
+    assert_eq!(status, StatusCode::OK, "导出失败");
+    assert!(zip.starts_with(b"PK"), "zip 魔数");
+    assert!(zip.len() > 500, "zip 应含 manifest + decks.json + README");
+
+    // images=true 而本装配没接资源 → 503。
+    let (status, _) = get_raw(&r, "/api/v1/packs/export?images=true");
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "image_unavailable");
+    let (status, _) = get_raw(&r, "/api/v1/packs/export?images=maybe");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "未知 images 值");
+
+    // 同库再导入：3 套全成功，同名改 (2)（报告含名称与张数）。
+    let (status, report) = send_bytes(
+        &r,
+        "POST",
+        "/api/v1/packs/import",
+        "application/zip",
+        zip.to_vec(),
+    );
+    assert_eq!(status, StatusCode::OK, "{report}");
+    assert_eq!(report["imported"], 3);
+    assert_eq!(report["skipped"].as_array().map(Vec::len), Some(0));
+    assert_eq!(report["errors"].as_array().map(Vec::len), Some(0));
+    let names: Vec<&str> = report["decks"]
+        .as_array()
+        .expect("decks")
+        .iter()
+        .map(|d| d["name"].as_str().expect("name"))
+        .collect();
+    assert!(names.contains(&"苏联卡组 1 (2)"), "同名改 (2)：{names:?}");
+    assert!(names.contains(&"英国卡组 1 (2)"));
+    assert!(names.contains(&"苏联卡组 2 (2)"));
+    let (_, list) = send(&r, "GET", "/api/v1/decks", None);
+    assert_eq!(list["total"], 6, "3 源 + 3 导入");
+
+    // 坏字节 → 400 统一错误体。
+    let (status, body) = send_bytes(
+        &r,
+        "POST",
+        "/api/v1/packs/import",
+        "application/zip",
+        b"not a zip".to_vec(),
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"]["code"], "bad_request");
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn decks_stats_counts_modes_and_nations() {
+    let (st, dir) = state_with_store("stats4");
+    let r = router(st);
+    let a = create_deck(&r, "苏联", "美国");
+    create_deck(&r, "苏联", "美国");
+    create_deck(&r, "英国", "日本");
+    let a_id = a["id"].as_str().expect("id");
+    let (status, _) = send(
+        &r,
+        "PATCH",
+        &format!("/api/v1/decks/{a_id}"),
+        Some(r#"{"highlighted":true}"#),
+    );
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, stats) = send(&r, "GET", "/api/v1/decks/stats", None);
+    assert_eq!(status, StatusCode::OK, "{stats}");
+    assert_eq!(stats["total"], 3);
+    assert_eq!(stats["official"], 3);
+    assert_eq!(stats["diy"], 0);
+    assert_eq!(stats["highlighted"], 1);
+    assert_eq!(stats["by_main_nation"]["苏联"], 2);
+    assert_eq!(stats["by_main_nation"]["英国"], 1);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn openapi_contains_fourth_book() {
+    let r = router(state());
+    let (_, doc) = get(&r, "/api/v1/openapi.json");
+    for p in [
+        "/api/v1/decks/{id}/clone",
+        "/api/v1/decks/{id}/cover",
+        "/api/v1/decks/stats",
+        "/api/v1/trash",
+        "/api/v1/trash/{id}/restore",
+        "/api/v1/trash/{id}",
+        "/api/v1/packs/export",
+        "/api/v1/packs/import",
+    ] {
+        assert!(doc["paths"].get(p).is_some(), "openapi 缺第 4 册路径 {p}");
+    }
+    for s in [
+        "ImportReportDto",
+        "TrashListResponse",
+        "DeckStatsResponse",
+        "CoverRequest",
+    ] {
+        assert!(
+            doc["components"]["schemas"].get(s).is_some(),
+            "缺 schema {s}"
+        );
+    }
+}

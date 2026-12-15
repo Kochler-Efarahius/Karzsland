@@ -326,3 +326,103 @@ $ curl -D headers.txt "/api/v1/decks/{id}/export?format=image" -o deck.png
 
 - `format=image` 的文件名日期 = **UTC**（与 `created_at` 同口径；需求方 2026-12-14 拍板保持，决策 #98）。
 - 导入暂不认 `|DIY|` 段里的 DIY 卡（T80 / M9）；现按未知卡码报 `import_rejected`。
+
+---
+
+# 第 4 册 · 卡组库管理（T52，2026-12-15）
+
+## 通用约定（在第三册之上追加）
+
+| 项 | 约定 |
+|---|---|
+| 与界面同一份逻辑 | 克隆 = kz-store `deck_clone`（T48 面板「克隆」共用）；包导入导出 = kz-store `pack_export` / `pack_import`（T51 界面共用）；软删/恢复/彻底删除 = T50 同一套 store 动作 |
+| DIY 判定 | 导出只收官方卡组：`mode != official`（「DIY 卡组」）与内容违规（「含 DIY 卡」，`classify_deck` #91）都跳过并记入 `manifest.skipped` |
+| zip 压缩 | Stored（T40「zip 零增量」口径，kz-media 同款 features；依赖树零新增包）。本仓产出的包旧版 Python `zipfile` 可读；旧版 deflate 包反向不兼容（导入报「zip 文件非法」400） |
+| 导入备份 | 整包事务落库前自动 `VACUUM INTO` 一份到 `用户数据_user/backups/`（`before-pack-{millis}-{seq}.db`，滚动保留 5 份）；备份失败只记日志不阻断导入，报告中 `backup: null` |
+| 新增错误 | 坏 zip / 缺 `decks.json` / 超 200 条 = `400 bad_request`（内文中文）；封面卡不在组内 = `400 bad_request`；`images=true` 未接卡图资源 = `503 image_unavailable` |
+
+## 端点
+
+### POST /api/v1/decks/{id}/clone（克隆）
+
+→ `201` + DeckDto。副本 = 全字段复制 + 新 id + 克隆名序号（「苏联卡组 1 2」，
+`next_clone_name` 同款副本编号），`created_at`/`updated_at` = 克隆时刻（排序排最前）。
+`404 not_found`：源卡组不存在或已删除。
+
+### PUT /api/v1/decks/{id}/cover（设置封面）
+
+请求 `{"card_id":"…"}`。→ `200` + DeckDto（`cover_card_id` 更新，直接覆盖无确认——#102）。
+`400 bad_request`：卡不在该卡组内（封面必须取自组内卡）；`404`：卡组不存在。
+
+### GET /api/v1/decks/stats（卡组库统计）
+
+→ `200`：
+
+```json
+{"total":3,"official":3,"diy":0,"highlighted":1,"by_main_nation":{"英国":1,"苏联":2}}
+```
+
+口径：`official`/`diy` 按 DeckDto.mode 字面计数（mode=official 但内容违规的卡组计入
+official——#91 分类是视图层概念）；`by_main_nation` = 主国中文标签 → 套数。
+
+### GET /api/v1/trash（回收站列表）
+
+→ `200` + `{"total":N,"items":[{"id","name","deleted_at"}…]}`（新→旧；kind=deck，
+白板/DIY 类型随 T61/T81 扩展）。
+
+### POST /api/v1/trash/{id}/restore（恢复）
+
+→ `200` + `{"id","name"}`。decks 行回活 + trash 行删除（同事务）。
+`404 not_found`：条目不存在（含已恢复/已彻底删除）。
+
+### DELETE /api/v1/trash/{id}（彻底删除）
+
+→ `200` + `{"id","name"}`。decks 行 + trash 行一起删（**不可找回**；二次确认是
+界面交互，HTTP 调用方自行确认）。`404` 同上。
+
+### GET /api/v1/packs/export?images=true|false（卡组库 zip 导出）
+
+| 参数 | 行为 |
+|---|---|
+| 缺省 / `false` | `200` + `application/zip`（manifest.json + decks.json + README.md） |
+| `true` | 同上 + `images/*.png`（每官方卡组一张卡组图；未接卡图资源 = `503 image_unavailable`） |
+| 其他值 | `400 bad_request` |
+
+`Content-Disposition: attachment; filename="karzsland-decks.zip"`。zip 内容与 T51
+界面导出**同一份 store 逻辑**（排序 = 高亮优先、更新新在前）。
+
+### POST /api/v1/packs/import（卡组库 zip 导入）
+
+请求体 = zip 原始字节（`application/zip`；上限 64MB——导入忽略图片，但自产含图包
+也要收得进来；超限 413）。只读 `decks.json`（manifest 不硬校验，旧版同口径）。
+
+→ `200`：
+
+```json
+{"imported":2,"decks":[{"id","name","card_count"}…],
+ "skipped":[{"name","reason"}…],"errors":[{"name","reason"}…],
+ "backup":"C:\\…\\before-pack-….db"}
+```
+
+规则：逐条分流（单条失败不中断）——缺码/非对象/`|DIY|` 段/非官方 mode → `skipped`；
+坏码/主=盟/规则把关不过（与界面加卡同一出口 `import_cards_into`）→ `errors`；同名
+自动改「名称 (2)」（半角括号，库内现存名 + 本次已用名都占位）。**整包一个事务**；
+导入前自动备份（见通用约定）。
+
+## 契约测试
+
+`crates/kz-api/tests/contract.rs` 第 4 册 6 例（`cargo nextest run -p kz-api` → **38/38**）：
+
+- clone → 201 + 克隆名序号 + 卡表一致 + 源不存在的 404；
+- cover → 200 `cover_card_id` 更新 + 组外卡 400 + 不存在卡组 404；
+- trash 流：软删 → 列表有条目 → 恢复回列 → 再删 → 彻底删除 → 不存在 404；
+- packs：导出 zip 魔数 + `images=true` 无资源 503 + 未知参数 400 → 同库再导入
+  报告 imported=3、同名 (2)/(3)、坏字节 400 统一错误体；
+- stats → total/official/diy/highlighted/by_main_nation 计数；
+- openapi 含第 4 册 8 路径 + 4 新 schema。
+
+## curl 实证（2026-12-15，契约测试直连 Router 同口径）
+
+第 4 册端点与 T51 zip 闭环由契约测试直打真 Router + 临时用户库取证（1745 卡语料；
+zip 导出→导入还原 = 同一测试内闭环断言）。`karzsland serve` 实跑与第三册同流程，
+收口批（轮 5）实机清单统一补录。

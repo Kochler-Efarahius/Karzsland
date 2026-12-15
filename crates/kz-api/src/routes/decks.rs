@@ -5,7 +5,10 @@ use axum::{
     http::StatusCode,
     Json,
 };
-use kz_core::{filter::nation_from_label, model::Nation};
+use kz_core::{
+    filter::{nation_from_label, nation_label},
+    model::Nation,
+};
 
 use crate::dto::*;
 use crate::error::{ApiError, ApiResult, ApiStatusResult, ErrorBody};
@@ -206,4 +209,91 @@ pub(crate) async fn decks_add_card(
             .ok_or_else(|| ApiError::NotFound(format!("卡组 {id}")))
     })?;
     Ok(Json(deck_dto(&deck, &st.data)))
+}
+
+// ── 第 4 册（T52）：克隆 / 封面 / 卡组统计 ───────────────────────────
+
+#[utoipa::path(
+    post, path = "/api/v1/decks/{id}/clone", tag = "decks",
+    params(("id" = String, Path, description = "源卡组 id")),
+    responses(
+        (status = 201, body = DeckDto),
+        (status = 404, body = ErrorBody),
+        (status = 503, body = ErrorBody),
+    )
+)]
+pub(crate) async fn decks_clone(
+    State(st): State<ApiState>,
+    AxPath(id): AxPath<String>,
+) -> ApiStatusResult<DeckDto> {
+    // 克隆逻辑与界面同一份（kz-store `deck_clone`）：新 id + 克隆名序号，排最前。
+    let deck = with_store(&st, |store| {
+        store
+            .deck_clone(&id, &kz_store::now_iso())
+            .map_err(ApiError::from)
+    })?;
+    Ok((StatusCode::CREATED, Json(deck_dto(&deck, &st.data))))
+}
+
+#[utoipa::path(
+    put, path = "/api/v1/decks/{id}/cover", tag = "decks",
+    params(("id" = String, Path, description = "卡组 id")),
+    request_body = CoverRequest,
+    responses(
+        (status = 200, body = DeckDto),
+        (status = 400, body = ErrorBody),
+        (status = 404, body = ErrorBody),
+        (status = 503, body = ErrorBody),
+    )
+)]
+pub(crate) async fn decks_set_cover(
+    State(st): State<ApiState>,
+    AxPath(id): AxPath<String>,
+    body: Result<Json<CoverRequest>, JsonRejection>,
+) -> ApiResult<DeckDto> {
+    let req = json_body(body)?;
+    // #102：直接覆盖（界面浮层只列组内卡；接口侧拦一次「卡不在组内」= 400）。
+    let deck = with_store(&st, |store| {
+        let mut d = store
+            .deck_get(&id)?
+            .ok_or_else(|| ApiError::NotFound(format!("卡组 {id}")))?;
+        if !d.cards.contains_key(&req.card_id) {
+            return Err(ApiError::BadRequest(format!(
+                "卡 {} 不在卡组 {} 内，封面必须取自组内卡",
+                req.card_id, id
+            )));
+        }
+        d.cover_card_id = Some(req.card_id.clone());
+        store.deck_update(&d, &kz_store::now_iso())?;
+        Ok(d)
+    })?;
+    Ok(Json(deck_dto(&deck, &st.data)))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/decks/stats", tag = "decks",
+    responses(
+        (status = 200, body = DeckStatsResponse),
+        (status = 503, body = ErrorBody),
+    )
+)]
+pub(crate) async fn decks_stats(State(st): State<ApiState>) -> ApiResult<DeckStatsResponse> {
+    let decks = with_store(&st, |store| store.deck_list().map_err(ApiError::from))?;
+    let mut by_main_nation = std::collections::BTreeMap::new();
+    for d in &decks {
+        *by_main_nation
+            .entry(nation_label(d.main_nation).to_owned())
+            .or_insert(0usize) += 1;
+    }
+    let official = decks
+        .iter()
+        .filter(|d| d.mode == kz_core::MODE_OFFICIAL)
+        .count();
+    Ok(Json(DeckStatsResponse {
+        total: decks.len(),
+        official,
+        diy: decks.len() - official,
+        highlighted: decks.iter().filter(|d| d.highlighted).count(),
+        by_main_nation,
+    }))
 }

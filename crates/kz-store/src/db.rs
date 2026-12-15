@@ -17,7 +17,7 @@ use rusqlite::{Connection, OptionalExtension};
 const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
 /// 最新 schema 版本。新增迁移：加 `v{n}` 函数、在 [`migrate`] 的 match 补分支、把此值 +1。
-const LATEST_VERSION: u32 = 2;
+const LATEST_VERSION: u32 = 3;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -115,6 +115,7 @@ fn migrate(conn: &Connection) -> Result<()> {
         match next {
             1 => v1_create_core_tables(&tx)?,
             2 => v2_create_trash(&tx)?,
+            3 => v3_create_boards(&tx)?,
             _ => unreachable!("迁移函数缺失：v{next}"),
         }
         tx.execute(
@@ -173,6 +174,33 @@ fn v2_create_trash(conn: &Connection) -> Result<()> {
             name       TEXT NOT NULL,
             payload    TEXT NOT NULL,
             deleted_at TEXT NOT NULL
+        );",
+    )?;
+    Ok(())
+}
+
+/// v3：测评白板两表（T54；tech-design §9.2 M7 行全量列）。链接存 boards.data_json，
+/// 不单设表；board_assets = 外部图片按内容去重的登记行（文件落
+/// `用户数据_user/images/<boardId>/`，T59 才写入，表先建）。
+fn v3_create_boards(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE boards (
+            id         TEXT PRIMARY KEY,
+            title      TEXT NOT NULL,
+            data_json  TEXT NOT NULL,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            deleted_at TEXT
+        );
+
+        CREATE TABLE board_assets (
+            id         TEXT PRIMARY KEY,
+            board_id   TEXT NOT NULL,
+            sha256     TEXT NOT NULL,
+            ext        TEXT NOT NULL,
+            byte_len   INTEGER NOT NULL,
+            created_at TEXT NOT NULL
         );",
     )?;
     Ok(())

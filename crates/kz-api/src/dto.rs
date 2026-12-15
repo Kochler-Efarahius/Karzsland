@@ -287,3 +287,67 @@ pub struct ExportDto {
     pub format: String,
     pub content: String,
 }
+
+// ── 第 4 册（T52）：克隆 / 封面 / 回收站 / 包 / 卡组统计 ─────────────────
+
+/// PUT /decks/{id}/cover 请求体（#102：直接覆盖，无确认分支）。
+#[derive(Deserialize, ToSchema)]
+pub struct CoverRequest {
+    pub card_id: String,
+}
+
+/// 回收站条目（T50 `TrashEntry` 的契约面）。
+#[derive(Serialize, ToSchema)]
+pub struct TrashEntryDto {
+    pub id: String,
+    pub name: String,
+    pub deleted_at: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct TrashListResponse {
+    pub total: usize,
+    pub items: Vec<TrashEntryDto>,
+}
+
+/// 恢复 / 彻底删除的共同回体（动作语义由端点区分，形状一致）。
+#[derive(Serialize, ToSchema)]
+pub struct TrashActionResponse {
+    pub id: String,
+    pub name: String,
+}
+
+/// 包导入报告（`kz_store::ImportReport` 的契约面，不含库句柄细节）。
+#[derive(Serialize, ToSchema)]
+pub struct ImportReportDto {
+    pub imported: usize,
+    pub decks: Vec<ImportedDeckDto>,
+    pub skipped: Vec<PackSkippedDto>,
+    pub errors: Vec<PackSkippedDto>,
+    /// 本次导入前安全副本的路径；null = 备份失败（不阻断导入）。
+    pub backup: Option<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ImportedDeckDto {
+    pub id: String,
+    pub name: String,
+    pub card_count: u16,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct PackSkippedDto {
+    pub name: Option<String>,
+    pub reason: String,
+}
+
+/// 卡组库统计（GET /decks/stats）：mode 字面口径（official / diy——与 DeckDto.mode
+/// 同源；内容违规但 mode=official 的卡组计入 official，#91 分类是视图层概念）。
+#[derive(Serialize, ToSchema)]
+pub struct DeckStatsResponse {
+    pub total: usize,
+    pub official: usize,
+    pub diy: usize,
+    pub highlighted: usize,
+    pub by_main_nation: BTreeMap<String, usize>,
+}

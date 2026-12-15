@@ -8,11 +8,14 @@ use crate::routes::cards::{
     __path_card_detail, __path_cards, __path_health, __path_meta, __path_random_cards, __path_stats,
 };
 use crate::routes::decks::{
-    __path_decks_add_card, __path_decks_create, __path_decks_delete, __path_decks_detail,
-    __path_decks_list, __path_decks_update,
+    __path_decks_add_card, __path_decks_clone, __path_decks_create, __path_decks_delete,
+    __path_decks_detail, __path_decks_list, __path_decks_set_cover, __path_decks_stats,
+    __path_decks_update,
 };
 use crate::routes::export::{__path_decks_export, __path_decks_import};
+use crate::routes::packs::{__path_packs_export, __path_packs_import};
 use crate::routes::settings::{__path_settings_get, __path_settings_list, __path_settings_put};
+use crate::routes::trash::{__path_trash_list, __path_trash_purge, __path_trash_restore};
 
 // ── OpenAPI / Swagger ────────────────────────────────────────────────
 
@@ -27,6 +30,9 @@ use crate::routes::settings::{__path_settings_get, __path_settings_list, __path_
         health, meta, stats, cards, card_detail, random_cards,
         decks_list, decks_create, decks_detail, decks_update, decks_delete, decks_add_card,
         decks_import, decks_export,
+        decks_clone, decks_set_cover, decks_stats,
+        trash_list, trash_restore, trash_purge,
+        packs_export, packs_import,
         settings_list, settings_get, settings_put
     ),
     components(
@@ -35,13 +41,17 @@ use crate::routes::settings::{__path_settings_get, __path_settings_list, __path_
                 ErrorBody, ErrorDetail,
                 DeckCardDto, DeckDto, DeckListResponse, CreateDeckRequest, UpdateDeckRequest,
                 AddCardRequest, SettingValueRequest, SettingsResponse, SettingDto,
-                ImportRequest, ExportQuery, ExportDto)
+                ImportRequest, ExportQuery, ExportDto,
+                CoverRequest, TrashEntryDto, TrashListResponse, TrashActionResponse,
+                ImportReportDto, ImportedDeckDto, PackSkippedDto, DeckStatsResponse)
     ),
     tags(
         (name = "cards", description = "官方卡查询（第一册，只读）"),
-        (name = "decks", description = "卡组：列表 / 新建 / 详情 / 改名 / 高亮 / 软删 / 加卡（第二册）"),
+        (name = "decks", description = "卡组：列表 / 新建 / 详情 / 改名 / 高亮 / 软删 / 加卡（第二册）+ 克隆 / 封面 / 统计（第 4 册）"),
         (name = "settings", description = "设置：读 / 整键覆盖（第二册）"),
-        (name = "export", description = "导入 / 导出：卡组码、文本卡表、卡组图 PNG（第三册）")
+        (name = "export", description = "导入 / 导出：卡组码、文本卡表、卡组图 PNG（第三册）"),
+        (name = "trash", description = "回收站：列表 / 恢复 / 彻底删除（第 4 册）"),
+        (name = "packs", description = "卡组库压缩包：zip 导出 / 导入（第 4 册）")
     )
 )]
 pub(crate) struct ApiDoc;

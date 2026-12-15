@@ -227,7 +227,13 @@ pub(crate) fn store_harness(tag: &str, decks: &[kz_core::Deck]) -> Harness<'stat
             }
         }
     }
-    let db = temp.join(format!("kz-app-test-{}-{tag}", std::process::id()));
+    // 目录名带纳秒：pid 跨进程复用 + 上个进程 guard 清理失败的正常名残留，会让
+    // 本进程 open 到旧库 → 固定 id 样例 insert 撞 UNIQUE（坑 #45 族新变体，实测）。
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let db = temp.join(format!("kz-app-test-{}-{tag}-{nanos}", std::process::id()));
     let _ = std::fs::remove_dir_all(&db);
     let mut store = kz_store::Store::open(&db).expect("打开临时用户库");
     for d in decks {

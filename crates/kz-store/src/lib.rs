@@ -5,9 +5,13 @@
 //!   schema 迭代 = meta.schema_version + 顺序迁移函数（见 [`db`]）
 //! - 数据安全基线（决策 #22）：全部写入走事务；启动安全副本 / 坏库自愈在 T26 接入
 
+pub mod boards;
 pub mod db;
 pub mod decks;
+pub mod packs;
 pub mod settings;
 
+pub use boards::new_board_id;
 pub use db::{now_iso, open_user_db, Error, OpenReport, Result, Store};
 pub use decks::{new_deck_id, TrashEntry};
+pub use packs::{ImportReport, ImportedDeck};

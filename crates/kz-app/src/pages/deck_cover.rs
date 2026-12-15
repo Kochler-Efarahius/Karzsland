@@ -1,10 +1,10 @@
-//! 设置卡组封面浮层（T48 / 样机 13 / K9）：白底面板 = 标题「设置卡组封面」+ 副标题
-//! 「主国 + 盟国 · N 种卡牌 · 按费用从低到高」+ 整卡网格（费用升序去重、右上角 ×N
-//! 张数、点选黑粗框）+ 底部 取消 / 确认。确认只上报 (deck_id, card_id)，落库在
-//! app.rs（决策 #102：已有封面直接覆盖，不二次确认）。
+//! 设置卡组封面浮层（T48 / 样机 13 / K9）：白底面板 = 标题「设置卡组封面」+
+//! 整卡网格（费用升序去重、左下角 ×N 张数、点选黑粗框）+ 底部 取消 / 确认。
+//! 确认只上报 (deck_id, card_id)，落库在 app.rs（决策 #102：已有封面直接覆盖，
+//! 不二次确认）。副标题（国名 · 种数 · 排序说明）2026-12-15 需求方指示删除。
 
 use egui::{Align2, Color32, FontId, Id, Pos2, Rect, Sense, Stroke, Vec2};
-use kz_core::{deck::ordered_entries, nation_line, Deck, OfficialData};
+use kz_core::{deck::ordered_entries, Deck, OfficialData};
 
 use crate::style;
 use crate::widgets::{modal, pixel};
@@ -12,7 +12,7 @@ use crate::widgets::{modal, pixel};
 /// 面板宽（样机 13 实测 ≈ 8 列整卡）。
 const PANEL_W: f32 = 1000.0;
 const PAD: f32 = 24.0;
-/// 一格 = 整卡缩略 + 右上 ×N + 下方卡名。
+/// 一格 = 整卡缩略 + 左下 ×N + 下方卡名。
 const CELL_W: f32 = 104.0;
 const CELL_IMG_H: f32 = 146.0;
 const CELL_NAME_H: f32 = 22.0;
@@ -22,7 +22,6 @@ const COLS: usize = 8;
 /// 网格最多显示 3 行，超出滚动（卡组种类通常 ≤24）。
 const MAX_ROWS: f32 = 3.0;
 const HEAD_H: f32 = 56.0;
-const SUB_H: f32 = 26.0;
 const FOOT_H: f32 = 56.0;
 
 /// 封面浮层状态（T48）：条目在 open 时快照（浮层期卡组在别处变更不感知——确认走
@@ -32,8 +31,6 @@ pub struct DeckCoverPage {
     deck_id: String,
     /// (卡 id, 卡名, 张数)，费用升序。
     entries: Vec<(String, String, u8)>,
-    main: kz_core::Nation,
-    ally: kz_core::Nation,
     selected: Option<String>,
 }
 
@@ -43,8 +40,6 @@ impl Default for DeckCoverPage {
             modal: crate::widgets::modal::Modal::new(),
             deck_id: String::new(),
             entries: Vec::new(),
-            main: kz_core::Nation::SovietUnion,
-            ally: kz_core::Nation::UnitedStates,
             selected: None,
         }
     }
@@ -55,8 +50,6 @@ impl DeckCoverPage {
     pub fn open(&mut self, now: f64, deck: &Deck, data: &OfficialData) {
         self.modal.open(now);
         self.deck_id = deck.id.clone();
-        self.main = deck.main_nation;
-        self.ally = deck.ally_nation;
         self.selected = deck.cover_card_id.clone();
         self.entries.clear();
         for (id, n) in ordered_entries(deck, data) {
@@ -105,7 +98,7 @@ impl DeckCoverPage {
 
         let rows = self.entries.len().div_ceil(COLS).max(1) as f32;
         let grid_rows = rows.min(MAX_ROWS);
-        let panel_h = HEAD_H + SUB_H + grid_rows * (CELL_H + GAP) + FOOT_H + PAD * 2.0;
+        let panel_h = HEAD_H + grid_rows * (CELL_H + GAP) + FOOT_H + PAD * 2.0;
 
         let mut close = false;
         let mut confirm: Option<String> = None;
@@ -148,23 +141,10 @@ impl DeckCoverPage {
                 if live && x.clicked() {
                     close = true;
                 }
-                // ── 副标题：「苏联 + 美国 · 18 种卡牌 · 按费用从低到高」──
-                let sub_cy = panel.top() + PAD + HEAD_H + SUB_H * 0.5;
-                p.text(
-                    Pos2::new(panel.center().x, sub_cy),
-                    Align2::CENTER_CENTER,
-                    format!(
-                        "{} · {} 种卡牌 · 按费用从低到高",
-                        nation_line(self.main, self.ally, false),
-                        self.entries.len()
-                    ),
-                    FontId::proportional(12.0),
-                    style::DIM,
-                );
 
                 // ── 卡片网格（≤3 行，超出滚动；流式 Grid，cells 相对布局）──
                 let grid_h = grid_rows * (CELL_H + GAP);
-                let grid_top = panel.top() + PAD + HEAD_H + SUB_H;
+                let grid_top = panel.top() + PAD + HEAD_H;
                 let mut pick = None;
                 let mut grid_ui =
                     ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(
@@ -233,9 +213,10 @@ impl DeckCoverPage {
                                                 egui::StrokeKind::Inside,
                                             );
                                         }
-                                        // 右上角 ×N 白底黑字（样机 13 同位）。
+                                        // 左下角 ×N 白底黑字（2026-12-15 需求方指定移位；
+                                        // 尺寸样式不变）。
                                         let badge = Rect::from_min_size(
-                                            img.right_top() - Vec2::new(30.0, 0.0),
+                                            img.left_bottom() - Vec2::new(0.0, 20.0),
                                             Vec2::new(30.0, 20.0),
                                         );
                                         p.rect_filled(
@@ -266,6 +247,12 @@ impl DeckCoverPage {
                                 }
                             });
                     });
+
+                // 点卡即改选中（2026-12-15 修复：pick 曾只在闭包里赋值、无人读取——
+                // 选中框不动、「确认」返回的还是打开时的旧封面）。
+                if let Some(id) = pick {
+                    self.selected = Some(id);
+                }
 
                 // ── 底部：取消 / 确认（右下，样机 13）──
                 let foot_cy = panel.bottom() - PAD - FOOT_H * 0.5;
