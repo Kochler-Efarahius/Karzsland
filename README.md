@@ -37,11 +37,12 @@ KARDS 卡牌的本地全中文工作台与数据库：卡牌检索、卡组构�
 - 启动器每次先关闭正在运行的实例，再做**增量编译**（没改代码秒过；改过代码自动跟上，大改约一两分钟；首次或 `target/` 清理后全量约几分钟），然后启动——**双击永远是最新版**，无需手动重建。
 - 快捷方式丢了可重建：`powershell -NoProfile -ExecutionPolicy Bypass -File 脚本_scripts\工作流_workflow\创建桌面快捷方式_create-shortcut.ps1`。
 
-## 手动提交（入库）
+## 上传到 GitHub
 
-双击**桌面快捷方式「卡兹大陆-提交」**（提交器 `提交卡兹大陆.bat` 在本地根目录，不入库——决策 #51）：先列出待提交变更，输入提交信息（直接回车用默认「chore: 手动存档 日期」），自动 `git add -A` 并 commit——**只提交到本地，不推送**。
+双击**桌面快捷方式「卡兹大陆-上传」**（上传器 `上传卡兹大陆.bat` 在本地根目录，不入库——决策 #51）：先列出待提交变更，输入提交信息（直接回车用默认「chore: 手动存档 日期」），自动 `git add -A` + commit + **push 到 GitHub**（[Kochler-Efarahius/Karzsland](https://github.com/Kochler-Efarahius/Karzsland)，决策 #107）。工作区干净时也会补推本地未推的提交；推送失败（断网 / SSH 认证）不影响本地提交，修复后再双击即补推。
 
-- 快捷方式丢了可重建：`powershell -NoProfile -ExecutionPolicy Bypass -File 脚本_scripts\工作流_workflow\创建提交快捷方式_create-commit-shortcut.ps1`。
+- agent 同口径：任务收尾自动 commit + push，不再等手动存档（决策 #107）。
+- 快捷方式丢了可重建：`powershell -NoProfile -ExecutionPolicy Bypass -File 脚本_scripts\工作流_workflow\创建上传快捷方式_create-push-shortcut.ps1`。
 
 ## 运行（开发）
 
