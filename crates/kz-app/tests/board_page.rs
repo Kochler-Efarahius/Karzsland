@@ -3137,11 +3137,18 @@ fn note_index(h: &Harness<'static, HeldApp>, k: usize) -> usize {
     })
 }
 
-/// 拖对象到目标中心（按下点 = 中心上方 30px、保持在对象内；位移差 = 目标差）。
-fn move_object(h: &mut Harness<'static, HeldApp>, idx: usize, target: Pos2) {
-    let from = object_center(h, idx) + Vec2::new(0.0, -30.0);
-    let to = target + Vec2::new(0.0, -30.0);
-    drag(h, from, to, 6);
+/// 拖对象到目标中心（按下点 = 中心上方 30px、钳在画布视口内且保持在对象内；
+/// 位移差 = 目标差，按下点偏移不影响终点）。
+fn move_object(h: &mut Harness<'static, HeldApp>, idx: usize, target: Pos2, clamp: egui::Rect) {
+    let center = object_center(h, idx);
+    let press = Pos2::new(
+        center.x.clamp(clamp.left() + 20.0, clamp.right() - 20.0),
+        (center.y - 30.0)
+            .max(clamp.top() + 20.0)
+            .min(clamp.bottom() - 20.0),
+    );
+    let to = press + (target - center);
+    drag(h, press, to, 6);
     h.drop_at(to);
     h.run_steps(2);
     let now = object_center(h, idx);
@@ -3149,10 +3156,11 @@ fn move_object(h: &mut Harness<'static, HeldApp>, idx: usize, target: Pos2) {
     assert_near("场景摆位 y", now.y, target.y, 1.0);
 }
 
-/// 旋转卡牌（旧版 Fabric mtr）：点选 → 拖顶边中点上方柄到目标方位角
-/// （rotation = 指针方位角 + 90°，度、绕中心 = T53 探针口径）。
-fn rotate_card(h: &mut Harness<'static, HeldApp>, idx: usize, center: Pos2, deg: f32) {
-    click_at(h, center);
+/// 旋转卡牌（旧版 Fabric mtr）：`click` 点选（卡内任意可见点）→ 拖顶边中点上方柄
+/// 到目标方位角（rotation = 指针方位角 + 90°，度、绕中心 = T53 探针口径）。
+/// `center` = 卡中心（柄位置与方位角基准）。
+fn rotate_card(h: &mut Harness<'static, HeldApp>, idx: usize, center: Pos2, click: Pos2, deg: f32) {
+    click_at(h, click);
     h.run_steps(1);
     let sel = with_app(h, |a| a.board.selected.clone());
     assert_eq!(sel, vec![idx], "场景前置：点选卡 {idx}");
@@ -3198,16 +3206,32 @@ fn m7_closure_scene() {
     let n = with_app(&h, |a| a.board.data.objects.len());
     assert_eq!(n, 4, "场景前置：4 张卡已入板");
 
-    // 摆位（样机 09 构图：T-34-85 左上 / M4 谢尔曼 中 / 喀秋莎 右上 / B-17 左下）
-    // + 全部倾斜。
-    move_object(&mut h, 0, Pos2::new(420.0, 300.0));
-    move_object(&mut h, 1, Pos2::new(700.0, 400.0));
-    move_object(&mut h, 2, Pos2::new(1020.0, 290.0));
-    move_object(&mut h, 3, Pos2::new(520.0, 615.0));
-    rotate_card(&mut h, 0, Pos2::new(420.0, 300.0), -8.0);
-    rotate_card(&mut h, 1, Pos2::new(700.0, 400.0), 5.0);
-    rotate_card(&mut h, 2, Pos2::new(1020.0, 290.0), 8.0);
-    rotate_card(&mut h, 3, Pos2::new(520.0, 615.0), -7.0);
+    // 画布视口（canvas 坐标 = 屏幕坐标：pan=0 zoom=1；摆位目标 / 按下点钳制都以
+    // 真实视口为准——落板第 4 张在视口下缘之下，旋转 / 摆位的按下点必须钳回视口）。
+    let cv = with_app(&h, |a| a.board.canvas_viewport);
+    let (cl, ct, cb) = (cv.left(), cv.top(), cv.bottom());
+    let (ccx, ccy) = (cv.center().x, cv.center().y);
+    // 落板行：place_card = 视口中心 −(110,150) + 错位 (240,340) → 中心 y = ccy+4.7。
+    let land = |k: usize| {
+        Pos2::new(
+            ccx + (k % 3) as f32 * 240.0,
+            ccy + 4.7 + (k / 3) as f32 * 340.0,
+        )
+    };
+
+    // 先在落板行原地倾斜（目标位太靠近画布顶时旋转柄会出视口——先转后移）。
+    // 卡 0–2 点中心；卡 3 中心在视口下缘外，点卡内可见处（视口底上方 40px）。
+    rotate_card(&mut h, 0, land(0), land(0), -8.0);
+    rotate_card(&mut h, 1, land(1), land(1), 5.0);
+    rotate_card(&mut h, 2, land(2), land(2), 8.0);
+    rotate_card(&mut h, 3, land(3), Pos2::new(ccx, cb - 40.0), -7.0);
+
+    // 摆位（样机 09 构图：T-34-85 左上 / M4 谢尔曼 中 / 喀秋莎 右上 / B-17 左下；
+    // 便签右中 + 下中）。目标全部相对真实视口取值。
+    move_object(&mut h, 0, Pos2::new(cl + 200.0, ct + 190.0), cv);
+    move_object(&mut h, 1, Pos2::new(cl + 490.0, ct + 290.0), cv);
+    move_object(&mut h, 2, Pos2::new(cv.right() - 270.0, ct + 190.0), cv);
+    move_object(&mut h, 3, Pos2::new(cl + 270.0, cb - 170.0), cv);
 
     // 两个便签（B5；产品 67 弹窗真流程）：便签工具 → 点画布 → 内容（第二块改宽高）
     // → 确定。内容首行 = 粗标题（B5 标题 + 正文形态）。
@@ -3232,6 +3256,11 @@ fn m7_closure_scene() {
     h.run();
     let n = with_app(&h, |a| a.board.data.objects.len());
     assert_eq!(n, 6, "场景前置：4 卡 + 2 便签");
+
+    // 回选择工具（便签工具下点画布 = 再开弹窗，不会拖动对象）。
+    click_label(&mut h, "选择");
+    h.run_steps(2);
+
     let (note1, note2) = with_app(&h, |a| {
         let ids: Vec<String> = a
             .board
@@ -3250,15 +3279,17 @@ fn m7_closure_scene() {
     // 按下点 = 中心上方 30px 在便签内，命中取最上层 = 便签）。
     let n1_idx = note_index(&h, 0);
     let n2_idx = note_index(&h, 1);
-    move_object(&mut h, n1_idx, Pos2::new(1020.0, 540.0));
-    move_object(&mut h, n2_idx, Pos2::new(870.0, 710.0));
+    let note1_c = Pos2::new(cv.right() - 290.0, ccy + 140.0);
+    let note2_c = Pos2::new(cv.right() - 530.0, ccy + 250.0);
+    move_object(&mut h, n1_idx, note1_c, cv);
+    move_object(&mut h, n2_idx, note2_c, cv);
 
     // 链接（B6；产品 68 真流程）：链接工具 → 点便签 A → 点便签 B → 成链。
     click_label(&mut h, "链接");
     h.run_steps(2);
-    click_at(&mut h, Pos2::new(1020.0, 540.0));
+    click_at(&mut h, note1_c);
     h.run_steps(2);
-    click_at(&mut h, Pos2::new(870.0, 710.0));
+    click_at(&mut h, note2_c);
     h.run_steps(2);
     let link = with_app(&h, |a| {
         a.board
@@ -3289,7 +3320,14 @@ fn m7_closure_scene() {
             .objects
             .len()
     });
-    assert_eq!(saved, 7, "自动保存后库里应 7 对象（4 卡 + 2 便签 + 1 链接）");
+    assert_eq!(
+        saved, 7,
+        "自动保存后库里应 7 对象（4 卡 + 2 便签 + 1 链接）"
+    );
+
+    // 清拖动遗留的选中态（点空白 = 空点清除）+ 等 toast 淡出（M-03 3.4s）。
+    click_at(&mut h, Pos2::new(cl + 100.0, cb - 50.0));
+    h.run_steps(210);
 
     // 全景取证（B1 标签行 / B2 工具面板 / B3 画布 / B4 倾斜卡 / B5 便签 / B6 链接）；
     // 指针先停到空白处（kittest 在指针处画光标，压住对象会污染取证图）。
@@ -3298,11 +3336,20 @@ fn m7_closure_scene() {
     save(&mut h, "m7_closure_scene.png");
 
     // B4 选中态：点选 T-34-85 → 四角角标（角标随旋转落位）。
-    click_at(&mut h, Pos2::new(420.0, 300.0));
+    click_at(&mut h, Pos2::new(cl + 200.0, ct + 190.0));
     h.run_steps(1);
     let sel = with_app(&h, |a| a.board.selected.clone());
     assert_eq!(sel, vec![0], "取证前置：点选 T-34-85");
     h.hover_at(Pos2::new(100.0, 660.0));
     h.run_steps(1);
     save(&mut h, "m7_closure_b4_selected.png");
+
+    // B6 开态（产品 68）：加粗虚线流动 + 其它内容变淡（M-15 运行中 → 定步数点击）。
+    click_label_raw(&mut h, "链接视图：关");
+    h.run_steps(2);
+    h.hover_at(Pos2::new(100.0, 660.0));
+    h.run_steps(1);
+    save(&mut h, "m7_closure_b6_link_view_on.png");
+    click_label_raw(&mut h, "链接视图：开");
+    h.run();
 }
