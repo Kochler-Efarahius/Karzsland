@@ -40,9 +40,10 @@ if ($status) {
 }
 
 # 上传：推送到 GitHub；失败时提交仍在本地，修复网络/SSH 后再双击即补推（决策 #107）
+# 经 cmd 合流 stderr——PS 5.1 直接 2>&1 会把 git 的 stderr 进度行包装成 NativeCommandError 红字块
 Write-Output ''
 Write-Output '=== 推送到 GitHub（origin/main）==='
-$pushOut = & $git push origin main 2>&1 | Out-String
+$pushOut = cmd /c "`"$git`" push origin main 2>&1" | Out-String
 Write-Output $pushOut.TrimEnd()
 if ($LASTEXITCODE -ne 0) {
     Write-Output '[错误] 推送失败（提交已保存在本地）：检查网络 / GitHub SSH 认证，修复后再双击即可补推。'
