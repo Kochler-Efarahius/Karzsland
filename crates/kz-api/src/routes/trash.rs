@@ -23,6 +23,7 @@ pub(crate) async fn trash_list(State(st): State<ApiState>) -> ApiResult<TrashLis
         .into_iter()
         .map(|e| TrashEntryDto {
             id: e.id,
+            kind: e.kind,
             name: e.name,
             deleted_at: e.deleted_at,
         })

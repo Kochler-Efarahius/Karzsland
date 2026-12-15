@@ -35,6 +35,10 @@ pub struct AppState {
     /// 上次编辑的卡组 id（决策 #84「继续编辑」卡；只用于卡片显示，不恢复编辑器）。
     #[serde(default)]
     pub last_edited_deck: Option<String>,
+    /// 上次所在的测评白板 id（T62「继续上次的白板」：进过白板页就记录；首页动态列
+    /// 点白板项 → 跳回白板页并切到这块板。板已删 = 跳回时回默认兜底）。
+    #[serde(default)]
+    pub last_board: Option<String>,
 }
 
 /// 动态列一项：`object = None` 显示「无」（DIY 默认「新建卡」= 存常量名，#56）。
@@ -55,6 +59,7 @@ impl Default for AppState {
             positions: BTreeMap::new(),
             recents: BTreeMap::new(),
             last_edited_deck: None,
+            last_board: None,
         }
     }
 }

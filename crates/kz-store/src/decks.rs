@@ -86,69 +86,102 @@ impl Store {
         Ok(())
     }
 
-    /// 回收站·卡组类条目（T50）：轻量行，新→旧。
+    /// 回收站条目（T50 列卡组、T61 起含白板）：轻量行，新→旧。`kind` 供界面分组
+    /// 与恢复/彻底删除的分流（`deck` / `board`）。
     pub fn trash_list(&self) -> Result<Vec<TrashEntry>> {
         let mut stmt = self.conn().prepare(
-            "SELECT id, name, deleted_at FROM trash WHERE kind = 'deck' \
+            "SELECT id, kind, name, deleted_at FROM trash \
              ORDER BY deleted_at DESC, id DESC",
         )?;
         let rows = stmt
             .query_map([], |r| {
                 Ok(TrashEntry {
                     id: r.get(0)?,
-                    name: r.get(1)?,
-                    deleted_at: r.get(2)?,
+                    kind: r.get(1)?,
+                    name: r.get(2)?,
+                    deleted_at: r.get(3)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(rows)
     }
 
-    /// 恢复（T50）：decks 行回活 + trash 行删除（同事务；id 唯一不冲突）。
+    /// 恢复（T50 卡组、T61 起含白板）：按 kind 分流回原表 + trash 行删除（同事务；
+    /// id 唯一不冲突）。快照先解析成原类型校验（坏快照不写库）；白板行回活走
+    /// [`crate::boards::board_trash_restore_in_tx`]。
     pub fn trash_restore(&mut self, id: &str) -> Result<()> {
-        let payload: String = self
+        let (kind, payload): (String, String) = self
             .conn()
             .query_row(
-                "SELECT payload FROM trash WHERE id = ?1 AND kind = 'deck'",
+                "SELECT kind, payload FROM trash WHERE id = ?1",
                 params![id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?
             .ok_or_else(|| Error::NotFound(format!("回收站条目 {id}")))?;
-        let deck: Deck =
-            serde_json::from_str(&payload).map_err(|e| Error::BadData(format!("{e}")))?;
-        self.write_tx(|conn| {
-            conn.execute(
-                "UPDATE decks SET deleted_at = NULL WHERE id = ?1",
-                params![id],
-            )?;
-            conn.execute("DELETE FROM trash WHERE id = ?1", params![id])?;
-            Ok(())
-        })?;
-        tracing::info!(deck_id = %deck.id, deck_name = %deck.name, "deck restored");
-        Ok(())
-    }
-
-    /// 彻底删除（T50）：decks 行 + trash 行一起删（调用方先二次确认）。
-    pub fn trash_purge(&mut self, id: &str) -> Result<()> {
-        self.write_tx(|conn| {
-            conn.execute("DELETE FROM decks WHERE id = ?1", params![id])?;
-            conn.execute("DELETE FROM trash WHERE id = ?1", params![id])?;
-            Ok(())
-        })?;
-        tracing::info!(deck_id = %id, "deck purged from trash");
-        Ok(())
-    }
-
-    /// 全部恢复（T50 / #101④）：处理条目数返回（toast 报数用）。
-    pub fn trash_restore_all(&mut self) -> Result<usize> {
-        let entries = self.trash_list()?;
-        self.write_tx(|conn| {
-            for e in &entries {
+        let name = self.write_tx(|conn| {
+            let name = if kind == crate::boards::TRASH_KIND_BOARD {
+                let board: kz_core::Board =
+                    serde_json::from_str(&payload).map_err(|e| Error::BadData(format!("{e}")))?;
+                crate::boards::board_trash_restore_in_tx(conn, &board)?;
+                board.title
+            } else {
+                let deck: Deck =
+                    serde_json::from_str(&payload).map_err(|e| Error::BadData(format!("{e}")))?;
                 conn.execute(
                     "UPDATE decks SET deleted_at = NULL WHERE id = ?1",
-                    params![e.id],
+                    params![id],
                 )?;
+                deck.name
+            };
+            conn.execute("DELETE FROM trash WHERE id = ?1", params![id])?;
+            Ok(name)
+        })?;
+        tracing::info!(entry_id = %id, %kind, %name, "trash restored");
+        Ok(())
+    }
+
+    /// 彻底删除（T50 卡组、T61 起含白板）：原表行 + trash 行一起删（调用方先二次
+    /// 确认）。白板分支连 board_assets 行一起删，事务提交后整删图片目录
+    /// （[`crate::boards::remove_board_images_dir`]，失败仅日志）。
+    pub fn trash_purge(&mut self, id: &str) -> Result<()> {
+        let kind: String = self
+            .conn()
+            .query_row("SELECT kind FROM trash WHERE id = ?1", params![id], |r| {
+                r.get(0)
+            })
+            .optional()?
+            .ok_or_else(|| Error::NotFound(format!("回收站条目 {id}")))?;
+        self.write_tx(|conn| {
+            if kind == crate::boards::TRASH_KIND_BOARD {
+                crate::boards::board_trash_purge_in_tx(conn, id)?;
+            } else {
+                conn.execute("DELETE FROM decks WHERE id = ?1", params![id])?;
+            }
+            conn.execute("DELETE FROM trash WHERE id = ?1", params![id])?;
+            Ok(())
+        })?;
+        if kind == crate::boards::TRASH_KIND_BOARD {
+            crate::boards::remove_board_images_dir(self.images_root(), id);
+        }
+        tracing::info!(entry_id = %id, %kind, "trash purged");
+        Ok(())
+    }
+
+    /// 全部恢复（T50 / #101④；T61 起含白板）：处理条目数返回（toast 报数用）。
+    pub fn trash_restore_all(&mut self) -> Result<usize> {
+        let entries = self.trash_with_boards()?;
+        self.write_tx(|conn| {
+            for (e, board) in &entries {
+                match board {
+                    Some(b) => crate::boards::board_trash_restore_in_tx(conn, b)?,
+                    None => {
+                        conn.execute(
+                            "UPDATE decks SET deleted_at = NULL WHERE id = ?1",
+                            params![e.id],
+                        )?;
+                    }
+                }
                 conn.execute("DELETE FROM trash WHERE id = ?1", params![e.id])?;
             }
             Ok(())
@@ -156,17 +189,52 @@ impl Store {
         Ok(entries.len())
     }
 
-    /// 全部彻底删除（T50 / #101④）：调用方先二次确认。
+    /// 全部彻底删除（T50 / #101④；T61 起含白板）：调用方先二次确认。白板的图片
+    /// 目录在事务提交后整删（失败仅日志）。
     pub fn trash_purge_all(&mut self) -> Result<usize> {
         let entries = self.trash_list()?;
         self.write_tx(|conn| {
             for e in &entries {
-                conn.execute("DELETE FROM decks WHERE id = ?1", params![e.id])?;
+                if e.kind == crate::boards::TRASH_KIND_BOARD {
+                    crate::boards::board_trash_purge_in_tx(conn, &e.id)?;
+                } else {
+                    conn.execute("DELETE FROM decks WHERE id = ?1", params![e.id])?;
+                }
                 conn.execute("DELETE FROM trash WHERE id = ?1", params![e.id])?;
             }
             Ok(())
         })?;
+        for e in entries
+            .iter()
+            .filter(|e| e.kind == crate::boards::TRASH_KIND_BOARD)
+        {
+            crate::boards::remove_board_images_dir(self.images_root(), &e.id);
+        }
         Ok(entries.len())
+    }
+
+    /// （私有）trash 轻量行 + 白板条目的预解析快照——恢复批在进事务前整体校验，
+    /// 坏快照一条 = 整批拒绝不写库（deck 快照不在列表路径解析，恢复行内现解）。
+    fn trash_with_boards(&self) -> Result<Vec<(TrashEntry, Option<kz_core::Board>)>> {
+        self.trash_list()?
+            .into_iter()
+            .map(|e| {
+                let board = if e.kind == crate::boards::TRASH_KIND_BOARD {
+                    let payload: String = self.conn().query_row(
+                        "SELECT payload FROM trash WHERE id = ?1",
+                        params![e.id],
+                        |r| r.get(0),
+                    )?;
+                    Some(
+                        serde_json::from_str::<kz_core::Board>(&payload)
+                            .map_err(|err| Error::BadData(format!("{err}")))?,
+                    )
+                } else {
+                    None
+                };
+                Ok((e, board))
+            })
+            .collect()
     }
 
     /// 单个活动卡组（软删行视同不存在）。
@@ -353,9 +421,11 @@ fn get_nation(r: &Row<'_>, col: &str) -> rusqlite::Result<kz_core::Nation> {
 }
 
 /// 回收站条目（T50）：列表用轻量行（payload 不出 store——恢复在 store 内解释）。
+/// `kind` = `deck` / `board`（T61 白板接入；DIY 随 T81 再扩）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrashEntry {
     pub id: String,
+    pub kind: String,
     pub name: String,
     pub deleted_at: String,
 }

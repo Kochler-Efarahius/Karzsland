@@ -1,8 +1,8 @@
-//! 回收站浮层（T50 / 产品 40·95 / #101④）：白底面板 = 标题「回收站」+ 分组标题行
-//! 「卡组」与「全部恢复 / 全部删除」同行 + 名称 / 删除时间 / 按钮三列对齐；每行
-//! 「恢复」「彻底删除」。动作只上报（`TrashAction`），落库与二次确认（彻底删除 /
-//! 全部删除）在 app.rs。白板 / DIY 类型随 T61 / T81 接入（M7 / M9），分组按类型
-//! 展开，不为单一类型写死布局。
+//! 回收站浮层（T50 / 产品 40·95 / #101④；T61 起白板同场）：白底面板 = 标题
+//! 「回收站」+ 分组标题行（「卡组」「白板」——第一组与「全部恢复 / 全部删除」
+//! 同行）+ 名称 / 删除时间 / 按钮三列对齐；每行「恢复」「彻底删除」。动作只上报
+//! （`TrashAction`），落库与二次确认（彻底删除 / 全部删除）在 app.rs。DIY 类型
+//! 随 T81 接入（M9），分组按类型展开，不为单一类型写死布局。
 
 use egui::{Align2, FontId, Id, Pos2, Rect, Sense, Stroke, Vec2};
 use kz_store::TrashEntry;
@@ -76,9 +76,20 @@ impl DeckTrashPage {
         }
         let ppp = ui.ctx().pixels_per_point();
 
+        // ── 分组（T61）：kind = board → 白板，其余 → 卡组；只列非空组（卡组在前）。──
+        let decks: Vec<&TrashEntry> = self.entries.iter().filter(|e| e.kind != "board").collect();
+        let boards: Vec<&TrashEntry> = self.entries.iter().filter(|e| e.kind == "board").collect();
+        let groups: Vec<(&'static str, &Vec<&TrashEntry>)> = [
+            (!decks.is_empty()).then_some(("卡组", &decks)),
+            (!boards.is_empty()).then_some(("白板", &boards)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         let rows = self.entries.len() as f32;
         let visible = rows.min(MAX_ROWS);
-        let panel_h = HEAD_H + GROUP_H + visible * ROW_H + PAD * 2.0;
+        let group_h = if groups.is_empty() { 1 } else { groups.len() } as f32 * GROUP_H;
+        let panel_h = HEAD_H + group_h + visible * ROW_H + PAD * 2.0;
 
         let mut action: Option<TrashAction> = None;
         let mut close = false;
@@ -122,12 +133,13 @@ impl DeckTrashPage {
                     close = true;
                 }
 
-                // ── 分组标题行：「卡组」+ 同行右「全部恢复 / 全部删除」（#101④）──
+                // ── 第一组标题行（固定不滚）：组名 + 同行右「全部恢复 / 全部删除」
+                //    （#101④；T50 单组形态在单组时逐像素不变）──
                 let group_cy = panel.top() + PAD + HEAD_H + GROUP_H * 0.5;
                 p.text(
                     Pos2::new(panel.left() + PAD, group_cy),
                     Align2::LEFT_CENTER,
-                    "卡组",
+                    groups.first().map_or("卡组", |(l, _)| *l),
                     FontId::proportional(13.0),
                     style::INK,
                 );
@@ -186,7 +198,8 @@ impl DeckTrashPage {
                     Stroke::new(1.0, style::HAIR),
                 );
 
-                // ── 行列表（三列：名称 / 删除时间 / 恢复·彻底删除；超 8 行滚动）──
+                // ── 行列表（三列：名称 / 删除时间 / 恢复·彻底删除；超 8 行滚动）。
+                //    第二组起的组名行随内容滚（第一组已固定在上）──
                 if self.entries.is_empty() {
                     p.text(
                         Pos2::new(panel.center().x, panel.center().y + 12.0),
@@ -198,101 +211,123 @@ impl DeckTrashPage {
                     return;
                 }
                 let list_top = panel.top() + PAD + HEAD_H + GROUP_H;
+                let scroll_h = visible * ROW_H + (groups.len() as f32 - 1.0).max(0.0) * GROUP_H;
                 let mut list_ui =
                     ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(
                         Pos2::new(panel.left() + PAD, list_top),
-                        Vec2::new(panel.width() - PAD * 2.0, visible * ROW_H),
+                        Vec2::new(panel.width() - PAD * 2.0, scroll_h),
                     )));
                 egui::ScrollArea::vertical()
                     .auto_shrink(false)
-                    .max_height(visible * ROW_H)
+                    .max_height(scroll_h)
                     .show(&mut list_ui, |ui| {
                         ui.spacing_mut().item_spacing = egui::Vec2::new(0.0, 0.0);
-                        for e in &self.entries {
-                            let (row, _) = ui.allocate_exact_size(
-                                Vec2::new(ui.available_width(), ROW_H),
-                                Sense::hover(),
-                            );
-                            let cy = row.center().y;
-                            let p = ui.painter();
-                            p.text(
-                                Pos2::new(row.left() + 4.0, cy),
-                                Align2::LEFT_CENTER,
-                                &e.name,
-                                FontId::proportional(12.0),
-                                style::INK,
-                            );
-                            // 删除时间（ISO 秒级取日期段 + 时分；显示口径同卡组卡日期）。
-                            p.text(
-                                Pos2::new(row.center().x, cy),
-                                Align2::CENTER_CENTER,
-                                e.deleted_at[..16.min(e.deleted_at.len())].replace('T', " "),
-                                FontId::proportional(11.0),
-                                style::DIM,
-                            );
-                            // 行按钮（右缘）：恢复 / 彻底删除。
-                            let btn_w = 56.0;
-                            let restore = ui.interact(
-                                pixel::snap_rect(
-                                    Rect::from_center_size(
-                                        Pos2::new(row.right() - btn_w, cy),
-                                        Vec2::new(btn_w, 24.0),
-                                    ),
-                                    ppp,
-                                ),
-                                Id::unique("trash_restore").with(&e.id),
-                                Sense::click(),
-                            );
-                            restore.widget_info(|| {
-                                egui::WidgetInfo::labeled(
-                                    egui::accesskit::Role::Button,
-                                    live,
-                                    format!("恢复 {}", e.name),
-                                )
-                            });
-                            p.text(
-                                restore.rect.center(),
-                                Align2::CENTER_CENTER,
-                                "恢复",
-                                FontId::proportional(11.0),
-                                style::INK,
-                            );
-                            if live && restore.clicked() {
-                                action = Some(TrashAction::Restore(e.id.clone()));
+                        for (gi, (label, entries)) in groups.iter().enumerate() {
+                            if gi > 0 {
+                                // 后续组的组名行 + 底线（首组已固定在浮层头部）。
+                                let (head, _) = ui.allocate_exact_size(
+                                    Vec2::new(ui.available_width(), GROUP_H),
+                                    Sense::hover(),
+                                );
+                                let hcy = head.center().y;
+                                ui.painter().text(
+                                    Pos2::new(head.left() + 4.0, hcy),
+                                    Align2::LEFT_CENTER,
+                                    *label,
+                                    FontId::proportional(13.0),
+                                    style::INK,
+                                );
+                                ui.painter().line_segment(
+                                    [head.left_bottom(), head.right_bottom()],
+                                    Stroke::new(1.0, style::HAIR),
+                                );
                             }
-                            let purge = ui.interact(
-                                pixel::snap_rect(
-                                    Rect::from_center_size(
-                                        Pos2::new(row.right() - btn_w - 8.0 - btn_w, cy),
-                                        Vec2::new(btn_w, 24.0),
+                            for e in entries.iter() {
+                                let (row, _) = ui.allocate_exact_size(
+                                    Vec2::new(ui.available_width(), ROW_H),
+                                    Sense::hover(),
+                                );
+                                let cy = row.center().y;
+                                let p = ui.painter();
+                                p.text(
+                                    Pos2::new(row.left() + 4.0, cy),
+                                    Align2::LEFT_CENTER,
+                                    &e.name,
+                                    FontId::proportional(12.0),
+                                    style::INK,
+                                );
+                                // 删除时间（ISO 秒级取日期段 + 时分；显示口径同卡组卡日期）。
+                                p.text(
+                                    Pos2::new(row.center().x, cy),
+                                    Align2::CENTER_CENTER,
+                                    e.deleted_at[..16.min(e.deleted_at.len())].replace('T', " "),
+                                    FontId::proportional(11.0),
+                                    style::DIM,
+                                );
+                                // 行按钮（右缘）：恢复 / 彻底删除。
+                                let btn_w = 56.0;
+                                let restore = ui.interact(
+                                    pixel::snap_rect(
+                                        Rect::from_center_size(
+                                            Pos2::new(row.right() - btn_w, cy),
+                                            Vec2::new(btn_w, 24.0),
+                                        ),
+                                        ppp,
                                     ),
-                                    ppp,
-                                ),
-                                Id::unique("trash_purge").with(&e.id),
-                                Sense::click(),
-                            );
-                            purge.widget_info(|| {
-                                egui::WidgetInfo::labeled(
-                                    egui::accesskit::Role::Button,
-                                    live,
-                                    format!("彻底删除 {}", e.name),
-                                )
-                            });
-                            p.text(
-                                purge.rect.center(),
-                                Align2::CENTER_CENTER,
-                                "彻底删除",
-                                FontId::proportional(11.0),
-                                style::DANGER,
-                            );
-                            if live && purge.clicked() {
-                                action = Some(TrashAction::Purge(e.id.clone()));
+                                    Id::unique("trash_restore").with(&e.id),
+                                    Sense::click(),
+                                );
+                                restore.widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::accesskit::Role::Button,
+                                        live,
+                                        format!("恢复 {}", e.name),
+                                    )
+                                });
+                                p.text(
+                                    restore.rect.center(),
+                                    Align2::CENTER_CENTER,
+                                    "恢复",
+                                    FontId::proportional(11.0),
+                                    style::INK,
+                                );
+                                if live && restore.clicked() {
+                                    action = Some(TrashAction::Restore(e.id.clone()));
+                                }
+                                let purge = ui.interact(
+                                    pixel::snap_rect(
+                                        Rect::from_center_size(
+                                            Pos2::new(row.right() - btn_w - 8.0 - btn_w, cy),
+                                            Vec2::new(btn_w, 24.0),
+                                        ),
+                                        ppp,
+                                    ),
+                                    Id::unique("trash_purge").with(&e.id),
+                                    Sense::click(),
+                                );
+                                purge.widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::accesskit::Role::Button,
+                                        live,
+                                        format!("彻底删除 {}", e.name),
+                                    )
+                                });
+                                p.text(
+                                    purge.rect.center(),
+                                    Align2::CENTER_CENTER,
+                                    "彻底删除",
+                                    FontId::proportional(11.0),
+                                    style::DANGER,
+                                );
+                                if live && purge.clicked() {
+                                    action = Some(TrashAction::Purge(e.id.clone()));
+                                }
+                                // 行底线。
+                                p.line_segment(
+                                    [row.left_bottom(), row.right_bottom()],
+                                    Stroke::new(1.0, style::HAIR),
+                                );
                             }
-                            // 行底线。
-                            p.line_segment(
-                                [row.left_bottom(), row.right_bottom()],
-                                Stroke::new(1.0, style::HAIR),
-                            );
                         }
                     });
             },

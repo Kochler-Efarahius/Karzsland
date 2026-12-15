@@ -5,9 +5,10 @@
 //! 浮层（`widgets::confirm` 外壳 + PendingConfirm 模式），重命名 = 浮层下划线输入
 //! （T38 名称输入模式）。
 //!
-//! 「导出 PNG」本任务占位（置灰，widget enabled=false）——T60 接出图。板列表
-//! [`BoardTab`] 只留 id + 标题（渲染用；整板数据按需 `board_get`，避免逐帧克隆
-//! data_json）。新建 sort_order = max+1（T54 留给本任务的接尾规则）。
+//! 「导出 PNG」T60 转正：点击上报 `requested_export`（app.rs 空板检查 + rfd 保存
+//! 对话框 + sw 渲染）；未载板（无库环境）保持置灰。板列表 [`BoardTab`] 只留 id +
+//! 标题（渲染用；整板数据按需 `board_get`，避免逐帧克隆 data_json）。新建
+//! sort_order = max+1（T54 留给本任务的接尾规则）。
 
 use egui::{Align2, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 
@@ -53,12 +54,15 @@ enum RowItem {
     /// 缩放比例只读文本（B1：显示用）。
     Zoom(String),
     OneToOne,
+    /// 链接视图开关（T57 / M-15；旧版 tab 栏「链接视图：关/开」同位 = 1:1 与
+    /// 导出 PNG 之间，文案同款）。携带当前开关态（拼文案用）。
+    LinkView(bool),
     /// 导出 PNG 占位（置灰，T60 接出图）。
     Export,
 }
 
 impl RowItem {
-    /// 文案（Zoom 动态）。
+    /// 文案（Zoom / LinkView 动态）。
     fn label(&self) -> String {
         match self {
             RowItem::New => "新建".to_owned(),
@@ -66,15 +70,21 @@ impl RowItem {
             RowItem::Delete => "删除".to_owned(),
             RowItem::Zoom(s) => s.clone(),
             RowItem::OneToOne => "1:1".to_owned(),
+            RowItem::LinkView(on) => format!("链接视图：{}", if *on { "开" } else { "关" }),
             RowItem::Export => "导出 PNG".to_owned(),
         }
     }
 
-    /// 是否文字钮（可点）；Zoom / Export 是静态文本 / 置灰占位。
+    /// 是否文字钮（可点，带水平内距热区）；Zoom 是只读文本。Export 可点但保持
+    /// 原占位同宽（无内距）——不扰既有关键图（T56 基线像素零移位）。
     fn is_button(&self) -> bool {
         matches!(
             self,
-            RowItem::New | RowItem::Rename | RowItem::Delete | RowItem::OneToOne
+            RowItem::New
+                | RowItem::Rename
+                | RowItem::Delete
+                | RowItem::OneToOne
+                | RowItem::LinkView(_)
         )
     }
 }
@@ -121,7 +131,11 @@ impl BoardPage {
                 Pos2::new(r.left() + TAB_PAD_X, cy),
                 Align2::LEFT_CENTER,
                 &b.title,
-                if selected { font_sel.clone() } else { font.clone() },
+                if selected {
+                    font_sel.clone()
+                } else {
+                    font.clone()
+                },
                 if selected { style::INK } else { style::MUTED },
             );
             if selected {
@@ -151,13 +165,18 @@ impl BoardPage {
             RowItem::Delete,
             RowItem::Zoom(format!("{}%", (self.view.zoom * 100.0).round() as i32)),
             RowItem::OneToOne,
+            RowItem::LinkView(self.link_view),
             RowItem::Export,
         ];
         let mut rx = row.right() - super::CANVAS_MARGIN_X;
         for item in items.iter().rev() {
             let label = item.label();
             let w = text::text_w(ui, &label, &font)
-                + if item.is_button() { 2.0 * super::BTN_PAD_X } else { 0.0 };
+                + if item.is_button() {
+                    2.0 * super::BTN_PAD_X
+                } else {
+                    0.0
+                };
             rx -= w;
             let r = pixel::snap_rect(
                 Rect::from_min_size(Pos2::new(rx, cy - ROW_BTN_H / 2.0), Vec2::new(w, ROW_BTN_H)),
@@ -191,19 +210,38 @@ impl BoardPage {
                         self.view.reset_scale();
                     }
                 }
-                RowItem::Zoom(_) => {
-                    // 只读文本也进无障碍树（产品 64 六件套断言齐）。
-                    let resp = ui.interact(
-                        r,
-                        egui::Id::unique("board_zoom_label"),
-                        Sense::hover(),
-                    );
+                RowItem::LinkView(_) => {
+                    // M-15 开关：切态即生效（渲染层按本标志分层；关 = 停止重绘请求
+                    // 回静止零重绘）。widget_info 选中态 = 链接视图开着。
+                    let resp = ui.interact(r, egui::Id::unique("board_link_view"), Sense::click());
                     resp.widget_info(|| {
-                        egui::WidgetInfo::labeled(
-                            egui::accesskit::Role::Label,
+                        egui::WidgetInfo::selected(
+                            egui::accesskit::Role::Button,
                             true,
+                            self.link_view,
                             label.clone(),
                         )
+                    });
+                    let painter = ui.painter_at(r);
+                    if resp.hovered() {
+                        painter.rect_filled(r, 0.0, style::SURFACE2);
+                    }
+                    painter.text(
+                        r.center(),
+                        Align2::CENTER_CENTER,
+                        &label,
+                        style::side_font(),
+                        style::INK,
+                    );
+                    if resp.clicked() {
+                        self.link_view = !self.link_view;
+                    }
+                }
+                RowItem::Zoom(_) => {
+                    // 只读文本也进无障碍树（产品 64 六件套断言齐）。
+                    let resp = ui.interact(r, egui::Id::unique("board_zoom_label"), Sense::hover());
+                    resp.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, label.clone())
                     });
                     let painter = ui.painter_at(r);
                     painter.text(
@@ -215,20 +253,12 @@ impl BoardPage {
                     );
                 }
                 RowItem::Export => {
-                    // 占位（置灰）：enabled=false 进无障碍树，读屏 / kittest 可辨。
-                    let resp =
-                        ui.interact(r, egui::Id::unique("board_export_png"), Sense::hover());
-                    resp.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::accesskit::Role::Button, false, &label)
-                    });
-                    let painter = ui.painter_at(r);
-                    painter.text(
-                        Pos2::new(r.center().x, cy),
-                        Align2::CENTER_CENTER,
-                        &label,
-                        font.clone(),
-                        style::DIM,
-                    );
+                    // T60 转正：载板即可点（点击上报 app.rs 出图）；无板（无库环境）
+                    // 保持置灰——与新建 / 重命名 / 删除同灰态口径。
+                    let clicked = row_text_button(ui, r, &label, has_store);
+                    if clicked && has_store {
+                        self.requested_export = true;
+                    }
                 }
             }
             rx -= BTN_GAP;
@@ -237,8 +267,8 @@ impl BoardPage {
 
     // ===== 浮层（重命名 / 删除确认）=====
 
-    /// 帧末画浮层（重命名下划线输入 / 删除确认）。打开中每帧都要画——遮罩与
-    /// 关闭动画在壳里；确认动作直接落库（`store` = 本帧库句柄）。
+    /// 帧末画浮层（重命名下划线输入 / 删除确认；便签 / 选卡在 mod.rs 页内直画）。
+    /// 打开中每帧都要画——遮罩与关闭动画在壳里；确认动作直接落库（`store` = 本帧库句柄）。
     pub(crate) fn draw_modals(
         &mut self,
         ui: &mut egui::Ui,
@@ -434,6 +464,7 @@ impl BoardPage {
         match store.board_update(&board, &now) {
             Ok(()) => {
                 self.dirty = false;
+                self.save_due = None;
                 true
             }
             Err(e) => {
@@ -562,7 +593,7 @@ impl BoardPage {
     }
 
     /// 载入一块板为工作副本（切换 / 新建 / 删除后共用）：清选中 / 撤销栈 /
-    /// 交互态，视图回默认（新板从 100% 看起）。
+    /// 交互态，视图回默认（新板从 100% 看起）；T59 顺带重扫图片扩展名缓存。
     fn load_board(&mut self, b: Board) {
         self.loaded_id = Some(b.id);
         self.title = b.title;
@@ -570,11 +601,13 @@ impl BoardPage {
         self.created_at = b.created_at;
         self.data = b.data;
         self.dirty = false;
+        self.save_due = None;
         self.hist.clear();
         self.selected = Vec::new();
         self.inter = Default::default();
         self.view = Default::default();
         self.op_error = None;
+        self.scan_image_exts();
     }
 }
 

@@ -28,7 +28,7 @@ pub(crate) fn opts() -> SnapshotOptions {
 /// `cargo clean` 一并清掉，不再积累在系统临时目录。挂在 [`harness_with`] 的
 /// `keep_alive` 上：闭包持有 Arc，harness drop → 闭包 drop → guard drop。
 /// 先改名再删；改名产物（`*-dead`）无活连接，由下一次 [`store_harness`] 开头清。
-pub(crate) struct TempDbGuard(PathBuf);
+pub(crate) struct TempDbGuard(pub(crate) PathBuf);
 
 impl Drop for TempDbGuard {
     fn drop(&mut self) {

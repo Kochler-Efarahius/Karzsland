@@ -3,13 +3,14 @@
 
 mod common;
 
-use common::temp_dir;
+use common::{deck, temp_dir};
 use kz_core::board::{
     BoardObject, CardObj, DrawObj, ImageObj, LineObj, LinkObj, NoteObj, Pt, ShapeKind, ShapeObj,
     Size, TextObj, COLOR_BLACK,
 };
 use kz_core::{Board, BoardData};
 use kz_store::{new_board_id, Store};
+use rusqlite::OptionalExtension;
 
 /// 坑 #74：测试时间戳一律固定值。
 const NOW: &str = "2026-12-15T08:00:00Z";
@@ -304,6 +305,244 @@ fn migrate_v2_to_v3() {
         .board_insert(&board(&new_board_id(), "测评白板 1", 0))
         .unwrap();
     assert_eq!(store.board_list().unwrap().len(), 1);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+// ===== T59：外部图片资产（board_assets 落盘 + 板内去重 + 删板清理）=====
+
+/// T59 验收：同图（同 sha256）落两次 = 文件一份 + 登记行一条（板内去重，旧版
+/// upload_asset 同口径）；不同内容各自落盘各自登记。
+#[test]
+fn board_asset_put_dedups_within_board() {
+    let dir = temp_dir("board_asset_dedup");
+    let mut store = Store::open(&dir.join("user.db")).unwrap();
+    let id = new_board_id();
+    store.board_insert(&board(&id, "测评白板 1", 0)).unwrap();
+
+    let bytes_a: &[u8] = b"png-bytes-A";
+    let sha_a = kz_core::sha256_hex(bytes_a);
+    assert!(
+        store.board_asset_put(&id, &sha_a, "png", bytes_a).unwrap(),
+        "首次应登记新行"
+    );
+    assert!(
+        !store.board_asset_put(&id, &sha_a, "png", bytes_a).unwrap(),
+        "同内容再落 = 去重不登记新行"
+    );
+    let rows = store.board_asset_list(&id).unwrap();
+    assert_eq!(rows.len(), 1, "同图两次只应一行 board_assets");
+    assert_eq!(rows[0].sha256, sha_a);
+    assert_eq!(rows[0].ext, "png");
+    assert_eq!(rows[0].byte_len, bytes_a.len() as i64);
+
+    // 文件 = images/<boardId>/<sha>.<ext>，字节原样。
+    let file = store.images_root().join(&id).join(format!("{sha_a}.png"));
+    assert!(file.exists(), "图片文件应落盘");
+    assert_eq!(std::fs::read(&file).unwrap(), bytes_a);
+
+    // 不同内容 = 另一份文件另一行（跨内容不去重）。
+    let bytes_b: &[u8] = b"png-bytes-B";
+    assert!(store
+        .board_asset_put(&id, &kz_core::sha256_hex(bytes_b), "png", bytes_b)
+        .unwrap());
+    assert_eq!(store.board_asset_list(&id).unwrap().len(), 2);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// 行在文件被外部清掉 → 再落补写文件不重复登记（幂等修复路径）。
+#[test]
+fn board_asset_put_rewrites_missing_file() {
+    let dir = temp_dir("board_asset_repair");
+    let mut store = Store::open(&dir.join("user.db")).unwrap();
+    let id = new_board_id();
+    store.board_insert(&board(&id, "测评白板 1", 0)).unwrap();
+    let bytes: &[u8] = b"webp-bytes";
+    let sha = kz_core::sha256_hex(bytes);
+    store.board_asset_put(&id, &sha, "webp", bytes).unwrap();
+    let file = store.images_root().join(&id).join(format!("{sha}.webp"));
+    std::fs::remove_file(&file).unwrap();
+    assert!(
+        !store.board_asset_put(&id, &sha, "webp", bytes).unwrap(),
+        "行已存在 → 不新增行"
+    );
+    assert!(file.exists(), "缺失文件应补写");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+// ===== T61：软删写回收站 + 恢复 / 彻底删除（图片清理随 purge，不随软删）=====
+
+/// 修正口径（主智能体 2026-12-16，覆盖 T59 拍板）：软删只翻 deleted_at + 写 trash
+/// 快照——图片文件与 board_assets 行**原样保留**（回收站可恢复，恢复后图片不丢；
+/// 旧版 `soft_delete` 同样不清文件）。
+#[test]
+fn board_delete_keeps_assets_and_snapshots_to_trash() {
+    let dir = temp_dir("board_softdel_assets");
+    let mut store = Store::open(&dir.join("user.db")).unwrap();
+    let (id_a, id_b) = (new_board_id(), new_board_id());
+    store.board_insert(&board(&id_a, "测评白板 1", 0)).unwrap();
+    store.board_insert(&board(&id_b, "测评白板 2", 1)).unwrap();
+    let bytes_a: &[u8] = b"img-A";
+    let bytes_b: &[u8] = b"img-B";
+    store
+        .board_asset_put(&id_a, &kz_core::sha256_hex(bytes_a), "png", bytes_a)
+        .unwrap();
+    store
+        .board_asset_put(&id_b, &kz_core::sha256_hex(bytes_b), "png", bytes_b)
+        .unwrap();
+
+    store.board_delete(&id_a, NOW).unwrap();
+    // 软删后：列表/详情不见，但图片目录与登记行原样在（他板也不受影响）。
+    assert!(store.board_get(&id_a).unwrap().is_none());
+    assert_eq!(store.board_list().unwrap().len(), 1);
+    assert!(
+        store.images_root().join(&id_a).exists(),
+        "软删不该清图片目录（修正口径；文件留给恢复）"
+    );
+    assert_eq!(
+        store.board_asset_list(&id_a).unwrap().len(),
+        1,
+        "软删不该清 board_assets 行"
+    );
+    assert!(store.images_root().join(&id_b).exists());
+    assert_eq!(store.board_asset_list(&id_b).unwrap().len(), 1);
+
+    // trash 快照：kind = board，name = 板标题。
+    let trash = store.trash_list().unwrap();
+    assert_eq!(trash.len(), 1);
+    assert_eq!(trash[0].id, id_a);
+    assert_eq!(trash[0].kind, "board");
+    assert_eq!(trash[0].name, "测评白板 1");
+    assert_eq!(trash[0].deleted_at, NOW, "删除时间 = 传入时刻（固定值）");
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// T61 验收主线：软删 → 回收站恢复回原处——title / data / **sort_order 保持快照值**、
+/// created_at 不动；图片文件与登记行全程无损。
+#[test]
+fn board_trash_restore_returns_in_place() {
+    let dir = temp_dir("board_trash_restore");
+    let mut store = Store::open(&dir.join("user.db")).unwrap();
+    let id = new_board_id();
+    let mut b = board(&id, "测评白板 9", 7);
+    b.data = sample_data();
+    b.updated_at = "2026-12-15T09:30:00Z".to_owned();
+    store.board_insert(&b).unwrap();
+    let bytes: &[u8] = b"img-restore";
+    store
+        .board_asset_put(&id, &kz_core::sha256_hex(bytes), "png", bytes)
+        .unwrap();
+
+    store.board_delete(&id, NOW).unwrap();
+    assert_eq!(store.board_list().unwrap().len(), 0);
+    store.trash_restore(&id).expect("回收站恢复白板");
+
+    // 回原处：全字段与软删前一致（sort_order = 快照值 7，updated_at = 删除前的值）。
+    let got = store.board_get(&id).unwrap().expect("恢复后应回活");
+    assert_eq!(got, b);
+    assert_eq!(got.sort_order, 7);
+    assert_eq!(got.data, sample_data());
+    // 图片文件与登记行从未动。
+    assert!(store
+        .images_root()
+        .join(&id)
+        .join(format!("{}.png", kz_core::sha256_hex(bytes)))
+        .exists());
+    assert_eq!(store.board_asset_list(&id).unwrap().len(), 1);
+    // trash 行清了。
+    assert!(store.trash_list().unwrap().is_empty());
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// 彻底删除（trash purge 白板）才清图片：boards 行 + board_assets 行 + 图片目录
+/// 三清；他板资产不受影响。恢复用的快照行随 purge 消失。
+#[test]
+fn board_trash_purge_clears_rows_and_images() {
+    let dir = temp_dir("board_trash_purge");
+    let mut store = Store::open(&dir.join("user.db")).unwrap();
+    let (id_a, id_b) = (new_board_id(), new_board_id());
+    store.board_insert(&board(&id_a, "测评白板 1", 0)).unwrap();
+    store.board_insert(&board(&id_b, "测评白板 2", 1)).unwrap();
+    let bytes_a: &[u8] = b"img-purge-A";
+    let bytes_b: &[u8] = b"img-purge-B";
+    store
+        .board_asset_put(&id_a, &kz_core::sha256_hex(bytes_a), "png", bytes_a)
+        .unwrap();
+    store
+        .board_asset_put(&id_b, &kz_core::sha256_hex(bytes_b), "png", bytes_b)
+        .unwrap();
+    store.board_delete(&id_a, NOW).unwrap();
+    assert_eq!(store.trash_list().unwrap().len(), 1);
+
+    store.trash_purge(&id_a).expect("彻底删除白板");
+    // 三清：boards 行（软删行也删，raw SQL 验证）、board_assets 行、图片目录。
+    let row: Option<String> = store
+        .conn()
+        .query_row("SELECT id FROM boards WHERE id = ?1", [&id_a], |r| r.get(0))
+        .optional()
+        .unwrap();
+    assert!(row.is_none(), "彻底删除后 boards 行应消失（含软删行）");
+    assert!(store.board_asset_list(&id_a).unwrap().is_empty());
+    assert!(
+        !store.images_root().join(&id_a).exists(),
+        "purge 应整删该板图片目录"
+    );
+    // 他板与 trash 不受影响。
+    assert!(store.board_get(&id_b).unwrap().is_some());
+    assert!(store.images_root().join(&id_b).exists());
+    assert_eq!(store.board_asset_list(&id_b).unwrap().len(), 1);
+    assert!(store.trash_list().unwrap().is_empty());
+
+    // 对不存在条目 purge = NotFound。
+    assert!(matches!(
+        store.trash_purge(&id_a),
+        Err(kz_store::Error::NotFound(_))
+    ));
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// 混合回收站（卡组 + 白板）：列表带各自 kind；全部恢复两类都回原表；全部彻底
+/// 删除两类行都清（白板连图片目录）。
+#[test]
+fn trash_all_actions_span_decks_and_boards() {
+    let dir = temp_dir("trash_mixed");
+    let mut store = Store::open(&dir.join("user.db")).unwrap();
+    store
+        .deck_insert(&deck("d-mix", "苏联卡组 1", "2026-12-15T00:00:00Z"))
+        .unwrap();
+    let id_b = new_board_id();
+    store.board_insert(&board(&id_b, "测评白板 3", 2)).unwrap();
+    let bytes: &[u8] = b"img-mixed";
+    store
+        .board_asset_put(&id_b, &kz_core::sha256_hex(bytes), "png", bytes)
+        .unwrap();
+
+    store.deck_delete("d-mix", NOW).unwrap();
+    store.board_delete(&id_b, NOW).unwrap();
+    let trash = store.trash_list().unwrap();
+    assert_eq!(trash.len(), 2);
+    assert!(trash.iter().any(|e| e.id == "d-mix" && e.kind == "deck"));
+    assert!(trash.iter().any(|e| e.id == id_b && e.kind == "board"));
+
+    // 全部恢复：卡组回 decks、白板回 boards，trash 清空。
+    assert_eq!(store.trash_restore_all().unwrap(), 2);
+    assert!(store.deck_get("d-mix").unwrap().is_some());
+    assert!(store.board_get(&id_b).unwrap().is_some());
+    assert!(store.trash_list().unwrap().is_empty());
+
+    // 再全删 → 全部彻底删除：卡组行消失，白板三清（行 / 资产行 / 图片目录）。
+    store.deck_delete("d-mix", NOW).unwrap();
+    store.board_delete(&id_b, NOW).unwrap();
+    assert_eq!(store.trash_purge_all().unwrap(), 2);
+    assert!(store.deck_get("d-mix").unwrap().is_none());
+    assert!(store.board_get(&id_b).unwrap().is_none());
+    assert!(store.board_asset_list(&id_b).unwrap().is_empty());
+    assert!(!store.images_root().join(&id_b).exists());
+    assert!(store.trash_list().unwrap().is_empty());
 
     std::fs::remove_dir_all(&dir).ok();
 }

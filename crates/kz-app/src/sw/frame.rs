@@ -147,6 +147,43 @@ impl SwApp {
         buf.present().expect("present");
         self.seg.present += seg_t0.elapsed().as_secs_f32() * 1000.0;
 
+        // ── T60 白板导出后处理：app.rs（UI pass 内）rfd 定好保存路径后置位请求，
+        //    渲染在主 pass 之后做——卡图 / 图片纹理像素只存在于本帧光栅化器的
+        //    TexTable（egui 不回读纹理），导出走同一张表（见 sw/export.rs）。
+        if let Some(path) = self.app.board.pending_export_path.take() {
+            let images = self
+                .app
+                .store
+                .as_ref()
+                .and_then(|s| self.app.board.image_paths(s.images_root()));
+            let result = crate::pages::board::export::render_board_png(
+                &self.app.board.data,
+                Some(&mut self.app.media),
+                &self.app.data,
+                images,
+                &self.tex,
+            );
+            match result {
+                Ok(png) => match std::fs::write(&path, png) {
+                    Ok(()) => self.app.toast.show(
+                        &self.egui_ctx,
+                        crate::widgets::toast::Kind::Success,
+                        "已导出白板 PNG",
+                    ),
+                    Err(e) => self.app.toast.show(
+                        &self.egui_ctx,
+                        crate::widgets::toast::Kind::Error,
+                        format!("写入文件失败：{e}"),
+                    ),
+                },
+                Err(e) => self.app.toast.show(
+                    &self.egui_ctx,
+                    crate::widgets::toast::Kind::Error,
+                    format!("导出 PNG 失败：{e}"),
+                ),
+            }
+        }
+
         // ── 帧耗时统计（KARZS_FPS=1：每 120 帧平均，测动效期光栅化帧率口径）──
         if self.fps_log {
             self.frame_ms_sum += t0.elapsed().as_secs_f32() * 1000.0;

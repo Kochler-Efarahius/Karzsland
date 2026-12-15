@@ -238,6 +238,9 @@ pub struct HomePage {
     pub requested_new_deck: bool,
     /// 点今日一卡 → 「查看」请求（product-spec 9：跳卡牌库并选中；app.rs 取走）。
     pub requested_card: Option<String>,
+    /// 今日一卡「送入白板」点击（T62 / 产品 9 随 M7 接入部分；app.rs 取走后
+    /// 开送入白板浮层，目标卡 = App.today_card）。
+    pub requested_card_send: bool,
     /// 点外链 → 系统浏览器请求（用户点击才开，#21 不破；app.rs 取走 spawn）。
     pub open_url: Option<String>,
     pub entered_at: Option<f64>,

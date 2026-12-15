@@ -251,6 +251,9 @@ pub struct CardsPage {
     /// 页面间跳转请求（DIY 空态「去 DIY 编辑器」等）；main.rs 每帧取走并清空。
     /// 「加入卡组」请求（T31）：App 层取走后打开加入浮层（卡组数据在 App，页面不自持）。
     pub requested_join: bool,
+    /// 「送入白板」请求（T62 / 产品 66）：App 层取走后打开送入白板浮层
+    /// （板列表与落库在 App/store，页面不自持）。
+    pub requested_send_board: bool,
     pub requested_page: Option<Page>,
     /// 「导出列表」点击上报（T47 / 产品 28）：App 层 rfd 选路径落 TSV（页面不自持文件 IO）。
     pub export_list_request: bool,

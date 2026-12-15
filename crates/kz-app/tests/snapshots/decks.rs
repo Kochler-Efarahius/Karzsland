@@ -872,6 +872,44 @@ fn decks_trash_overlay() {
     h.snapshot("decks_trash_overlay");
 }
 
+/// T61 回收站浮层白板分组：卡组 + 白板两类条目并排（第一组「卡组」与全部恢复 /
+/// 全部删除同行固定，「白板」组名行随内容滚）；行样式与卡组行同款。直驱 open。
+#[test]
+fn decks_trash_overlay_board_group() {
+    let mut h = store_harness("trash-board-ui", &deck_sample());
+    goto_decks(&mut h);
+    h.run();
+    with_app_mut(&h, |a| {
+        let s = a.store.as_mut().unwrap();
+        // 一块样例板入库再软删（时间戳固定——坑 #74：deleted_at 显示到分钟）。
+        let b = kz_core::Board {
+            id: "b-t61-sample".into(),
+            title: "测评白板 1".into(),
+            data: kz_core::BoardData::default(),
+            sort_order: 0,
+            created_at: "2026-12-15T08:00:00Z".into(),
+            updated_at: "2026-12-15T08:00:00Z".into(),
+        };
+        s.board_insert(&b).unwrap();
+        // 固定时刻软删：一套卡组 + 一块白板 → 两组都非空。
+        s.deck_delete("d0", "2026-12-15T08:00:00Z").unwrap();
+        s.board_delete("b-t61-sample", "2026-12-15T08:10:00Z")
+            .unwrap();
+    });
+    h.run();
+    with_app_mut(&h, |a| {
+        let entries = a.store.as_ref().unwrap().trash_list().unwrap();
+        assert_eq!(entries.len(), 2, "卡组 + 白板都应在回收站");
+        assert!(
+            entries.iter().any(|e| e.kind == "deck") && entries.iter().any(|e| e.kind == "board"),
+            "条目应带 kind：{entries:?}"
+        );
+        a.deck_trash.open(0.0, entries);
+    });
+    h.run_steps(12); // 浮层打开动画播完
+    h.snapshot("decks_trash_overlay_board_group");
+}
+
 /// T50 回收站动作链路（产品 40）：恢复 → 卡组回库；彻底删除 → 永久消失（走
 /// panel_request 面板删除 → confirm 确认 → trash，真实用户路径）。
 #[test]

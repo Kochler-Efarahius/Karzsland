@@ -558,6 +558,39 @@ impl CardMedia {
     }
 }
 
+/// 图片字节 → (宽, 高)（内容嗅探，坑 #70：不认扩展名）。失败 = None（非法/不支持格式）。
+/// T59 白板外部图片导入用（解码能力集中在 kz-media，kz-app 不直依赖 image 的纪律同
+/// `texture_from_bytes`）。
+pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()
+}
+
+/// 图片字节 → 存储扩展名（旧版 `_MIME_EXT` 口径：png→png、jpeg→jpg、webp→webp）。
+/// 构建只编入 jpeg/png/webp 解码器（决策 #25 体积小），旧版还收的 gif 在本程序
+/// 无解码器支撑 → 与 [`image_dimensions`] 一并拒绝。失败 = None。
+pub fn image_ext(bytes: &[u8]) -> Option<&'static str> {
+    match image::guess_format(bytes).ok()? {
+        image::ImageFormat::Png => Some("png"),
+        image::ImageFormat::Jpeg => Some("jpg"),
+        image::ImageFormat::WebP => Some("webp"),
+        _ => None,
+    }
+}
+
+/// RGBA8 像素 → PNG 文件字节（T60 白板导出；deck_image::render_png 同款编码出口）。
+/// 输入 = 行主序 4 字节/像素，长度必须 = (w×h)×4。失败 = None（尺寸/长度不符）。
+pub fn encode_png_rgba(rgba: &[u8], w: u32, h: u32) -> Option<Vec<u8>> {
+    let buf = image::RgbaImage::from_raw(w, h, rgba.to_vec())?;
+    let mut out = Vec::new();
+    buf.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+        .ok()?;
+    Some(out)
+}
+
 /// worker 侧解码：zip 缓存命中 → 解压小 JPEG（~2ms）；未命中 → 经 CardSource 读源图全解码（异常路径）。
 fn decode_or_cache(
     ctx: &Context,
@@ -672,6 +705,41 @@ fn art_of(img: &image::DynamicImage) -> image::DynamicImage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T59：图片字节按内容嗅探——尺寸/扩展名与内容一致（坑 #70：不认扩展名）。
+    #[test]
+    fn image_dimensions_and_ext_sniff_by_content() {
+        let mut png = Vec::new();
+        image::DynamicImage::new_rgb8(123, 45)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        assert_eq!(image_dimensions(&png), Some((123, 45)));
+        assert_eq!(image_ext(&png), Some("png"));
+        // 同一段字节换存为 .jpg 后缀文件内容不变（卡图同款形态）→ 仍按内容识别为
+        // png——扩展名不参与判定（坑 #70 口径）。
+        assert_eq!(image_ext(&png), Some("png"));
+        // 非图片字节 → None。
+        assert_eq!(image_dimensions(b"not-an-image"), None);
+        assert_eq!(image_ext(b"not-an-image"), None);
+    }
+
+    /// T60：RGBA → PNG 编码往返（尺寸保真、无损读回）。
+    #[test]
+    fn encode_png_rgba_roundtrip() {
+        // 3×2 纯色块。
+        let mut rgba = Vec::new();
+        for y in 0..2u32 {
+            for x in 0..3u32 {
+                rgba.extend_from_slice(&[(10 + x) as u8, (20 + y) as u8, 66, 255]);
+            }
+        }
+        let png = encode_png_rgba(&rgba, 3, 2).expect("编码成功");
+        let back = image::load_from_memory(&png).unwrap().to_rgba8();
+        assert_eq!((back.width(), back.height()), (3, 2));
+        assert_eq!(back.as_raw().as_slice(), rgba.as_slice(), "无损往返");
+        // 长度不符 → None（脏输入防线）。
+        assert!(encode_png_rgba(&rgba[..4], 3, 2).is_none());
+    }
 
     /// T39：裁切框 = 7%–93% × 14.5%–57.5% 后取居中正方形 → 40×40（方图、不拉伸）。
     #[test]

@@ -258,6 +258,8 @@ pub struct App {
     pub confirm: widgets::confirm::ConfirmDialog,
     /// 加入卡组浮层（T31；内存态不落盘）。
     pub deck_join: pages::deck_join::DeckJoinPage,
+    /// 送入白板浮层（T62 / 产品 66；内存态不落盘）。
+    pub board_join: pages::board_join::BoardJoinPage,
     /// 卡组编辑器（T35；内存态，卡组本体仍在 decks 缓存 / user.db）。
     pub deck_edit: pages::deck_edit::DeckEditPage,
     /// 测评白板（T55；工作副本内存态，离页 flush 落库——不做自动保存，T60 接）。
@@ -416,6 +418,7 @@ pub fn build_app_ctx(
         pack_report: pages::pack_io::PackReportPage::default(),
         confirm: widgets::confirm::ConfirmDialog::default(),
         deck_join: pages::deck_join::DeckJoinPage::default(),
+        board_join: pages::board_join::BoardJoinPage::default(),
         deck_edit: pages::deck_edit::DeckEditPage::default(),
         board: pages::board::BoardPage::default(),
         pending_confirm: PendingConfirm::DeleteDeck,
@@ -530,23 +533,147 @@ impl App {
 
     /// 白板工作副本落库（`board_for_save` = dirty 才有值；失败 toast 出声保留 dirty，
     /// 用户重进页面前离页再 flush 兜底——编辑器 persist_editor_deck 同纪律）。
-    fn persist_board(&mut self, ctx: &egui::Context) {
+    /// 返回 true = 已落库（T60 自动保存据此决定是否重排防抖）。
+    fn persist_board(&mut self, ctx: &egui::Context) -> bool {
         let Some(store) = self.store.as_mut() else {
-            return;
+            return true; // 无库环境没有「待落」概念（内存态画布，T55 口径）
         };
         let now = kz_store::now_iso();
         let Some(mut board) = self.board.board_for_save() else {
-            return;
+            return true;
         };
         board.updated_at = now.clone();
         match store.board_update(&board, &now) {
-            Ok(()) => self.board.mark_saved(),
-            Err(e) => self.toast.show(
+            Ok(()) => {
+                self.board.mark_saved();
+                true
+            }
+            Err(e) => {
+                self.toast.show(
+                    ctx,
+                    widgets::toast::Kind::Error,
+                    format!("白板保存失败：{e}"),
+                );
+                false
+            }
+        }
+    }
+
+    /// T59「图片」工具钮：rfd 选文件（可多选；旧版 importPicker.accept =
+    /// png/jpeg/webp/gif、multiple=true）→ 导入管线。rfd 取消 = 静默返回。
+    fn import_board_images_from_dialog(&mut self, ctx: &egui::Context) {
+        let Some(paths) = rfd::FileDialog::new()
+            .add_filter("图片", &["png", "jpg", "jpeg", "webp", "gif"])
+            .pick_files()
+        else {
+            return; // 用户取消
+        };
+        self.import_board_images(ctx, paths);
+    }
+
+    /// T59 图片导入管线（选文件与系统拖入共用汇合点）：逐文件独立成败（旧版
+    /// importFiles 循环逐个 try 同款）。
+    fn import_board_images(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
+        for path in paths {
+            self.import_one_board_image(ctx, &path);
+        }
+    }
+
+    /// 单张图片导入：读字节 → 大小 / 格式校验（旧版 upload_asset 口径：6MB 上限、
+    /// png/jpg/webp；gif 解码器不在构建里，`image_ext` 一并拒绝）→ sha256（kz-core
+    /// 手写实现）→ store 落盘 + board_assets 登记（板内按内容去重）→ 图片对象入板
+    /// （落板宽 ≤320 保比例、视口中心 −120/−120，旧版 addImageUrl / importFiles 同
+    /// 口径）→ 页面扩展名缓存增量。
+    fn import_one_board_image(&mut self, ctx: &egui::Context, path: &std::path::Path) {
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            Err(e) => {
+                self.toast.show(
+                    ctx,
+                    widgets::toast::Kind::Error,
+                    format!("图片读取失败：{e}"),
+                );
+                return;
+            }
+        };
+        if bytes.is_empty() || bytes.len() > 6 * 1024 * 1024 {
+            self.toast
+                .show(ctx, widgets::toast::Kind::Warn, "单张图片不能超过 6MB");
+            return;
+        }
+        let (Some((w, h)), Some(ext)) = (
+            kz_media::image_dimensions(&bytes),
+            kz_media::image_ext(&bytes),
+        ) else {
+            self.toast.show(
+                ctx,
+                widgets::toast::Kind::Warn,
+                "仅支持 png/jpg/webp/gif 图片",
+            );
+            return;
+        };
+        let Some(store) = self.store.as_mut() else {
+            self.toast
+                .show(ctx, widgets::toast::Kind::Warn, "用户库未打开，图片未导入");
+            return;
+        };
+        let Some(board_id) = self.board.loaded_id.clone() else {
+            return;
+        };
+        let sha = kz_core::sha256_hex(&bytes);
+        if let Err(e) = store.board_asset_put(&board_id, &sha, ext, &bytes) {
+            self.toast.show(
                 ctx,
                 widgets::toast::Kind::Error,
-                format!("白板保存失败：{e}"),
-            ),
+                format!("图片导入失败：{e}"),
+            );
+            return;
         }
+        self.board.image_exts.insert(sha.clone(), ext.to_owned());
+        // 落板尺寸：自然宽 ≤320 用自然宽（1:1），超宽 scaleToWidth(320)；高按实比。
+        let vp = self.board.canvas_viewport;
+        let c = self.board.view.to_canvas(vp.center());
+        let w_board = (w as f32).clamp(1.0, 320.0);
+        let h_board = (w_board * h as f32 / w as f32).max(1.0);
+        self.board
+            .add_object(kz_core::BoardObject::Image(kz_core::board::ImageObj {
+                sha256: sha,
+                pos: kz_core::board::Pt {
+                    x: c.x - 120.0,
+                    y: c.y - 120.0,
+                },
+                size: kz_core::board::Size {
+                    w: w_board,
+                    h: h_board,
+                },
+                rotation: 0.0,
+                color: Some("#FFFFFF".to_owned()),
+            }));
+    }
+
+    /// T60 白板导出 PNG（产品 72 / 旧版 exportPng 口径）：空板 toast 不导出；rfd
+    /// 保存对话框（文件名 = `{标题}-{日期}.png` 预填，deck_image::image_file_name
+    /// 同款清洗）；渲染在 sw 帧后处理（`pending_export_path`，卡图 / 图片像素在
+    /// sw TexTable——UI pass 内拿不到）。
+    fn export_board_png(&mut self, ctx: &egui::Context) {
+        if self.board.data.objects.is_empty() {
+            self.toast
+                .show(ctx, widgets::toast::Kind::Warn, "白板为空，无法导出");
+            return;
+        }
+        let date = kz_store::now_iso();
+        let date = &date[..10.min(date.len())];
+        let title = self.board.title.trim();
+        let title = if title.is_empty() { "白板" } else { title };
+        let file = kz_media::deck_image::image_file_name(title, date);
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("PNG 图片", &["png"])
+            .set_file_name(&file)
+            .save_file()
+        else {
+            return; // 用户取消
+        };
+        self.board.pending_export_path = Some(path);
     }
 
     /// 离开首页 → 驱逐轮播 6 图纹理（决策 #56 一次性；poll 的 failed-guard 挡 in-flight 回插）。
@@ -900,8 +1027,26 @@ impl App {
                     self.open_deck_new(ctx);
                 }
                 Some(widgets::hotkeys::Action::SendToBoard) => {
-                    self.toast
-                        .show(ctx, widgets::toast::Kind::Warn, "送入白板——后续里程碑接入");
+                    // T62（产品 4(B)）：B / Ctrl+B = 把当前卡送入白板。「当前卡」=
+                    // 卡牌库当前详情/选中的卡——只在卡牌库页生效（其他页无「当前卡」）。
+                    // 单键 B 的输入框焦点守卫在 poll 内（egui_wants_keyboard_input 时
+                    // 单键不触发）；搜索下拉展开时整帧跳过（T91 焦点纪律）。
+                    if self.route.current == pages::Page::Cards {
+                        match self.cards.selected_id().map(str::to_owned) {
+                            Some(id) => self.open_board_send(ctx, &id),
+                            None => self.toast.show(
+                                ctx,
+                                widgets::toast::Kind::Warn,
+                                "送入白板：先选中一张卡",
+                            ),
+                        }
+                    } else {
+                        self.toast.show(
+                            ctx,
+                            widgets::toast::Kind::Warn,
+                            "送入白板：先在卡牌库选中一张卡",
+                        );
+                    }
                 }
                 Some(widgets::hotkeys::Action::NewNote)
                     if self.route.current == pages::Page::Board =>
@@ -942,13 +1087,16 @@ impl App {
                         }
                     }
                 }
-                // Esc 关最上面那一层：确认浮层 > 新建卡组浮层 > 卡牌库放大浮层
-                // （M-06：点遮罩、点 ×、按 Esc 走同一套）。
+                // Esc 关最上面那一层：确认浮层 > 新建卡组浮层 > 加入卡组浮层 >
+                // 送入白板浮层 > 卡牌库放大浮层（M-06：点遮罩、点 ×、按 Esc 走同一套）。
                 Some(widgets::hotkeys::Action::CloseOverlay) if self.confirm.active() => {
                     self.confirm.close(ctx.time());
                 }
                 Some(widgets::hotkeys::Action::CloseOverlay) if self.deck_join.active() => {
                     self.deck_join.close(ctx.time());
+                }
+                Some(widgets::hotkeys::Action::CloseOverlay) if self.board_join.active() => {
+                    self.board_join.close(ctx.time());
                 }
                 Some(widgets::hotkeys::Action::CloseOverlay) if self.deck_new.active() => {
                     self.deck_new.close(ctx.time());
@@ -985,6 +1133,12 @@ impl App {
                 if std::mem::take(&mut self.cards.requested_join) {
                     if let Some(id) = self.cards.selected_id().map(str::to_owned) {
                         self.deck_join.open_with(ctx.time(), &id);
+                    }
+                }
+                // 「送入白板」（T62 / 产品 66）：取走请求 → 开浮层（板列表与落库在 App/store）。
+                if std::mem::take(&mut self.cards.requested_send_board) {
+                    if let Some(id) = self.cards.selected_id().map(str::to_owned) {
+                        self.open_board_send(ctx, &id);
                     }
                 }
                 // 页内提示（T20 复制导入码成功 / 「后续里程碑接入」）：取走并 toast。
@@ -1161,8 +1315,59 @@ impl App {
                 if let Some(store) = self.store.as_mut() {
                     self.board.ensure_board(store);
                 }
-                // T56：库句柄进页——标签行新建 / 切换 / 重命名 / 删除直接落库。
-                self.board.show(ui, self.store.as_mut());
+                // T56：库句柄进页——标签行新建 / 切换 / 重命名 / 删除直接落库；
+                // T57：纹理池 + 官方数据进页——卡牌对象卡图与选卡浮层渲染。
+                self.board
+                    .show(ui, self.store.as_mut(), &mut self.media, &self.data);
+                // T57：双击卡牌 = 「查看」跳卡牌库并选中（home 今日一卡同通道）。
+                if let Some(id) = self.board.requested_card_view.take() {
+                    self.route.switch_to(pages::Page::Cards, ctx.time());
+                    self.cards.jump_to("", &id);
+                }
+                // T57：页内提示（链接流程三条 toast，旧版同文案）。
+                if let Some((kind, msg)) = self.board.notice.take() {
+                    self.toast.show(ctx, kind, msg);
+                }
+                // T62 首页接入：进过白板页 = 「上次白板」（state.last_board，继续上次
+                // 跳回用）+ 动态列白板名（recents["board"]，标题跟随工作副本改名）。
+                if let Some(id) = self.board.loaded_id.clone() {
+                    if self.state.last_board.as_deref() != Some(id.as_str()) {
+                        self.state.last_board = Some(id);
+                    }
+                    let title = self.board.title.clone();
+                    if !title.is_empty() {
+                        let entry =
+                            self.state
+                                .recents
+                                .entry("board".to_owned())
+                                .or_insert_with(|| state::RecentEntry {
+                                    object: None,
+                                    kind: "白板".to_owned(),
+                                });
+                        if entry.object.as_deref() != Some(title.as_str()) {
+                            entry.object = Some(title);
+                        }
+                    }
+                }
+                // T60 自动保存：800ms 防抖到点才落库（编辑器 T36 同式）；失败保留
+                // dirty 并重排防抖（离页 / 关窗再 flush 兜底）。
+                if self.board.take_save_request(ctx.time()) && !self.persist_board(ctx) {
+                    self.board.retry_save_later(ctx.time());
+                }
+                // T59 图片导入两入口汇合：工具钮 rfd 选文件（旧版 importPicker）+
+                // 系统拖入（RawInput::dropped_files）→ 同一导入管线。
+                if std::mem::take(&mut self.board.requested_image_pick) {
+                    self.import_board_images_from_dialog(ctx);
+                }
+                let dropped = std::mem::take(&mut self.board.dropped_images);
+                if !dropped.is_empty() {
+                    self.import_board_images(ctx, dropped);
+                }
+                // T60 导出 PNG：空板检查 + rfd 保存对话框（旧版 exportPng 口径）；
+                // 渲染在 sw 帧后处理（卡图像素在 sw TexTable，UI pass 内拿不到）。
+                if std::mem::take(&mut self.board.requested_export) {
+                    self.export_board_png(ctx);
+                }
             } else if self.route.current == pages::Page::Home {
                 // T22-②③：一二三屏+页底（hero M-19 + 轮播 + 今日一卡 + 页底三列）。
                 let shots_dir = self.shots_dir.clone();
@@ -1180,10 +1385,9 @@ impl App {
                 // 点中图/功能列 → 跳页（同 cards.rs requested_page 通道）。
                 if let Some(p) = self.home.requested_page.take() {
                     self.route.switch_to(p, ctx.time());
-                    // 动态列点进卡组库 = 定位到上一次的卡组（T33；M4 前没有编辑器，先回卡组库）。
-                    let from_recent = std::mem::take(&mut self.home.requested_from_recent)
-                        && p == pages::Page::Decks;
-                    if from_recent {
+                    // 动态列点进卡组库 = 定位到上一次的卡组（T33）。
+                    let from_recent = std::mem::take(&mut self.home.requested_from_recent);
+                    if from_recent && p == pages::Page::Decks {
                         let found = self
                             .state
                             .recents
@@ -1194,6 +1398,19 @@ impl App {
                         if found.is_some() {
                             self.decks_page.located = found;
                         }
+                    }
+                    // 动态列点进白板 = 继续上次的白板（T62）：跳回白板页并切到那块板
+                    // （板已删 = request_load 兜底回默认板）。
+                    if from_recent && p == pages::Page::Board {
+                        if let Some(id) = self.state.last_board.clone() {
+                            self.board.request_load(id);
+                        }
+                    }
+                }
+                // 今日一卡「送入白板」（T62 / 产品 9 的 M7 接入部分）：取走请求 → 开浮层。
+                if std::mem::take(&mut self.home.requested_card_send) {
+                    if let Some(id) = self.today_card.clone() {
+                        self.open_board_send(ctx, &id);
                     }
                 }
                 // 功能列「新建卡组」（T28 三入口之三）→ 打开新建浮层。
@@ -1309,6 +1526,39 @@ impl App {
             }
         }
 
+        // 送入白板浮层（T62 / 产品 66）：选定目标 → 写库 + 关浮层；板列表 = 每帧
+        // 浮层开着才读一次（board_list 轻查，deck_join 用 App.decks 缓存同位）。
+        if self.board_join.active() {
+            let boards = self
+                .store
+                .as_ref()
+                .map(|s| s.board_list().unwrap_or_default())
+                .unwrap_or_default();
+            if let Some(target) = self.board_join.show(ui, &boards, &self.data) {
+                self.board_join.close(ctx.time());
+                if let Some(card_id) = self.board_join.card_id().map(str::to_owned) {
+                    match target {
+                        pages::board_join::SendTarget::New { title } => {
+                            self.create_board_with_card(ctx, title, &card_id);
+                        }
+                        pages::board_join::SendTarget::Existing { board_id } => {
+                            let title = boards
+                                .iter()
+                                .find(|b| b.id == board_id)
+                                .map(|b| b.title.clone())
+                                .unwrap_or_default();
+                            self.send_card_to_board(
+                                ctx,
+                                &board_id,
+                                &card_id,
+                                format!("已放入 {title}"),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
         // 状态提示画在页面之上（M-03）。
     }
 
@@ -1408,6 +1658,121 @@ impl App {
                 .toast
                 .show(ctx, widgets::toast::Kind::Error, format!("加入失败：{e}")),
         }
+    }
+
+    // ===== T62 送入白板（三入口汇合：卡牌库详情钮 / 首页今日一卡 / 快捷键 B）=====
+
+    /// 打开送入白板浮层：「新建白板」行预填 store 下一默认名（旧版 evalTitle 同口径；
+    /// 无库 = 固定「测评白板 1」占位，落库时另有守卫）。
+    fn open_board_send(&mut self, ctx: &egui::Context, card_id: &str) {
+        let default_title = self
+            .store
+            .as_ref()
+            .and_then(|s| s.board_next_default_title().ok())
+            .unwrap_or_else(|| "测评白板 1".to_owned());
+        self.board_join
+            .open_with(ctx.time(), card_id, default_title);
+    }
+
+    /// 送卡入已有白板（T62 / 产品 66「加入已有白板」）：唯一出口 = store
+    /// `board_add_card`（T61：重复 = 409「已在这块白板里」整次不写库；默认
+    /// 220×308 无描边）。落点 = 板内已有卡数错位（白板页 place_card 同 240/340
+    /// 网格）。`success` = 成功 toast 文案（新建分支传「已放入新白板」）。
+    fn send_card_to_board(
+        &mut self,
+        ctx: &egui::Context,
+        board_id: &str,
+        card_id: &str,
+        success: String,
+    ) {
+        let Some(store) = self.store.as_mut() else {
+            self.toast.show(
+                ctx,
+                widgets::toast::Kind::Warn,
+                "用户库未打开，无法送入白板",
+            );
+            return;
+        };
+        let now = kz_store::now_iso();
+        let n = store
+            .board_get(board_id)
+            .ok()
+            .flatten()
+            .map_or(0usize, |b| {
+                b.data
+                    .objects
+                    .iter()
+                    .filter(|o| matches!(o, kz_core::BoardObject::Card(_)))
+                    .count()
+            });
+        let pos = kz_core::board::Pt {
+            x: (n % 3) as f32 * 240.0,
+            y: (n / 3) as f32 * 340.0,
+        };
+        match store.board_add_card(board_id, card_id, pos, 0.0, &now) {
+            Ok(_) => self.toast.show(ctx, widgets::toast::Kind::Success, success),
+            // T61 store 409 语义 → 用户口径一句话（内文含卡 id 的完整 Rule 文本不进 toast）。
+            Err(kz_store::Error::Rule(msg)) if msg.contains("已在这块白板里") => {
+                self.toast
+                    .show(ctx, widgets::toast::Kind::Warn, "已在这块白板里");
+            }
+            Err(e) => self
+                .toast
+                .show(ctx, widgets::toast::Kind::Error, format!("送入失败：{e}")),
+        }
+    }
+
+    /// 新建白板并送卡（T62 / 产品 66「新建白板」分支）：标题空 = store 下一默认名；
+    /// sort_order = max+1（标签行新建同规，tabs.rs 接尾规则）；建板后落卡走
+    /// [`Self::send_card_to_board`]（同一 store 出口，重复守卫天然生效）。
+    fn create_board_with_card(&mut self, ctx: &egui::Context, title: String, card_id: &str) {
+        let Some(store) = self.store.as_mut() else {
+            self.toast.show(
+                ctx,
+                widgets::toast::Kind::Warn,
+                "用户库未打开，无法送入白板",
+            );
+            return;
+        };
+        let now = kz_store::now_iso();
+        let title = title.trim();
+        let title = if title.is_empty() {
+            match store.board_next_default_title() {
+                Ok(t) => t,
+                Err(e) => {
+                    self.toast.show(
+                        ctx,
+                        widgets::toast::Kind::Error,
+                        format!("创建白板失败：{e}"),
+                    );
+                    return;
+                }
+            }
+        } else {
+            title.to_owned()
+        };
+        let sort_order = store
+            .board_list()
+            .map(|l| l.iter().map(|b| b.sort_order).max().unwrap_or(0) + 1)
+            .unwrap_or(0);
+        let board = kz_core::Board {
+            id: kz_store::new_board_id(),
+            title,
+            data: kz_core::BoardData::default(),
+            sort_order,
+            created_at: now.clone(),
+            updated_at: now,
+        };
+        let board_id = board.id.clone();
+        if let Err(e) = store.board_insert(&board) {
+            self.toast.show(
+                ctx,
+                widgets::toast::Kind::Error,
+                format!("创建白板失败：{e}"),
+            );
+            return;
+        }
+        self.send_card_to_board(ctx, &board_id, card_id, "已放入新白板".to_owned());
     }
 
     /// 新建卡组入口统一走这里（虚线卡 / 快捷键 N / 首页功能列，T28 三入口）：
@@ -1630,23 +1995,28 @@ impl App {
         self.deck_trash.reload(entries);
     }
 
-    /// 恢复单条（T50）：写回原表 + 删 trash 行 + 刷新卡组缓存。
+    /// 恢复单条（T50；T61 起卡组/白板同出口）：写回原表 + 删 trash 行 + 刷新
+    /// 卡组缓存与白板标签列表。
     pub fn trash_restore_one(&mut self, ctx: &egui::Context, id: &str) {
         let Some(store) = self.store.as_mut() else {
             return;
         };
+        // 恢复前先取条目名（恢复后条目已出回收站；kind 无关——卡组/白板通用）。
+        let name = store
+            .trash_list()
+            .ok()
+            .and_then(|l| l.into_iter().find(|e| e.id == id))
+            .map(|e| e.name);
         match store.trash_restore(id) {
             Ok(()) => {
-                let name = store
-                    .trash_list()
-                    .ok()
-                    .and_then(|_| store.deck_get(id).ok().flatten().map(|d| d.name));
+                // 白板恢复后标签列表同步（页面缓存重读，工作副本不动）。
+                self.board.reload_tabs(store);
                 self.refresh_decks(ctx);
                 self.trash_reload();
                 self.toast.show(
                     ctx,
                     widgets::toast::Kind::Success,
-                    format!("已恢复 {}", name.as_deref().unwrap_or("卡组")),
+                    format!("已恢复 {}", name.as_deref().unwrap_or("条目")),
                 );
             }
             Err(e) => self
@@ -1674,20 +2044,19 @@ impl App {
         }
     }
 
-    /// 全部恢复（T50 / #101④）。
+    /// 全部恢复（T50 / #101④；T61 起含白板——报数按条目计）。
     fn trash_restore_everything(&mut self, ctx: &egui::Context) {
         let Some(store) = self.store.as_mut() else {
             return;
         };
         match store.trash_restore_all() {
             Ok(n) => {
+                // 白板恢复后标签列表同步（页面缓存重读，工作副本不动）。
+                self.board.reload_tabs(store);
                 self.refresh_decks(ctx);
                 self.trash_reload();
-                self.toast.show(
-                    ctx,
-                    widgets::toast::Kind::Success,
-                    format!("已恢复 {n} 套卡组"),
-                );
+                self.toast
+                    .show(ctx, widgets::toast::Kind::Success, format!("已恢复 {n} 项"));
             }
             Err(e) => self.toast.show(
                 ctx,
@@ -1697,7 +2066,7 @@ impl App {
         }
     }
 
-    /// 全部彻底删除（T50 / #101④，调用方先二次确认）。
+    /// 全部彻底删除（T50 / #101④，调用方先二次确认；T61 起含白板）。
     fn trash_purge_everything(&mut self, ctx: &egui::Context) {
         let Some(store) = self.store.as_mut() else {
             return;
@@ -1708,7 +2077,7 @@ impl App {
                 self.toast.show(
                     ctx,
                     widgets::toast::Kind::Success,
-                    format!("已彻底删除 {n} 套卡组"),
+                    format!("已彻底删除 {n} 项"),
                 );
             }
             Err(e) => self.toast.show(

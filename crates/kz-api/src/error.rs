@@ -47,6 +47,10 @@ pub enum ApiError {
     /// 本装配没接卡组图资源（503）。
     #[error("本接口实例未接卡组图资源（卡图 / 图标 / 字体）")]
     ImageUnavailable,
+    /// 能力在无头装配不存在（第 5 册白板 PNG 导出：渲染器 = kz-app 私有的
+    /// sw 光栅化链，HTTP 侧 501——见接口契约第 5 册「导出」节）。
+    #[error("本能力暂不提供：{0}")]
+    NotImplemented(String),
     #[error("用户库错误：{0}")]
     Store(String),
 }
@@ -64,6 +68,7 @@ impl IntoResponse for ApiError {
             ApiError::ImportRejected(_) => (StatusCode::BAD_REQUEST, "import_rejected"),
             ApiError::StoreUnavailable => (StatusCode::SERVICE_UNAVAILABLE, "store_unavailable"),
             ApiError::ImageUnavailable => (StatusCode::SERVICE_UNAVAILABLE, "image_unavailable"),
+            ApiError::NotImplemented(_) => (StatusCode::NOT_IMPLEMENTED, "not_implemented"),
             ApiError::Store(_) => (StatusCode::INTERNAL_SERVER_ERROR, "store_error"),
         };
         let details = match &self {

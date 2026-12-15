@@ -48,6 +48,11 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug)]
 pub struct Store {
     conn: Connection,
+    /// db 文件路径（打开时记录；`db_path` 查询用——重启等价读侧测试要重开同一文件）。
+    path: std::path::PathBuf,
+    /// 外部图片目录根（T59）：= db 父目录 / `images`（§9.2 口径
+    /// `用户数据_user/images/<boardId>/<sha256>.<ext>`，与 user.db 同源定位）。
+    images_root: std::path::PathBuf,
 }
 
 impl Store {
@@ -60,7 +65,25 @@ impl Store {
         conn.busy_timeout(BUSY_TIMEOUT)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         migrate(&conn)?;
-        Ok(Self { conn })
+        let images_root = path
+            .parent()
+            .map(|d| d.join("images"))
+            .unwrap_or_else(|| std::path::PathBuf::from("images"));
+        Ok(Self {
+            conn,
+            path: path.to_path_buf(),
+            images_root,
+        })
+    }
+
+    /// db 文件路径（打开时的路径原样）。
+    pub fn db_path(&self) -> &Path {
+        &self.path
+    }
+
+    /// 外部图片目录根（`用户数据_user/images`；页面渲染 / 导入落点共用）。
+    pub fn images_root(&self) -> &Path {
+        &self.images_root
     }
 
     /// 只读查询入口。

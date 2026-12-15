@@ -1357,3 +1357,402 @@ fn openapi_contains_fourth_book() {
         );
     }
 }
+
+// ── 第 5 册（T61）：测评白板 ─────────────────────────────────────────────
+
+/// 建一块白板（缺省标题），返回 BoardDto。
+fn create_board(r: &axum::Router) -> Value {
+    let (status, board) = send(r, "POST", "/api/v1/boards", Some("{}"));
+    assert_eq!(status, StatusCode::CREATED, "{board}");
+    board
+}
+
+/// 测试用 1×1 PNG 字节（image dev-dep 现编码，不用落盘样张）。
+fn one_px_png() -> Vec<u8> {
+    let mut buf = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(1, 1)
+        .write_to(&mut buf, image::ImageFormat::Png)
+        .expect("编码 1px PNG");
+    buf.into_inner()
+}
+
+#[test]
+fn boards_crud_roundtrip() {
+    let (st, dir) = state_with_store("boards_crud");
+    let r = router(st);
+
+    // 新建：默认标题「测评白板 1」，空画布，尾接 sort_order 0。
+    let (status, b1) = send(&r, "POST", "/api/v1/boards", Some("{}"));
+    assert_eq!(status, StatusCode::CREATED, "{b1}");
+    assert_eq!(b1["title"], "测评白板 1");
+    assert_eq!(b1["sort_order"], 0);
+    assert_eq!(b1["object_count"], 0);
+    assert_eq!(b1["data"]["version"], 1);
+    assert_eq!(b1["data"]["objects"].as_array().map(Vec::len), Some(0));
+    assert!(b1["id"].as_str().is_some_and(|s| s.starts_with('b')));
+    let id = b1["id"].as_str().expect("id").to_owned();
+
+    // 第二块：默认标题递增 + sort_order 尾接。
+    let (_, b2) = send(
+        &r,
+        "POST",
+        "/api/v1/boards",
+        Some(r#"{"title":"  欧靶 01  "}"#),
+    );
+    assert_eq!(b2["title"], "欧靶 01", "显式标题去首尾空白");
+    assert_eq!(b2["sort_order"], 1);
+    let (_, third) = send(&r, "POST", "/api/v1/boards", Some("{}"));
+    assert_eq!(third["title"], "测评白板 2", "默认标题按活动标题最大号 +1");
+
+    // 列表 = 标签序（sort_order 升序）；详情与列表项同形状。
+    let (status, list) = send(&r, "GET", "/api/v1/boards", None);
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["total"], 3);
+    assert_eq!(list["items"][0]["id"], id.as_str(), "sort_order 0 在前");
+    let (status, detail) = send(&r, "GET", &format!("/api/v1/boards/{id}"), None);
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail, list["items"][0]);
+
+    // 全量保存：标题 + 画布内容（一个矩形对象）→ 详情回读一致。
+    let put_body = r##"{"title":"测评结论","data":{"version":1,"objects":[{"kind":"shape",
+        "shape":"rect","pos":{"x":40,"y":40},"size":{"w":120,"h":80},
+        "rotation":0,"color":"#1B1D19"}]}}"##;
+    let (status, saved) = send(&r, "PUT", &format!("/api/v1/boards/{id}"), Some(put_body));
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["title"], "测评结论");
+    assert_eq!(saved["object_count"], 1);
+    let (status, detail) = send(&r, "GET", &format!("/api/v1/boards/{id}"), None);
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["data"]["objects"][0]["kind"], "shape");
+
+    // 形状校验：version 缺失 = 400；空标题 = 400；不认识的字段 = 400。
+    let (status, body) = send(
+        &r,
+        "PUT",
+        &format!("/api/v1/boards/{id}"),
+        Some(r#"{"title":"x","data":{"objects":[]}}"#),
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, body) = send(
+        &r,
+        "PUT",
+        &format!("/api/v1/boards/{id}"),
+        Some(r#"{"title":"   ","data":{"version":1}}"#),
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, body) = send(&r, "POST", "/api/v1/boards", Some(r#"{"nam":"x"}"#));
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    // 软删：204 → 详情 404、列表少一块。
+    let (status, _) = send(&r, "DELETE", &format!("/api/v1/boards/{id}"), None);
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = send(&r, "GET", &format!("/api/v1/boards/{id}"), None);
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, list) = send(&r, "GET", "/api/v1/boards", None);
+    assert_eq!(list["total"], 2, "软删行不出列表");
+    // 不存在板 PUT / DELETE = 404。
+    let (status, _) = send(
+        &r,
+        "PUT",
+        "/api/v1/boards/nope",
+        Some(r#"{"title":"x","data":{"version":1}}"#),
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = send(&r, "DELETE", "/api/v1/boards/nope", None);
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn boards_add_card_enforces_no_duplicate() {
+    let (st, dir) = state_with_store("boards_card");
+    let card_id = pick(&st.data, Nation::SovietUnion, Rarity::Iron);
+    let other = pick(&st.data, Nation::SovietUnion, Rarity::Gold);
+    let r = router(st);
+    let board = create_board(&r);
+    let id = board["id"].as_str().expect("id").to_owned();
+
+    // 加卡：缺省 pos/rotation → 卡对象落板（220×308、无描边）。
+    let (status, body) = send(
+        &r,
+        "POST",
+        &format!("/api/v1/boards/{id}/cards"),
+        Some(&format!(r#"{{"card_id":"{card_id}"}}"#)),
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["object_count"], 1);
+    let obj = &body["data"]["objects"][0];
+    assert_eq!(obj["kind"], "card");
+    assert_eq!(obj["card_id"], card_id.as_str());
+    assert_eq!(obj["size"]["w"], 220.0);
+    assert_eq!(obj["size"]["h"], 308.0);
+    assert_eq!(obj["rotation"], 0.0);
+
+    // 带落点与旋转：原样落对象。
+    let (status, body) = send(
+        &r,
+        "POST",
+        &format!("/api/v1/boards/{id}/cards"),
+        Some(&format!(
+            r#"{{"card_id":"{card_id}","pos":{{"x":120.5,"y":80.25}},"rotation":15.0}}"#
+        )),
+    );
+    // 同一张卡第二次 = 409（产品 66：同一块板同一张卡不重复）。
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    expect_error(
+        StatusCode::CONFLICT,
+        "rule_rejected",
+        (status, body),
+        "重复加卡",
+    );
+
+    // 换一张不重复的卡带 pos/rotation → 2 个对象，字段原样。
+    let (status, body) = send(
+        &r,
+        "POST",
+        &format!("/api/v1/boards/{id}/cards"),
+        Some(&format!(
+            r#"{{"card_id":"{other}","pos":{{"x":120.5,"y":80.25}},"rotation":15.0}}"#
+        )),
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["object_count"], 2);
+    let obj = &body["data"]["objects"][1];
+    assert_eq!(obj["pos"]["x"], 120.5);
+    assert_eq!(obj["rotation"], 15.0);
+
+    // 卡不存在 404；板不存在 404；未知字段 400。
+    let (status, _) = send(
+        &r,
+        "POST",
+        &format!("/api/v1/boards/{id}/cards"),
+        Some(r#"{"card_id":"no_such_card"}"#),
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = send(
+        &r,
+        "POST",
+        "/api/v1/boards/nope/cards",
+        Some(&format!(r#"{{"card_id":"{card_id}"}}"#)),
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = send(
+        &r,
+        "POST",
+        &format!("/api/v1/boards/{id}/cards"),
+        Some(&format!(r#"{{"card_id":"{card_id}","size":{{"w":1}}}}"#)),
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn boards_assets_upload_and_dedup() {
+    let (st, dir) = state_with_store("boards_asset");
+    let r = router(st);
+    let board = create_board(&r);
+    let id = board["id"].as_str().expect("id").to_owned();
+    let png = one_px_png();
+
+    // 上传：内容嗅探 ext + sha256 + 落盘登记。
+    let (status, body) = send_bytes(
+        &r,
+        "POST",
+        &format!("/api/v1/boards/{id}/assets"),
+        "image/png",
+        png.clone(),
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let sha = body["sha256"].as_str().expect("sha256").to_owned();
+    assert_eq!(sha, kz_core::sha256_hex(&png), "sha256 = 内容指纹");
+    assert_eq!(body["ext"], "png");
+    assert_eq!(body["byte_len"], png.len() as u64);
+    assert_eq!(body["new_entry"], true);
+    // 文件 = images/<boardId>/<sha>.<ext>，字节原样（落盘即界面可渲染的同一份）。
+    let file = dir.join("images").join(&id).join(format!("{sha}.png"));
+    assert!(file.exists(), "图片应落盘：{}", file.display());
+    assert_eq!(std::fs::read(&file).unwrap(), png);
+
+    // 同内容再传 = 板内去重（不重复登记行，幂等落盘）。
+    let (status, body) = send_bytes(
+        &r,
+        "POST",
+        &format!("/api/v1/boards/{id}/assets"),
+        "image/png",
+        png.clone(),
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["new_entry"], false);
+
+    // 非图片字节 → 400 统一错误体；板不存在 → 404。
+    let (status, body) = send_bytes(
+        &r,
+        "POST",
+        &format!("/api/v1/boards/{id}/assets"),
+        "image/png",
+        b"not an image".to_vec(),
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"]["code"], "bad_request");
+    let (status, _) = send_bytes(&r, "POST", "/api/v1/boards/nope/assets", "image/png", png);
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// T61 验收主线（接口面）：白板软删进回收站（条目带 kind=board、与卡组条目并排）
+/// → 恢复回原处（软删期图片文件不丢——修正口径）→ 再删 → 彻底删除（图片目录三清）。
+#[test]
+fn boards_trash_flow_restore_and_purge() {
+    let (st, dir) = state_with_store("boards_trash5");
+    let r = router(st);
+    let board = create_board(&r);
+    let id = board["id"].as_str().expect("id").to_owned();
+    // 先落一张图（软删期文件必须保留——恢复后图片不丢）。
+    let png = one_px_png();
+    let (status, asset) = send_bytes(
+        &r,
+        "POST",
+        &format!("/api/v1/boards/{id}/assets"),
+        "image/png",
+        png.clone(),
+    );
+    assert_eq!(status, StatusCode::OK, "{asset}");
+    let sha = asset["sha256"].as_str().expect("sha256").to_owned();
+    let img_file = dir.join("images").join(&id).join(format!("{sha}.png"));
+    assert!(img_file.exists());
+
+    // 卡组条目同场（回收站混类并排）。
+    let deck = create_deck(&r, "苏联", "美国");
+
+    // 软删白板 + 卡组 → 回收站两类条目都在。
+    let (status, _) = send(&r, "DELETE", &format!("/api/v1/boards/{id}"), None);
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = send(
+        &r,
+        "DELETE",
+        &format!("/api/v1/decks/{}", deck["id"].as_str().unwrap()),
+        None,
+    );
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, trash) = send(&r, "GET", "/api/v1/trash", None);
+    assert_eq!(status, StatusCode::OK, "{trash}");
+    assert_eq!(trash["total"], 2);
+    let kinds: Vec<&str> = trash["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|e| e["kind"].as_str().expect("kind"))
+        .collect();
+    assert!(kinds.contains(&"board"), "白板条目 kind=board：{kinds:?}");
+    assert!(kinds.contains(&"deck"));
+    // 修正口径：软删不动图片文件。
+    assert!(img_file.exists(), "软删不该清图片文件");
+
+    // 恢复 → 白板回列表（title 不变），trash 少一条；图片文件还在。
+    let (status, body) = send(&r, "POST", &format!("/api/v1/trash/{id}/restore"), None);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["id"], id.as_str());
+    let (status, got) = send(&r, "GET", &format!("/api/v1/boards/{id}"), None);
+    assert_eq!(status, StatusCode::OK, "恢复后应可查：{got}");
+    assert_eq!(got["title"], board["title"]);
+    assert_eq!(
+        got["sort_order"], board["sort_order"],
+        "sort_order 保持原值"
+    );
+    assert!(img_file.exists());
+    // 恢复卡组条目（id 与白板不同域，直接按列表取）。
+    let deck_id = deck["id"].as_str().unwrap().to_owned();
+    let (status, _) = send(
+        &r,
+        "POST",
+        &format!("/api/v1/trash/{deck_id}/restore"),
+        None,
+    );
+    assert_eq!(status, StatusCode::OK);
+    let (_, trash) = send(&r, "GET", "/api/v1/trash", None);
+    assert_eq!(trash["total"], 0);
+
+    // 再删 → 彻底删除：板 404、board_assets 清、图片目录整删。
+    let (status, _) = send(&r, "DELETE", &format!("/api/v1/boards/{id}"), None);
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = send(&r, "DELETE", &format!("/api/v1/trash/{id}"), None);
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = send(&r, "GET", &format!("/api/v1/boards/{id}"), None);
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(
+        !dir.join("images").join(&id).exists(),
+        "purge 应整删该板图片目录"
+    );
+    // 恢复/彻底删除不存在的条目 = 404。
+    let (status, _) = send(&r, "POST", &format!("/api/v1/trash/{id}/restore"), None);
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = send(&r, "DELETE", &format!("/api/v1/trash/{id}"), None);
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn boards_export_json_and_png_501() {
+    let (st, dir) = state_with_store("boards_export");
+    let r = router(st);
+    let board = create_board(&r);
+    let id = board["id"].as_str().expect("id").to_owned();
+
+    // 缺省 = json（当前唯一可用格式）：content 可解析回 BoardData 形状。
+    let (status, body) = send(&r, "GET", &format!("/api/v1/boards/{id}/export"), None);
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["format"], "json");
+    let content = body["content"].as_str().expect("content");
+    let data: Value = serde_json::from_str(content).expect("content 应是 JSON");
+    assert_eq!(data["version"], 1);
+
+    // png：端点形态保留、能力在无头装配不存在 → 501 not_implemented 统一错误体。
+    let (status, body) = get(&r, &format!("/api/v1/boards/{id}/export?format=png"));
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{body}");
+    expect_error(
+        StatusCode::NOT_IMPLEMENTED,
+        "not_implemented",
+        (status, body),
+        "png 导出",
+    );
+
+    // 未知 format = 400；板不存在 = 404。
+    let (status, _) = get(&r, &format!("/api/v1/boards/{id}/export?format=svg"));
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = get(&r, "/api/v1/boards/nope/export");
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn openapi_contains_fifth_book() {
+    let r = router(state());
+    let (_, doc) = get(&r, "/api/v1/openapi.json");
+    for p in [
+        "/api/v1/boards",
+        "/api/v1/boards/{id}",
+        "/api/v1/boards/{id}/cards",
+        "/api/v1/boards/{id}/assets",
+        "/api/v1/boards/{id}/export",
+    ] {
+        assert!(doc["paths"].get(p).is_some(), "openapi 缺第 5 册路径 {p}");
+    }
+    for s in [
+        "BoardDto",
+        "BoardListResponse",
+        "CreateBoardRequest",
+        "PutBoardRequest",
+        "AddBoardCardRequest",
+        "BoardAssetDto",
+    ] {
+        assert!(
+            doc["components"]["schemas"].get(s).is_some(),
+            "缺 schema {s}"
+        );
+    }
+}

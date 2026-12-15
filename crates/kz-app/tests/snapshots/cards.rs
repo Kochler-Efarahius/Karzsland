@@ -201,6 +201,44 @@ fn cards_join_to_deck_lists_and_greys() {
     );
 }
 
+/// T62 送入白板浮层形态（产品 66 / 决策 #105② 沿用旧版「送入测评白板」弹窗）：
+/// 两块板（第一块已含此卡 → 行标「已在这块白板里」）+「新建白板」行（预填下一
+/// 默认名，默认选中）+ 取消 / 送入。行为面（新建 / 重复提示 / B 键 / 首页入口）
+/// 在 tests/board_page.rs 的 t62_* 用例。
+#[test]
+fn cards_board_send_overlay() {
+    let mut h = store_harness("boardsend", &[]);
+    with_app_mut(&h, |a| {
+        let store = a.store.as_mut().unwrap();
+        let mk = |id: &str, title: &str, order: i64| kz_core::Board {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            data: kz_core::BoardData::default(),
+            sort_order: order,
+            created_at: "2026-12-16T00:00:00Z".into(),
+            updated_at: "2026-12-16T00:00:00Z".into(),
+        };
+        store.board_insert(&mk("b1", "测评白板 1", 0)).unwrap();
+        store.board_insert(&mk("b2", "测评白板 2", 1)).unwrap();
+        let card = soviet_iron_for_join(&a.data);
+        store
+            .board_add_card(
+                "b1",
+                &card,
+                kz_core::board::Pt { x: 0.0, y: 0.0 },
+                0.0,
+                "2026-12-16T00:00:00Z",
+            )
+            .unwrap();
+        a.route.switch_to(kz_app::pages::Page::Cards, 1.0);
+        a.cards.jump_to("", &card);
+    });
+    h.run();
+    h.get_by_label("送入白板").click();
+    h.run();
+    h.snapshot_options("cards_board_send_overlay", &opts());
+}
+
 /// 卡牌库同规则：480 宽 + 选中一张卡 → 详情面板收起（不叠成两栏）。
 #[test]
 fn cards_narrow_hides_detail() {

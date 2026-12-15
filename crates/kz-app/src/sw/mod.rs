@@ -23,10 +23,13 @@ use winit::{
     window::{Window, WindowId},
 };
 
+mod export;
 mod frame;
 mod raster;
 mod stats;
 mod window;
+
+pub use export::{rasterize_prims_rgba, TexMap};
 
 use raster::TexTable;
 use window::clamp_initial_height;

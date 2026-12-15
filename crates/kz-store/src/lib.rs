@@ -11,7 +11,7 @@ pub mod decks;
 pub mod packs;
 pub mod settings;
 
-pub use boards::new_board_id;
+pub use boards::{new_board_id, BoardAsset};
 pub use db::{now_iso, open_user_db, Error, OpenReport, Result, Store};
 pub use decks::{new_deck_id, TrashEntry};
 pub use packs::{ImportReport, ImportedDeck};

@@ -303,10 +303,7 @@ impl CardsPage {
                     .add_sized(Vec2::new(ui.available_width(), 28.0), send)
                     .clicked()
                 {
-                    self.notice = Some((
-                        crate::widgets::toast::Kind::Warn,
-                        "送入白板——后续里程碑接入".to_owned(),
-                    ));
+                    self.requested_send_board = true; // App 层开送入白板浮层（T62 / 产品 66）
                 }
             },
         );

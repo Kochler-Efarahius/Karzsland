@@ -23,6 +23,10 @@ use kz_core::{
 
 use crate::error::*;
 use crate::openapi::ApiDoc;
+use crate::routes::boards::{
+    boards_add_card, boards_create, boards_delete, boards_detail, boards_export, boards_list,
+    boards_put_asset, boards_update, BOARD_ASSET_BODY_LIMIT,
+};
 use crate::routes::cards::{card_detail, cards, health, meta, random_cards, stats};
 use crate::routes::decks::{
     decks_add_card, decks_clone, decks_create, decks_delete, decks_detail, decks_list,
@@ -73,6 +77,19 @@ pub fn router(state: ApiState) -> Router {
             "/api/v1/settings/{key}",
             get(settings_get).put(settings_put),
         )
+        // 第 5 册（T61）：测评白板——增删改查 / 加卡 / 图片资产 / 导出。
+        .route("/api/v1/boards", get(boards_list).post(boards_create))
+        .route(
+            "/api/v1/boards/{id}",
+            get(boards_detail).put(boards_update).delete(boards_delete),
+        )
+        .route("/api/v1/boards/{id}/cards", post(boards_add_card))
+        // 单张图片 6MB（T59 口径）：本路由单独放宽（全局 8MB 桩口径不动）。
+        .route(
+            "/api/v1/boards/{id}/assets",
+            post(boards_put_asset).layer(DefaultBodyLimit::max(BOARD_ASSET_BODY_LIMIT)),
+        )
+        .route("/api/v1/boards/{id}/export", get(boards_export))
         // SwaggerUi `.url()` 同时注册 /api/v1/openapi.json 与 /swagger-ui 页（勿重复注册）。
         .merge(SwaggerUi::new("/swagger-ui").url("/api/v1/openapi.json", ApiDoc::openapi()))
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024)) // 桩定稿口径

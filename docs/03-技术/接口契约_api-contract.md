@@ -1,5 +1,5 @@
 ---
-最后核对：2026-12-14（第一册 = T06；第二册 = T32；第三册 = T46）
+最后核对：2026-12-16（第一册 = T06；第二册 = T32；第三册 = T46；第 4 册 = T52；第 5 册 = T61）
 状态：✅ 唯一事实来源（接口演进先改本文档再改代码；契约测试 = crates/kz-api/tests/contract.rs）
 ---
 
@@ -426,3 +426,105 @@ official——#91 分类是视图层概念）；`by_main_nation` = 主国中文�
 第 4 册端点与 T51 zip 闭环由契约测试直打真 Router + 临时用户库取证（1745 卡语料；
 zip 导出→导入还原 = 同一测试内闭环断言）。`karzsland serve` 实跑与第三册同流程，
 收口批（轮 5）实机清单统一补录。
+
+---
+
+# 第 5 册 · 测评白板（T61，2026-12-16）
+
+## 通用约定（在第 4 册之上追加）
+
+| 项 | 约定 |
+|---|---|
+| 与界面同一份逻辑 | 增删改查 / 软删进回收站 / 加卡 / 图片落盘 = kz-store `board_insert` / `board_update` / `board_delete` / `board_add_card` / `board_asset_put`（界面标签栏、自动保存、T62「送入白板」同一出口） |
+| 软删口径 | `DELETE /boards/{id}` = 软删进回收站（trash 快照 `kind=board`）：**不动**图片文件与 board_assets 行——回收站可恢复，恢复后图片不丢（2026-12-16 修正口径，覆盖 T59 拍板；旧版 `soft_delete` 同样不清文件）。图片目录 `images/<boardId>/` 与登记行只在**彻底删除**（`DELETE /trash/{id}`，第 4 册端点）时清 |
+| 回收站并排 | `GET /api/v1/trash` 条目新增 `kind` 字段（`deck` / `board`），两类并排、新→旧；恢复 / 彻底删除端点不变（按 kind 分流，第 4 册形状不变，多一个字段向后兼容） |
+| 白板对象 | `BoardDto.data` = kz-core `BoardData` 原样 JSON（`version` 必填 + `objects` 八类对象，内部 tag `kind`）；契约面不锁定内部字段（对象类型随 kz-core 演进，字段名打错在 `data` 内不报 400——与 settings 值同口径） |
+| 图片资产 | 请求体 = 图片**原始字节**（照第 4 册 packs raw bytes 先例；上限 6MB = T59 口径，超限 413）；格式 = 内容嗅探（png/jpg/webp，不认扩展名——坑 #70）；sha256 = kz-core 手写实现；板内同内容去重（`new_entry=false` = 已有） |
+| 新增错误 | `not_implemented`(501)：能力在无头装配不存在（现仅白板 `format=png` 导出，见下） |
+
+## 白板对象（BoardDto）
+
+```json
+{"id":"b0000…","title":"测评白板 1","sort_order":0,"object_count":2,
+ "data":{"version":1,"objects":[{"kind":"card","card_id":"7Z","pos":{"x":40,"y":40},
+          "size":{"w":220,"h":308},"rotation":15,"color":null}]},
+ "created_at":"2026-12-16T02:50:00Z","updated_at":"2026-12-16T02:50:00Z"}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `sort_order` | 标签栏顺序（升序；新建 = 尾接「最后一板 +1」） |
+| `object_count` | `data.objects` 长度（速览用） |
+| `data` | kz-core `BoardData` 原样（`version` 缺失的数据入库会被拒；对象 `kind` ∈ card/note/link/draw/text/line/shape/image） |
+
+## 端点
+
+### GET /api/v1/boards（列表）
+
+`{"total":N,"items":[BoardDto…]}`。全部**未删除**白板，标签序（sort_order 升序，同序按创建先后）。不分页。
+
+### POST /api/v1/boards（新建）
+
+请求 `{"title":"欧靶 01"}`；`title` 可省——缺省 = 自动编号「测评白板 N」（活动标题里最大号 +1，与界面新建同一规则；给了则去掉首尾空白后不能为空）。
+→ `201` + BoardDto（空白画布）。`400 bad_request`：标题空白 / 不认识的字段。
+
+### GET /api/v1/boards/{id}（详情）
+
+→ `200` + BoardDto；不存在或已软删 = `404`。
+
+### PUT /api/v1/boards/{id}（全量保存）
+
+请求 `{"title":"…","data":{…BoardData…}}`（两字段都必填——全量保存语义，界面自动保存同一出口 `board_update`）。
+→ `200` + BoardDto（`updated_at` 刷新）。`400`：标题空白 / `data.version` 缺失等形状不符；`404`：不存在或已软删。
+
+### DELETE /api/v1/boards/{id}（软删）
+
+→ `204` 无正文。白板进回收站（`kind=board`；恢复 / 彻底删除走第 4 册 `/trash` 端点）；不存在或已删 = `404`。**软删不动图片文件与 board_assets 行**（见通用约定）。
+
+### POST /api/v1/boards/{id}/cards（加 1 张卡）
+
+请求 `{"card_id":"…","pos":{"x":120.5,"y":80.25},"rotation":15}`。`pos` / `rotation` 可省（缺省原点 / 0 度）。
+→ `200` + BoardDto。卡对象落板默认 = 旧版 `scaleToWidth(220)` + 1:1.4 卡面比（220×308）、无描边。
+
+- `404 not_found`：白板或卡不存在；
+- `409 rule_rejected`：**同一块板同一张卡不重复**（产品 66，T62「送入白板」同一出口 `board_add_card`，message 内文「已在这块白板里」）。整次不写库。
+
+### POST /api/v1/boards/{id}/assets（上传图片资产）
+
+请求体 = 图片原始字节（任意 Content-Type；上限 6MB，超限 413）。格式 = 内容嗅探，png/jpg/webp；其余 = `400`（`图片格式不支持或内容损坏`）。
+→ `200`：
+
+```json
+{"sha256":"<hex>","ext":"png","byte_len":123,"new_entry":true}
+```
+
+文件 = `用户数据_user/images/<boardId>/<sha256>.<ext>`（原样字节落盘）；`new_entry=false` = 板内已有同内容（幂等落盘、不重复登记行，旧版 `upload_asset` 去重同口径）。`404`：白板不存在。
+
+### GET /api/v1/boards/{id}/export?format=json|png（导出）
+
+| format | 成功响应 |
+|---|---|
+| `json`（缺省） | `200` + `ExportDto{format:"json", content:"<BoardData JSON>"}`（第 3 册 ExportDto 形状复用） |
+| `png` | **恒 `501 not_implemented`**：PNG 导出依赖 GUI 进程的 sw 光栅化器（T60 落点 = kz-app `pages/board/export.rs` + `sw/export.rs`；架构手册 §2 依赖方向 kz-api 不能依赖 kz-app，kz-media 自建第二套渲染器已被否）——HTTP 无头装配暂不提供，端点形态保留，将来解耦后翻 200 |
+
+- `400 bad_request`：`format` 不认识（只收 `json` / `png`）；
+- `404 not_found`：白板不存在或已软删。
+
+缺省给 `json`（缺省给可用格式——第 3 册「缺省 code」同精神；`format=png` 按任务卡端点形态保留）。
+
+## 契约测试
+
+`crates/kz-api/tests/contract.rs` 第 5 册 6 例（`cargo nextest run -p kz-api` → **44/44**）：
+
+- CRUD：新建默认标题「测评白板 1」+ 标题递增 + sort_order 尾接、列表=详情同形状、全量保存回读、形状校验（version 缺失 / 空标题 / 未知字段 400）、软删 204 → 404；
+- 加卡：缺省落板 220×308、重复加卡 409「已在这块白板里」、卡 / 板不存在 404、未知字段 400；
+- 图片资产：1×1 PNG 上传 → sha256/ext/byte_len、文件落盘原样字节、同内容 `new_entry=false` 去重、非图片 400、板不存在 404；
+- 回收站：软删白板 + 卡组 → trash 两类 `kind` 并排、软删期图片文件保留、恢复回原处（title / sort_order 不变）、彻底删除 → 图片目录整删、不存在条目 404；
+- 导出：缺省 json（content 可解析回 BoardData）、png 恒 501 `not_implemented`、未知 format 400、板不存在 404；
+- openapi 含第 5 册 5 路径 + 6 新 schema。
+
+## curl 实证（2026-12-16，契约测试直连 Router 同口径）
+
+第 5 册端点由契约测试直打真 Router + 临时用户库取证（1745 卡语料；软删→恢复→彻底删除
+的图片文件/目录断言在同一测试内闭环）。`karzsland serve` 实跑与第三册同流程，收口批
+（轮 5）实机清单统一补录。

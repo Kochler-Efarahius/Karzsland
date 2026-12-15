@@ -77,6 +77,49 @@ impl HomePage {
             self.requested_card = deps.today_card.map(str::to_owned);
         }
 
+        // ── 「送入白板」钮（T62 / 产品 9 的 M7 接入部分；「加入卡组」钮属 M3 挂账）──
+        // 页底按键同款反相语言（悬停白填充自上而下 + 文字反色，M-21②）+ 1px 白 35%
+        // 描边（卡底描边同色）；自绘 + 无障碍标签（坑 #36：kittest/读屏靠它）。
+        if deps.today_card.is_some() {
+            let label = "送入白板";
+            let font = FontId::new(14.0, egui::FontFamily::Proportional);
+            let gal = p.layout_no_wrap(label.to_owned(), font.clone(), Color32::WHITE);
+            let btn = Rect::from_center_size(
+                Pos2::new(
+                    cx,
+                    card_rect.bottom() + TODAY_CAP_GAP + 9.0 + 10.0 + 6.0 + 13.0,
+                ),
+                Vec2::new(gal.size().x + 28.0, 26.0),
+            );
+            let id = ui.make_persistent_id(("home_today_send", btn.left() as i64));
+            let resp = ui.allocate_rect(btn, Sense::click());
+            // 条目文字是 painter 画的，不进无障碍树（坑 #36）——读屏与 kittest 都靠这个标签。
+            resp.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, label)
+            });
+            if resp.hovered() {
+                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            let v = invert_mask::top_fill(p, btn, id, resp.hovered());
+            pixel::stroke_rect(
+                p,
+                btn,
+                Stroke::new(1.0, Color32::from_white_alpha(89)),
+                egui::StrokeKind::Inside,
+            );
+            invert_mask::inverted_text(
+                p,
+                btn.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                font,
+                v,
+            );
+            if resp.clicked() {
+                self.requested_card_send = true;
+            }
+        }
+
         // ── 底缘分类词（更多 / 功能 / 动态）──
         let words = ["更多", "功能", "动态"];
         let cat_cy = screen.bottom() - CAT_BOTTOM - CAT_PX_HOVER / 2.0;

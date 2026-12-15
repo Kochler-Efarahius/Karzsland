@@ -296,10 +296,12 @@ pub struct CoverRequest {
     pub card_id: String,
 }
 
-/// 回收站条目（T50 `TrashEntry` 的契约面）。
+/// 回收站条目（T50 `TrashEntry` 的契约面；T61 起含白板）。
 #[derive(Serialize, ToSchema)]
 pub struct TrashEntryDto {
     pub id: String,
+    /// `deck`（卡组）/ `board`（白板，第 5 册起）；DIY 随 T81 再扩。
+    pub kind: String,
     pub name: String,
     pub deleted_at: String,
 }
@@ -350,4 +352,92 @@ pub struct DeckStatsResponse {
     pub diy: usize,
     pub highlighted: usize,
     pub by_main_nation: BTreeMap<String, usize>,
+}
+
+// ── 第 5 册（T61）：测评白板 ─────────────────────────────────────────────
+
+/// 白板对象（第 5 册：列表项 = 详情，只有这一种形状——第二册卡组同惯例）。
+#[derive(Serialize, ToSchema)]
+pub struct BoardDto {
+    pub id: String,
+    pub title: String,
+    /// 标签栏顺序（升序）。
+    pub sort_order: i64,
+    /// 画布对象数（`data.objects` 长度）。
+    pub object_count: usize,
+    /// 画布内容原样（kz-core `BoardData`：`version` 必填 + `objects` 八类对象，
+    /// 内部 tag `kind`；字段演进随 kz-core 版本迁移，契约面不锁定内部字段）。
+    #[schema(value_type = Object)]
+    pub data: Value,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+pub(crate) fn board_dto(b: &kz_core::Board) -> BoardDto {
+    BoardDto {
+        id: b.id.clone(),
+        title: b.title.clone(),
+        sort_order: b.sort_order,
+        object_count: b.data.objects.len(),
+        // BoardData 序列化无失败路径（无非字符串键映射）；防御式回落 Null 不 panic。
+        data: serde_json::to_value(&b.data).unwrap_or(Value::Null),
+        created_at: b.created_at.clone(),
+        updated_at: b.updated_at.clone(),
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct BoardListResponse {
+    pub total: usize,
+    pub items: Vec<BoardDto>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateBoardRequest {
+    /// 板标题；缺省 = 自动编号「测评白板 N」（与界面新建同一规则）。
+    pub title: Option<String>,
+}
+
+/// PUT /boards/{id} 请求体 = 全量保存（界面自动保存 / 改名的同一出口 kz-store
+/// `board_update`）：标题 + 画布内容整存整取。
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PutBoardRequest {
+    /// 板标题（去掉首尾空白后不能为空）。
+    pub title: String,
+    /// 画布内容全量（`BoardData` 形状：`version` 缺失 = 400）。
+    #[schema(value_type = Object)]
+    pub data: Value,
+}
+
+/// 画布坐标点（画布逻辑像素，原点 = 画布左上）。
+#[derive(Serialize, Deserialize, ToSchema)]
+pub struct PtDto {
+    pub x: f32,
+    pub y: f32,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddBoardCardRequest {
+    /// 官方卡 id（= 卡图文件名去扩展名）。
+    pub card_id: String,
+    /// 落点；缺省 = 原点 (0,0)。
+    pub pos: Option<PtDto>,
+    /// 旋转角（度）；缺省 0。
+    pub rotation: Option<f32>,
+}
+
+/// 白板图片资产登记回体（POST /boards/{id}/assets）。
+#[derive(Serialize, ToSchema)]
+pub struct BoardAssetDto {
+    /// 内容 sha256（hex 小写；文件 = `images/<boardId>/<sha256>.<ext>`）。
+    pub sha256: String,
+    /// 内容嗅探出的扩展名（png / jpg / webp）。
+    pub ext: String,
+    pub byte_len: i64,
+    /// true = 本次新登记 board_assets 行；false = 板内已有同内容（幂等落盘，旧版
+    /// `upload_asset` 去重同口径）。
+    pub new_entry: bool,
 }

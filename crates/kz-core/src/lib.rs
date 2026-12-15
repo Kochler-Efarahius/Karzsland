@@ -21,6 +21,7 @@ pub mod model;
 pub mod packs;
 pub mod random;
 pub mod settings;
+pub mod sha256;
 
 pub use error::KzError;
 pub use filter::{
@@ -57,3 +58,5 @@ pub use deckcode::{
     parse_text, CodeError, DeckText, ParsedCode, ParsedText, TextError, DIY_SEG,
 };
 pub use settings::{default_shortcuts, keys as setting_keys, validate_shortcuts, validate_value};
+/// T59：白板外部图片内容指纹（手写实现，见 [`sha256`]）。
+pub use sha256::sha256_hex;

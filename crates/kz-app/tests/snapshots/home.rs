@@ -165,6 +165,43 @@ fn home_footer() {
     h.snapshot_options("home_footer", &opts());
 }
 
+/// T62 首页接入：动态列「board」行显示上次白板名（recents 直注——显示形态锁在
+/// 快照；数据写入与点击回跳路径由 board_page.rs `t62_home_continue_last_board`
+/// 行为测试覆盖）。
+#[test]
+fn home_board_recent_entry() {
+    let data = load_official().expect("测试加载官方数据失败");
+    let today = data.cards[0].id.clone();
+    let mut recents = std::collections::BTreeMap::new();
+    recents.insert(
+        "board".to_owned(),
+        kz_app::state::RecentEntry {
+            object: Some("测评白板 2".to_owned()),
+            kind: "白板".to_owned(),
+        },
+    );
+    let state = AppState {
+        last_page: Some("home".into()),
+        recents,
+        ..AppState::default()
+    };
+    let mut h = harness(
+        egui::vec2(1440.0, 794.0),
+        data,
+        state,
+        Some(PathBuf::from(".kittest-no-media")),
+    );
+    {
+        let mut g = h.state_mut().lock().unwrap();
+        let a = g.as_mut().expect("app");
+        a.home.scroll = 2286.0; // 目标屏④（页底三列）
+        a.today_card = Some(today);
+        a.shots_dir = PathBuf::from(".kittest-no-shots");
+    }
+    h.run();
+    h.snapshot_options("home_board_recent_entry", &opts());
+}
+
 /// T23 内存方案点验（需求方拍板）：离开首页 → 轮播纹理驱逐干净（icons 通道
 /// home/homeg 前缀零残留）+ 一次制标记置位。纹理净占实测口径见 T23 验收文档。
 #[test]
