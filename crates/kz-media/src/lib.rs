@@ -24,6 +24,9 @@ use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 /// 卡组图 PNG 合成（T45）：纯像素层，输入 = 槽位描述 + 字体字节（路径与字体由调用方给）。
 pub mod deck_image;
 
+/// DIY 卡面 1000×1404 渲染（T74 起步：默认空状态单位卡可行性验证路径）。
+pub mod diy_render;
+
 /// 内存 FIFO 缓存上限。
 /// grid 瓦片池上界（T23 内存拆账口径：160 × 瓦片纹理 ~244KB ≈ 39MB 上界）。
 pub const CACHE_MAX: usize = 160;
