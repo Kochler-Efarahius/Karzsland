@@ -1,8 +1,9 @@
 //! 画布交互（T55 步骤 1、3）：帧序 = 帧首读输入 → 事件边沿（按下/松手）→ 持续态
 //! （拖动 / 平移）→ 绘制（T53 探针验证过的顺序）。选择工具 = 点选（逆变换命中）、
-//! 框选（中心在矩形内）、拖动移动（屏幕 delta / zoom = 画布 delta，多选整体位移）、
-//! Delete 删选中。快捷键 Ctrl+Z / Ctrl+Y / Delete（坑 #61：consume_key 即消费点，
-//! 测试必须验到真实效果）。
+//! 框选（相交即选中，R1-③ 旧版 Fabric `selectionFullyContained=false` 同口径）、
+//! 拖动移动（屏幕 delta / zoom = 画布 delta，多选整体位移）、Delete 删选中。
+//! 快捷键 Ctrl+Z / Ctrl+Y / Delete（坑 #61：consume_key 即消费点，测试必须验到
+//! 真实效果）。
 
 use egui::{Context, Event, Modifiers, PointerButton, Pos2, Rect, Vec2};
 
@@ -244,9 +245,6 @@ impl BoardPage {
                     // 文字：点画布就地创建 + 进入编辑（旧版 createText：对象立即入板、
                     // 占位文案「双击编辑文字」、工具切回选择）。
                     Tool::Text => self.begin_text(pc),
-                    // 便签（产品 67）：点画布弹「添加便签」浮层（字段照旧版：
-                    // 内容 / 宽高 / 内衬色 / 框线色 + 右侧实时预览），确认后入板。
-                    Tool::Note => self.open_note_modal(ctx.time()),
                     // 橡皮：按下即擦（半径取面板值；一次拖动 = 一条撤销）。
                     Tool::Eraser => {
                         self.inter.erase_pushed = false;
@@ -465,14 +463,22 @@ impl BoardPage {
             if let Some((a, b)) = self.inter.marquee.take() {
                 if selecting {
                     let r = Rect::from_two_pos(a, b);
-                    self.selected = self
-                        .data
-                        .objects
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, obj)| obj_geometry(obj).is_some_and(|g| r.contains(g.center)))
-                        .map(|(i, _)| i)
-                        .collect();
+                    // 相交即选中（R1-③，旧版 Fabric selectionFullyContained=false）：
+                    // 框与对象 AABB 有交集就选中（旋转对象用含旋转外接盒）。a==b =
+                    // 空点点击未拖动（按下沿已清空选中）→ 不回填，保持旧版 Fabric
+                    // 零面积选区不选物的口径。
+                    if a != b {
+                        self.selected = self
+                            .data
+                            .objects
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, obj)| {
+                                obj_geometry(obj).is_some_and(|g| g.aabb_canvas().intersects(r))
+                            })
+                            .map(|(i, _)| i)
+                            .collect();
+                    }
                 }
             }
             self.inter.drag = None;

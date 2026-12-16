@@ -1,10 +1,13 @@
-//! 测评白板：页头（标题 / 板名 / 计数）+ 标签行（B1）+ 左侧工具面板（B2）+
-//! 画布区（细边框、平移缩放、对象渲染与命中、选择工具、撤销重做）。
-//! T56 = 标签行（新建/切换/重命名/删除软删/缩放比/1:1/导出 PNG）+ 工具面板
-//! （九钮切换 + 着色状态）；T58 = 画笔 / 文字 / 直线 / 图形 / 橡皮五工具的画布
-//! 行为（interact.rs 状态机）+ 图形三键与橡皮半径子面板（tools.rs）+ 文字就地
-//! 编辑浮层（本文件）+ 拖出中实时预览；T57 = 卡牌 / 便签 / 链接；T59 = 外部图片
-//! （选文件 / 拖入 → sha256 落盘 board_assets → 图片对象渲染与缩放）。
+//! 测评白板：三栏布局（T56r）——左栏 = 工具面板（tools.rs，照抄旧版原版 212 全高，
+//! 顶部功能区切换键）+ 中区 = 标签行（B1，贴顶）+ 错误行（页头迁移）+ 画布区
+//! （细边框、平移缩放、对象渲染与命中、选择工具、撤销重做）+ 右栏 = 功能区占位
+//! （253 全高，未来功能区待补）。
+//! T56 = 标签行（新建/切换/重命名/删除软删/缩放比/1:1/导出 PNG）+ 工具面板；
+//! T58 = 画笔 / 文字 / 直线 / 图形 / 橡皮五工具的画布行为（interact.rs 状态机）+
+//! 图形三键与橡皮半径子面板（tools.rs）+ 文字就地编辑浮层（本文件）+ 拖出中实时
+//! 预览；T57 = 卡牌 / 便签 / 链接；T59 = 外部图片（选文件 / 拖入 → sha256 落盘
+//! board_assets → 图片对象渲染与缩放）；T56r = 页头删除（错误信息迁标签行正下方）、
+//! 面板照抄旧版（撤销/前进/删除选中/对齐/＋便签/白板导出 PNG）。
 //!
 //! 数据流（仿编辑器 T35 工作副本模式）：改动全落工作副本 `data`；T60 自动保存 =
 //! 改动后 800ms 无新操作 → `board_update` 事务落库（失败 toast 重排防抖，编辑器
@@ -25,7 +28,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use egui::{Align2, FontId, Key, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Vec2};
+use egui::{Align2, FontId, Key, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 
 use kz_core::board::{LinkObj, NoteObj, Pt, Size};
 use kz_core::{BoardObject, Card, COLOR_BLACK};
@@ -35,14 +38,15 @@ use crate::widgets::{modal, pixel, text, toast};
 
 /// 选中角标边长（样机 09 黑角标形态，T53 探针同值）。
 pub(crate) const HANDLE: f32 = 7.0;
-/// 画布区与页面左右的留白（左留白同时是工具面板的左缘）。
-pub(crate) const CANVAS_MARGIN_X: f32 = 24.0;
-/// 页头与标签行 / 画布的间距。
+/// 画布与左栏 / 右栏 / 标签行内缘的小 gap（T56r 三栏化：原 CANVAS_MARGIN_X 24
+/// 收窄为小 gap，与标签行内缩同值视觉对齐）。
+pub(crate) const CANVAS_GAP: f32 = 8.0;
+/// 标签行 / 错误行与画布的间距。
 const CANVAS_GAP_TOP: f32 = 8.0;
 /// 画布区与页面底缘的留白。
 const CANVAS_MARGIN_BOTTOM: f32 = 16.0;
-/// 工具面板与画布的间距（样机 09：面板右缘到画布左缘 ≈24px）。
-pub(crate) const TOOL_CANVAS_GAP: f32 = 24.0;
+/// 错误行高（标签行正下方；仅出错时占行，清空后不占位——T56r 页头迁移）。
+const ERR_ROW_H: f32 = 18.0;
 /// 画布右上角小钮离画布内缘的留白。
 const BTN_MARGIN: f32 = 8.0;
 /// 小钮高（侧栏控件同款）。
@@ -191,6 +195,16 @@ pub struct BoardPage {
     /// 导出保存路径（app.rs rfd 定好后置位；sw 帧后处理取走渲染——卡图像素在
     /// sw TexTable，UI pass 内拿不到，见 sw/export.rs）。
     pub pending_export_path: Option<PathBuf>,
+    /// 左栏矩形（工具面板全高；show 每帧更新——三栏几何断言与落点换算用）。
+    pub panel_rect: egui::Rect,
+    /// 右栏矩形（功能区占位全高；show 每帧更新）。
+    pub side_rect: egui::Rect,
+    /// 标签行矩形（中区顶部贴顶；show 每帧更新）。
+    pub tab_row_rect: egui::Rect,
+    /// 功能区下拉展开中（T56r 切换键；测试可直驱）。
+    pub feature_open: bool,
+    /// 当前功能区（tools::BOARD_FEATURES 下标；当前恒 0 = 测评白板）。
+    pub feature_idx: usize,
 }
 
 impl Default for BoardPage {
@@ -245,6 +259,11 @@ impl Default for BoardPage {
             requested_image_pick: false,
             dropped_images: Vec::new(),
             pending_export_path: None,
+            panel_rect: egui::Rect::NOTHING,
+            side_rect: egui::Rect::NOTHING,
+            tab_row_rect: egui::Rect::NOTHING,
+            feature_open: false,
+            feature_idx: 0,
         }
     }
 }
@@ -420,44 +439,106 @@ impl BoardPage {
             self.open_note_modal(ctx.time());
         }
 
-        self.header(ui);
-
-        // 标签行（B1）：左标签 / 右操作钮；占行高后画布再起。
-        let row_top = ui.cursor().top();
-        let row_rect = Rect::from_min_max(
-            Pos2::new(avail.left(), row_top),
-            Pos2::new(avail.right(), row_top + tabs::TAB_ROW_H),
+        // ── 三栏布局（T56r，App 顶栏下缘起全到底）：左 = 工具面板 212；右 = 功能区
+        //    占位 253；中 = 标签行（贴顶）+ 错误行（仅出错占行）+ 画布。
+        let side_w = style::SIDE_FILTER_W;
+        let panel_rect = Rect::from_min_max(
+            Pos2::new(avail.left(), avail.top()),
+            Pos2::new(avail.left() + tools::TOOL_PANEL_W, avail.bottom()),
         );
-        self.tab_row(ui, row_rect, store.as_deref_mut());
-        ui.add_space(tabs::TAB_ROW_H);
+        let side_rect = Rect::from_min_max(
+            Pos2::new(avail.right() - side_w, avail.top()),
+            Pos2::new(avail.right(), avail.bottom()),
+        );
+        let mid_rect = Rect::from_min_max(
+            Pos2::new(panel_rect.right(), avail.top()),
+            Pos2::new(side_rect.left(), avail.bottom()),
+        );
+        self.panel_rect = panel_rect;
+        self.side_rect = side_rect;
 
-        // 画布矩形 = 标签行以下、工具面板右侧整块收边（样机 09：面板在画布外）。
-        let avail = ui.available_rect_before_wrap();
+        // 右栏（未来功能区待补）：空面板占位 = surface 底 + 左边框 hair 色，无内容。
+        ui.painter().rect_filled(side_rect, 0.0, style::BG);
+        pixel::line(
+            ui.painter(),
+            [side_rect.left_top(), side_rect.left_bottom()],
+            Stroke::new(1.0, style::HAIR),
+        );
+
+        // 标签行（B1）：贴顶（顶栏下缘），横向区间 = 左栏右缘 → 右栏左缘。
+        let row_rect = Rect::from_min_max(
+            mid_rect.left_top(),
+            Pos2::new(mid_rect.right(), mid_rect.top() + tabs::TAB_ROW_H),
+        );
+        self.tab_row_rect = row_rect;
+        self.tab_row(ui, row_rect, store.as_deref_mut());
+
+        // 错误行（T56r 页头迁移：load_error / op_error 不能静默——仅在出错时占行）。
+        let mut content_top = row_rect.bottom();
+        {
+            let mut errs: Vec<String> = Vec::new();
+            if let Some(e) = &self.load_error {
+                errs.push(format!("加载失败：{e}"));
+            }
+            if let Some(e) = &self.op_error {
+                errs.push(e.clone());
+            }
+            if !errs.is_empty() {
+                let text = errs.join("　");
+                ui.painter().text(
+                    Pos2::new(mid_rect.left() + CANVAS_GAP, content_top + ERR_ROW_H / 2.0),
+                    egui::Align2::LEFT_CENTER,
+                    text.clone(),
+                    style::side_font(),
+                    style::MUTED,
+                );
+                // 无障碍标签随挂（读屏 / kittest 按文案定位；错误不能静默）。
+                let resp = ui.interact(
+                    Rect::from_min_size(
+                        Pos2::new(mid_rect.left() + CANVAS_GAP, content_top),
+                        Vec2::new(mid_rect.width() - CANVAS_GAP * 2.0, ERR_ROW_H),
+                    ),
+                    egui::Id::unique("board_error_line"),
+                    Sense::hover(),
+                );
+                resp.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, text.clone())
+                });
+                content_top += ERR_ROW_H;
+            }
+        }
+
+        // 画布矩形 = 标签行（+错误行）以下、左右栏之间整块收边。
         let canvas_rect = Rect::from_min_max(
+            Pos2::new(mid_rect.left() + CANVAS_GAP, content_top + CANVAS_GAP_TOP),
             Pos2::new(
-                avail.left() + CANVAS_MARGIN_X + tools::TOOL_PANEL_W + TOOL_CANVAS_GAP,
-                avail.top() + CANVAS_GAP_TOP,
-            ),
-            Pos2::new(
-                avail.right() - CANVAS_MARGIN_X,
-                avail.bottom() - CANVAS_MARGIN_BOTTOM,
+                mid_rect.right() - CANVAS_GAP,
+                mid_rect.bottom() - CANVAS_MARGIN_BOTTOM,
             ),
         );
         self.canvas_viewport = canvas_rect;
 
-        // 工具面板（B2；画布顶对齐）+ T58/T57 工具子面板（图形三键 / 橡皮半径 /
-        // 双向链接勾选框）。
-        let panel_origin = Pos2::new(avail.left() + CANVAS_MARGIN_X, canvas_rect.top());
-        match tools::tools_panel(
+        // 左栏工具面板（T56r 旧版复刻全高）+ 子面板（图形三键 / 橡皮半径 / 双向
+        // 链接 / 对齐）+ 底部长钮区。
+        let action = tools::tools_panel(
             ui,
-            panel_origin,
-            self.tool,
-            &mut self.color_open,
-            &mut self.brush_color,
-            self.shape_kind,
-            &mut self.eraser_radius,
-            &mut self.bidirectional,
-        ) {
+            panel_rect,
+            tools::PanelCtx {
+                current: self.tool,
+                color_open: &mut self.color_open,
+                brush_color: &mut self.brush_color,
+                current_shape: self.shape_kind,
+                eraser_radius: &mut self.eraser_radius,
+                bidirectional: &mut self.bidirectional,
+                can_undo: self.hist.can_undo(),
+                can_redo: self.hist.can_redo(),
+                selected_count: self.selected.len(),
+                feature_open: &mut self.feature_open,
+                feature_idx: self.feature_idx,
+                export_enabled: self.loaded_id.is_some(),
+            },
+        );
+        match action {
             Some(tools::PanelAction::Tool(t)) => {
                 if t == tools::Tool::ImportCard {
                     // 旧版 data-tool=card 点击直接开选卡浮层（工具态不变）。
@@ -473,6 +554,18 @@ impl BoardPage {
                 }
             }
             Some(tools::PanelAction::ShapeKind(k)) => self.shape_kind = k,
+            // 撤销 / 前进钮 = 与 Ctrl+Z/Y 同一出口（interact.rs run_undo / run_redo）。
+            Some(tools::PanelAction::Undo) => self.run_undo(),
+            Some(tools::PanelAction::Redo) => self.run_redo(),
+            // 删除选中钮 = Delete 键同一路径（撤销栈 + 便签级联删链接）。
+            Some(tools::PanelAction::DeleteSelected) => self.delete_selected(),
+            // 对齐（T56r）：一条撤销；几何 = kz-core align_selection 纯函数。
+            Some(tools::PanelAction::Align(mode)) => self.apply_align(mode),
+            // ＋便签长钮 = 便签工具 / W 键同入口。
+            Some(tools::PanelAction::NewNote) => self.open_note_modal(ctx.time()),
+            // 白板导出 PNG 长钮 = 标签行「导出 PNG」同流程（requested_export）。
+            Some(tools::PanelAction::Export) => self.requested_export = true,
+            Some(tools::PanelAction::SelectFeature(i)) => self.select_feature(i),
             None => {}
         }
 
@@ -698,49 +791,28 @@ impl BoardPage {
         self.draw_picker_modal(ui, canvas_rect, data, media);
     }
 
-    /// 页头：标题 + 板名 + 加载错误 | 计数（右端手动定位——坑 #27，
-    /// 不在 shrink 行里嵌 RTL）。缩放比例已迁标签行右端（B1）。
-    fn header(&mut self, ui: &mut egui::Ui) {
-        let count_text = format!("{} 对象", self.data.objects.len());
-        let load_err = self.load_error.clone();
-        let op_err = self.op_error.clone();
-        let title = self.title.clone();
-        let font = style::side_font();
-        let right_w = text::text_w(ui, &count_text, &font) + 24.0;
-        ui.horizontal(|ui| {
-            ui.add_space(CANVAS_MARGIN_X);
-            ui.label(
-                RichText::new("测评白板")
-                    .font(FontId::proportional(20.0))
-                    .strong(),
-            );
-            if !title.is_empty() {
-                ui.add_space(12.0);
-                ui.label(RichText::new(&title).font(font.clone()).color(style::DIM));
-            }
-            if let Some(err) = load_err {
-                ui.add_space(12.0);
-                ui.label(
-                    RichText::new(format!("加载失败：{err}"))
-                        .font(font.clone())
-                        .color(style::DANGER),
-                );
-            }
-            if let Some(err) = op_err {
-                ui.add_space(12.0);
-                ui.label(RichText::new(err).font(font.clone()).color(style::DANGER));
-            }
-            // 右端计数：撑开剩余宽（shrink 行内先量后让位）。
-            let left_used = CANVAS_MARGIN_X
-                + text::text_w(ui, "测评白板", &FontId::proportional(20.0))
-                + 12.0
-                + text::text_w(ui, &title, &font)
-                + 12.0;
-            let gap = (ui.available_width() - left_used - right_w - 12.0).max(0.0);
-            ui.add_space(gap);
-            ui.label(RichText::new(count_text).font(font).color(style::DIM));
-            ui.add_space(CANVAS_MARGIN_X);
-        });
+    /// 对齐面板动作（T56r）：一条撤销；几何 = kz-core [`kz_core::board::align_selection`]
+    /// 纯函数（参照 = 选中集整体包围盒，旋转对象用 AABB）。对齐不动叠放序 →
+    /// 下标身份有效，选中集保留。
+    fn apply_align(&mut self, mode: kz_core::board::AlignMode) {
+        if self.selected.len() < 2 {
+            return;
+        }
+        let aligned = kz_core::board::align_selection(&self.data.objects, &self.selected, mode);
+        if aligned != self.data.objects {
+            self.hist.push(self.data.objects.clone());
+            self.data.objects = aligned;
+            self.touch();
+        }
+    }
+
+    /// 功能区下拉点项（T56r）：当前项 = 仅收起；其余项 = 占位 toast（需求方口径；
+    /// 未来功能区加入 [`tools::BOARD_FEATURES`] 后在此接路由）。pub = 占位分支
+    /// 测试直驱口径（表内当前仅一项，下拉无可点的非当前项）。
+    pub fn select_feature(&mut self, idx: usize) {
+        if idx != self.feature_idx {
+            self.notice = Some((toast::Kind::Warn, "该功能区尚未开放".to_owned()));
+        }
     }
 
     /// 右上角「适应内容」小钮矩形（右上角；1:1 已迁标签行）。

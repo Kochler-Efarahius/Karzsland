@@ -138,12 +138,13 @@ fn rect(pos: (f32, f32), size: (f32, f32)) -> kz_core::BoardObject {
     })
 }
 
-/// 三个矩形（互不重叠、间距 > 最大屏幕尺寸，缩放两极互不遮挡）。
+/// 三个矩形（互不重叠、间距 > 最大屏幕尺寸，缩放两极互不遮挡）。T56r 三栏化后
+/// 画布右缘 = 1179（右栏 253 + gap），C 左移保证中心仍在画布内（框选可达）。
 fn three_rects() -> Vec<kz_core::BoardObject> {
     vec![
         rect((200.0, 150.0), (160.0, 100.0)),
         rect((820.0, 250.0), (140.0, 50.0)),
-        rect((1150.0, 550.0), (100.0, 80.0)),
+        rect((1050.0, 550.0), (100.0, 80.0)),
     ]
 }
 
@@ -351,8 +352,8 @@ fn click_select_accurate_at_zoom_extremes() {
     let sel = with_app(&h, |a| a.board.selected.clone());
     assert_eq!(sel, vec![0], "20% 下点 A 中心应只选中 A");
 
-    // 空点清除选中。
-    click_at(&mut h, Pos2::new(1250.0, 720.0));
+    // 空点清除选中（T56r 画布右缘 = 1179，空点取画布内安全点）。
+    click_at(&mut h, Pos2::new(700.0, 600.0));
     let sel = with_app(&h, |a| a.board.selected.clone());
     assert!(sel.is_empty(), "点空白应清除选中");
 }
@@ -370,12 +371,12 @@ fn marquee_drag_delete_and_undo_redo() {
     });
     h.run();
 
-    // 框选：矩形覆盖三个对象中心（默认视图 pan=0 → 画布坐标即屏幕坐标；
-    // T56 起画布左缘 = 200，起点不能落回工具面板区）→ 全选。
-    h.hover_at(Pos2::new(220.0, 120.0));
+    // 框选：矩形覆盖三个对象中心（默认视图 pan=0 → 画布坐标即屏幕坐标；T56r 起
+    // 画布 = [220,1179]×[72,778]，两端都取画布内安全点）→ 全选。
+    h.hover_at(Pos2::new(230.0, 130.0));
     h.run_steps(1);
-    drag(&mut h, Pos2::new(220.0, 120.0), Pos2::new(1260.0, 650.0), 8);
-    h.drop_at(Pos2::new(1260.0, 650.0));
+    drag(&mut h, Pos2::new(230.0, 130.0), Pos2::new(1150.0, 650.0), 8);
+    h.drop_at(Pos2::new(1150.0, 650.0));
     h.run_steps(2);
     let sel = with_app(&h, |a| a.board.selected.clone());
     assert_eq!(sel, vec![0, 1, 2], "框选应选中三个对象");
@@ -484,6 +485,62 @@ fn marquee_drag_delete_and_undo_redo() {
     h.run();
     let n = with_app(&h, |a| a.board.data.objects.len());
     assert_eq!(n, 0, "第二次重做应恢复删除");
+}
+
+/// 框选口径 = 相交即选中（R1-③，旧版 Fabric selectionFullyContained=false）：
+/// 框只压住对象一角（对象中心不在框内）也应选中；零面积框（空点点击不拖动）
+/// 不选物（按下沿已清空选中，松手不回填）。
+#[test]
+fn marquee_selects_by_intersection() {
+    let mut h = board_harness("marquee-intersection");
+    h.run();
+    with_app_mut(&h, |a| {
+        for obj in three_rects() {
+            a.board.add_object(obj);
+        }
+    });
+    h.run();
+
+    // A = (200,150,160,100)（中心 280,200）。框 (305,240)→(280,230) 起点在 A 外
+    // （x>300 按下沿落空），终框 [280,305]×[230,240] 只压住 A 的右下窄条
+    //（交叠区 x[280,300]×y[230,240]），中心 y=200 在框外 → 相交口径下 A 入选；
+    // B（x∈[820,960]）与 C 无交叠 → 不选。
+    h.hover_at(Pos2::new(305.0, 240.0));
+    h.run_steps(1);
+    drag(&mut h, Pos2::new(305.0, 240.0), Pos2::new(280.0, 230.0), 4);
+    h.drop_at(Pos2::new(280.0, 230.0));
+    h.run_steps(2);
+    let sel = with_app(&h, |a| a.board.selected.clone());
+    assert_eq!(sel, vec![0], "只压一角也应选中 A（相交即选中）");
+
+    // 零面积框：点直线包围盒空角（不在线段容差内 → 按下沿落空起框）不拖动松手
+    // → 不应误选该直线（旧版 Fabric 零面积选区不选物同口径）。坐标取画布内
+    //（T56r 画布 x ≥ 220）。
+    with_app_mut(&h, |a| {
+        a.board.data.objects.clear();
+        a.board.selected.clear();
+        a.board
+            .add_object(kz_core::BoardObject::Line(kz_core::board::LineObj {
+                p1: kz_core::board::Pt { x: 240.0, y: 200.0 },
+                p2: kz_core::board::Pt { x: 440.0, y: 500.0 },
+                ..kz_core::board::LineObj::default()
+            }));
+    });
+    h.run();
+    // (250,480) 在包围盒 [240,440]×[200,500] 内、距线段 ≈147px（远超命中容差）。
+    click_at(&mut h, Pos2::new(250.0, 480.0));
+    let sel = with_app(&h, |a| a.board.selected.clone());
+    assert!(
+        sel.is_empty(),
+        "零面积框（空点点击）不应按相交口径误选，实测 {sel:?}"
+    );
+
+    // 对照：一维拖动（横向拉一条线框压过直线包围盒）→ 相交选中。
+    drag(&mut h, Pos2::new(250.0, 480.0), Pos2::new(430.0, 480.0), 4);
+    h.drop_at(Pos2::new(430.0, 480.0));
+    h.run_steps(2);
+    let sel = with_app(&h, |a| a.board.selected.clone());
+    assert_eq!(sel, vec![0], "横向一维框压过包围盒应按相交选中直线");
 }
 
 /// 产品 71（矩形口径）：三次加对象后 Ctrl+Z 撤一个、Ctrl+Y 恢复。
@@ -685,17 +742,23 @@ fn product64_tab_bar_and_tool_panel_present() {
     for label in ["新建", "重命名", "删除", "100%", "1:1", "导出 PNG"] {
         assert_label(&mut h, label);
     }
-    // 工具面板九钮（B2 顺序）。
+    // 工具面板（T56r 旧版形态：两组 + 删除选中动作钮 + 撤销/前进 + 底部长钮）。
     for label in [
+        "↶ 撤销",
+        "↷ 前进",
         "选择",
         "导入卡牌",
-        "图片",
+        "导入图片",
+        "删除选中",
         "文字",
         "画笔",
-        "橡皮",
+        "橡皮擦",
         "直线",
-        "图形",
+        "基本图形",
         "链接",
+        "＋ 便签",
+        "白板导出 PNG",
+        "橡皮擦只擦除画笔、文字、直线与基本图形；便签与图片不会被擦除。",
     ] {
         assert_label(&mut h, label);
     }
@@ -1137,7 +1200,7 @@ fn shape_drag_rect_triangle_circle_and_threshold() {
     let mut h = board_harness("t58-shape");
     h.run();
     // 图形面板三键随工具出现（旧版 shapePanel 同口径）。
-    click_label(&mut h, "图形");
+    click_label(&mut h, "基本图形");
     assert_label(&mut h, "矩形");
     assert_label(&mut h, "三角形");
     assert_label(&mut h, "圆形");
@@ -1167,7 +1230,7 @@ fn shape_drag_rect_triangle_circle_and_threshold() {
     assert_eq!(tool, Tool::Select, "图形一次性：用后回选择");
 
     // 三角形：点三键 → 拖 (500,400)→(550,440)。
-    click_label(&mut h, "图形");
+    click_label(&mut h, "基本图形");
     click_label(&mut h, "三角形");
     drag(&mut h, Pos2::new(500.0, 400.0), Pos2::new(550.0, 440.0), 4);
     h.drop_at(Pos2::new(550.0, 440.0));
@@ -1181,7 +1244,7 @@ fn shape_drag_rect_triangle_circle_and_threshold() {
     assert!(near(size.0, 50.0, 0.5) && near(size.1, 40.0, 0.5));
 
     // 圆形：r = max(|w|,|h|)/2、size = r×2 正方形、pos = min 角（旧版 updateShape）。
-    click_label(&mut h, "图形");
+    click_label(&mut h, "基本图形");
     click_label(&mut h, "圆形");
     drag(&mut h, Pos2::new(500.0, 500.0), Pos2::new(540.0, 530.0), 4);
     h.drop_at(Pos2::new(540.0, 530.0));
@@ -1204,7 +1267,7 @@ fn shape_drag_rect_triangle_circle_and_threshold() {
     assert_eq!(color, kz_core::COLOR_BLACK, "描边色取当前着色");
 
     // 误触：矩形 <8×<8 拖出不入板。
-    click_label(&mut h, "图形");
+    click_label(&mut h, "基本图形");
     click_label(&mut h, "矩形");
     drag(&mut h, Pos2::new(300.0, 300.0), Pos2::new(306.0, 303.0), 3);
     h.drop_at(Pos2::new(306.0, 303.0));
@@ -1260,7 +1323,7 @@ fn product69_eraser_only_removes_draw_text_line_shape() {
         }));
     });
     h.run();
-    click_label(&mut h, "橡皮");
+    click_label(&mut h, "橡皮擦");
     let radius = with_app(&h, |a| a.board.eraser_radius);
     assert!((radius - 20.0).abs() < 1e-4, "橡皮半径默认 20（旧版）");
     assert!(
@@ -1318,7 +1381,7 @@ fn eraser_undo_restores_in_one_step() {
         }));
     });
     h.run();
-    click_label(&mut h, "橡皮");
+    click_label(&mut h, "橡皮擦");
     drag(&mut h, Pos2::new(320.0, 340.0), Pos2::new(400.0, 340.0), 4);
     h.drop_at(Pos2::new(400.0, 340.0));
     h.run_steps(2);
@@ -1367,7 +1430,7 @@ fn eraser_radius_gates_hit() {
         }));
     });
     h.run();
-    click_label(&mut h, "橡皮");
+    click_label(&mut h, "橡皮擦");
     // (550,270) 距 AABB 顶边 30px > 默认半径 20 → 不擦。
     click_at(&mut h, Pos2::new(550.0, 270.0));
     h.run_steps(2);
@@ -1468,7 +1531,7 @@ fn t58_shots() {
     save(&mut h, "t58_forms_canvas.png");
 
     // 橡皮工具 + 半径面板形态（旧版 eraserPanel：5–80px 默认 20）。
-    click_label(&mut h, "橡皮");
+    click_label(&mut h, "橡皮擦");
     save(&mut h, "t58_eraser_panel.png");
 
     // 产品 69 场景：四类可擦 + 便签 / 图片，橡皮划过前后。
@@ -1512,7 +1575,7 @@ fn t58_shots() {
         }));
     });
     h.run();
-    click_label(&mut h, "橡皮");
+    click_label(&mut h, "橡皮擦");
     save(&mut h, "t58_product69_before.png");
     drag(&mut h, Pos2::new(260.0, 300.0), Pos2::new(930.0, 300.0), 12);
     h.drop_at(Pos2::new(930.0, 300.0));
@@ -1582,10 +1645,9 @@ fn product67_note_modal_full_flow() {
     let mut h = board_harness("t57-note-modal");
     h.run();
 
-    // 便签工具钮（B2 第 10 钮）→ 点画布 → 弹窗打开（字段全部在无障碍树）。
-    click_label(&mut h, "便签");
-    assert_eq!(with_app(&h, |a| a.board.tool), Tool::Note);
-    click_at(&mut h, Pos2::new(500.0, 300.0));
+    // T56r：面板「＋ 便签」长钮（旧版底部长钮同入口）→ 弹窗直接打开
+    //（字段全部在无障碍树）。
+    click_label(&mut h, "＋ 便签");
     for label in ["便签内容", "便签宽度", "便签高度"] {
         h.get_by_role_and_label(egui::accesskit::Role::TextInput, label);
     }
@@ -1638,16 +1700,16 @@ fn product67_note_modal_full_flow() {
     );
     assert_eq!(note.fill, "#D9E6D3", "内衬色 = 弹窗所选");
     assert_eq!(note.frame_color, "#1E3A8A", "框线色 = 弹窗所选（深蓝）");
-    // 落点 = 画布视口中心 − 半宽高（第一张错位 0）：画布 x ∈ [200,1416] → cx=808。
+    // 落点 = 画布视口中心 − 半宽高（第一张错位 0）：T56r 画布 x ∈ [220,1179] → cx=699.5。
     let cx = note.pos.x + 150.0;
     let cy = note.pos.y + 100.0;
-    assert_near("便签中心 x", cx, 808.0, 0.5);
+    assert_near("便签中心 x", cx, 699.5, 0.5);
     assert!(cy > 150.0 && cy < 700.0, "便签中心 y 应在画布内，实测 {cy}");
     assert!(note.note_id.starts_with("n_"), "note_id = 链接端点身份");
 
-    // 浮层已关，工具保持便签（再次点画布可继续加）。
+    // 浮层已关（长钮口径：工具态不变——本路径不切工具）。
     assert!(h.query_by_label("便签内容").is_none(), "确认后浮层应关闭");
-    assert_eq!(with_app(&h, |a| a.board.tool), Tool::Note);
+    assert_eq!(with_app(&h, |a| a.board.tool), Tool::Select);
 }
 
 /// 产品 67 移动 / 缩放：拖便签整体位移（T55 拖动口径）；选中后拖右下角柄 =
@@ -2101,8 +2163,7 @@ fn t57_shots() {
     h.run();
 
     // 便签弹窗形态（含实时预览；run() 等开场动画走完再拍——首版拍到半透明中间帧）。
-    click_label(&mut h, "便签");
-    click_at(&mut h, Pos2::new(500.0, 300.0));
+    click_label(&mut h, "＋ 便签");
     h.run();
     h.get_by_role_and_label(egui::accesskit::Role::TextInput, "便签内容")
         .set_text_value_accesskit("第 5 回合：T-34-85 换谢尔曼 +1 费，是否值得？");
@@ -3207,43 +3268,44 @@ fn m7_closure_scene() {
     assert_eq!(n, 4, "场景前置：4 张卡已入板");
 
     // 画布视口（canvas 坐标 = 屏幕坐标：pan=0 zoom=1；摆位目标 / 按下点钳制都以
-    // 真实视口为准——落板第 4 张在视口下缘之下，旋转 / 摆位的按下点必须钳回视口）。
+    // 真实视口为准——落板第 3 列（x = ccx+480 = 1179.5）T56r 起出画布右缘（1171），
+    // 落板第 4 张在视口下缘之下，旋转 / 摆位的按下点必须钳回视口）。
     let cv = with_app(&h, |a| a.board.canvas_viewport);
     let (cl, ct, cb) = (cv.left(), cv.top(), cv.bottom());
-    let (ccx, ccy) = (cv.center().x, cv.center().y);
-    // 落板行：place_card = 视口中心 −(110,150) + 错位 (240,340) → 中心 y = ccy+4.7。
-    let land = |k: usize| {
-        Pos2::new(
-            ccx + (k % 3) as f32 * 240.0,
-            ccy + 4.7 + (k / 3) as f32 * 340.0,
-        )
-    };
+    let ccy = cv.center().y;
 
-    // 先在落板行原地倾斜（目标位太靠近画布顶时旋转柄会出视口——先转后移）。
-    // 卡 0–2 点中心；卡 3 中心在视口下缘外，点卡内可见处（视口底上方 40px）。
-    rotate_card(&mut h, 0, land(0), land(0), -8.0);
-    rotate_card(&mut h, 1, land(1), land(1), 5.0);
-    rotate_card(&mut h, 2, land(2), land(2), 8.0);
-    rotate_card(&mut h, 3, land(3), Pos2::new(ccx, cb - 40.0), -7.0);
-
-    // 摆位（样机 09 构图：T-34-85 左上 / M4 谢尔曼 中 / 喀秋莎 右上 / B-17 左下；
-    // 便签右中 + 下中）。目标全部相对真实视口取值。
+    // 先摆位（样机 09 构图：T-34-85 左上 / M4 谢尔曼 中 / 喀秋莎 右上 / B-17 左下；
+    // 目标全部相对真实视口取值）——落板行放不下时 move_object 的按下点会自动钳进
+    // 视口且仍在卡内。
     move_object(&mut h, 0, Pos2::new(cl + 200.0, ct + 190.0), cv);
     move_object(&mut h, 1, Pos2::new(cl + 490.0, ct + 290.0), cv);
     move_object(&mut h, 2, Pos2::new(cv.right() - 270.0, ct + 190.0), cv);
     move_object(&mut h, 3, Pos2::new(cl + 270.0, cb - 170.0), cv);
 
-    // 两个便签（B5；产品 67 弹窗真流程）：便签工具 → 点画布 → 内容（第二块改宽高）
-    // → 确定。内容首行 = 粗标题（B5 标题 + 正文形态）。
-    click_label(&mut h, "便签");
-    click_at(&mut h, Pos2::new(950.0, 250.0));
+    // 再就位倾斜（T56r 后改为「先移后转」：落板行出视口没法原地转；四个目标位的
+    // 旋转柄 = 中心上方 178.7px，最低 91.3 仍在视口顶 80 之内）。
+    let at = |k: usize| match k {
+        0 => Pos2::new(cl + 200.0, ct + 190.0),
+        1 => Pos2::new(cl + 490.0, ct + 290.0),
+        2 => Pos2::new(cv.right() - 270.0, ct + 190.0),
+        _ => Pos2::new(cl + 270.0, cb - 170.0),
+    };
+    rotate_card(&mut h, 0, at(0), at(0), -8.0);
+    rotate_card(&mut h, 1, at(1), at(1), 5.0);
+    rotate_card(&mut h, 2, at(2), at(2), 8.0);
+    rotate_card(&mut h, 3, at(3), at(3), -7.0);
+
+    // 两个便签（B5；产品 67 弹窗真流程）：「＋ 便签」长钮 → 内容（第二块改宽高）
+    // → 确定。内容首行 = 粗标题（B5 标题 + 正文形态）。T56r：面板无便签工具
+    //（旧版实体 = 底部长钮同入口）。
+    click_label(&mut h, "＋ 便签");
     h.run();
     h.get_by_role_and_label(egui::accesskit::Role::TextInput, "便签内容")
         .set_text_value_accesskit("便签\n第 5 回合：T-34-85 换谢尔曼 +1 费，是否值得？");
     h.run_steps(2);
     click_label(&mut h, "确定");
     h.run();
-    click_at(&mut h, Pos2::new(950.0, 250.0));
+    click_label(&mut h, "＋ 便签");
     h.run();
     h.get_by_role_and_label(egui::accesskit::Role::TextInput, "便签内容")
         .set_text_value_accesskit("结论\n先手 5 费必出坦克，反制留给 B-17。");
@@ -3352,4 +3414,418 @@ fn m7_closure_scene() {
     save(&mut h, "m7_closure_b6_link_view_on.png");
     click_label_raw(&mut h, "链接视图：开");
     h.run();
+}
+
+// ===== T56r：面板照抄原版 + 三栏化 =====
+// 对照：旧版 boards.js 866–882（面板 DOM）+ pages.css 602–644（212 宽 / 两列组 /
+// 高 32 / 组间底线 / disabled 置灰）+ schemes/A.css 944–948（.on 黑底白字）；
+// 修订二三栏（左 212 全高 / 右 253 全高 / 标签行贴顶 / 页头删除、错误迁行）。
+
+/// 面板结构（旧版形态）：钮集合齐全 + 视觉 y 序 = 旧版 DOM 序 + 组间分隔线 +
+/// 撤销 / 前进 / 删除选中置灰联动（空栈 / 空选）。
+#[test]
+fn t56r_panel_structure_order_groups() {
+    let mut h = board_harness("t56r-structure");
+    h.run();
+
+    // 钮集合（旧版全量：撤销/前进/着色/两组工具/删除选中/底部长钮/hint）。
+    for label in [
+        "↶ 撤销",
+        "↷ 前进",
+        "着色",
+        "选择",
+        "导入卡牌",
+        "导入图片",
+        "删除选中",
+        "文字",
+        "画笔",
+        "橡皮擦",
+        "直线",
+        "基本图形",
+        "链接",
+        "＋ 便签",
+        "白板导出 PNG",
+        "橡皮擦只擦除画笔、文字、直线与基本图形；便签与图片不会被擦除。",
+    ] {
+        assert_label(&mut h, label);
+    }
+
+    // 视觉顺序（y 序 = 旧版 DOM 序；同组两列同排 → 组间比 y、组内比 x）。
+    let top = |label: &str| h.get_by_label(label).rect().top();
+    let left = |label: &str| h.get_by_label(label).rect().left();
+    // 组间（上一组 y < 下一组 y）。
+    let rows: [(&str, &str); 6] = [
+        ("着色", "选择"),        // 着色区 → 组 1 首行
+        ("选择", "导入图片"),    // 组 1 行 0 → 行 1
+        ("导入图片", "文字"),    // 组 1 → 组 2
+        ("文字", "橡皮擦"),      // 组 2 行 0 → 行 1
+        ("橡皮擦", "基本图形"),  // 组 2 行 1 → 行 2
+        ("基本图形", "＋ 便签"), // 组 2 → 底部长钮（便签在导出上方）
+    ];
+    for (a, b) in rows {
+        assert!(
+            top(a) < top(b),
+            "面板顺序应 {a} 在 {b} 上方（{} vs {}）",
+            top(a),
+            top(b)
+        );
+    }
+    assert!(
+        top("白板导出 PNG") < top("橡皮擦只擦除画笔、文字、直线与基本图形；便签与图片不会被擦除。"),
+        "导出长钮应在 hint 上方"
+    );
+    // 组内两列（grid 1fr 1fr）：左列 x < 右列 x。
+    for (l, r) in [
+        ("选择", "导入卡牌"),
+        ("导入图片", "删除选中"),
+        ("文字", "画笔"),
+    ] {
+        assert!(
+            left(l) < left(r),
+            "组内两列应 {l} 在左、{r} 在右（{} vs {}）",
+            left(l),
+            left(r)
+        );
+    }
+
+    // 组间分隔线（pages.css .tool-group border-bottom = line-soft 灰）：
+    // 撤销钮底 +7 = 分隔线 y；组 2 为末组（:last-of-type）无底线。
+    let undo_r = h.get_by_label("↶ 撤销").rect();
+    let img = h.render().expect("渲染");
+    let px = img.get_pixel(100, (undo_r.bottom() + 7.0) as u32).0;
+    assert!(
+        pixel_near(px, [0xE6, 0xE6, 0xE6]),
+        "撤销组下应有 line-soft 分隔线，实测 {px:?}"
+    );
+    let del_r = h.get_by_label("删除选中").rect();
+    let px = img.get_pixel(100, (del_r.bottom() + 7.0) as u32).0;
+    assert!(
+        pixel_near(px, [0xE6, 0xE6, 0xE6]),
+        "组 1 下应有分隔线，实测 {px:?}"
+    );
+    let shape_r = h.get_by_label("基本图形").rect();
+    let px = img.get_pixel(100, (shape_r.bottom() + 7.0) as u32).0;
+    assert!(
+        pixel_near(px, [255, 255, 255]),
+        "组 2 是末组不应有分隔线，实测 {px:?}"
+    );
+
+    // 置灰联动：空栈撤销 / 前进置灰、空选删除选中置灰。
+    assert!(
+        h.get_by_label("↶ 撤销").accesskit_node().is_disabled(),
+        "空栈撤销应置灰"
+    );
+    assert!(
+        h.get_by_label("↷ 前进").accesskit_node().is_disabled(),
+        "空栈前进应置灰"
+    );
+    assert!(
+        h.get_by_label("删除选中").accesskit_node().is_disabled(),
+        "空选删除选中应置灰"
+    );
+}
+
+/// 撤销 / 前进钮真点击 = Ctrl+Z/Y 同一出口：加对象 → 撤销钮可点 → 点后对象消失 +
+/// 置灰回空栈态 → 前进钮可点 → 点后对象回来。
+#[test]
+fn t56r_undo_redo_buttons_drive_history() {
+    let mut h = board_harness("t56r-undo-redo");
+    h.run();
+    with_app_mut(&h, |a| {
+        a.board.add_object(rect((300.0, 200.0), (120.0, 80.0)))
+    });
+    h.run();
+    assert!(
+        !h.get_by_label("↶ 撤销").accesskit_node().is_disabled(),
+        "有撤销步后撤销钮应可点"
+    );
+
+    click_label(&mut h, "↶ 撤销");
+    let n = with_app(&h, |a| a.board.data.objects.len());
+    assert_eq!(n, 0, "撤销钮点击应真撤（= Ctrl+Z 出口）");
+    assert!(
+        h.get_by_label("↶ 撤销").accesskit_node().is_disabled(),
+        "撤光后撤销钮应回置灰"
+    );
+    assert!(
+        !h.get_by_label("↷ 前进").accesskit_node().is_disabled(),
+        "有重做步后前进钮应可点"
+    );
+
+    click_label(&mut h, "↷ 前进");
+    let n = with_app(&h, |a| a.board.data.objects.len());
+    assert_eq!(n, 1, "前进钮点击应真重做（= Ctrl+Y 出口）");
+}
+
+/// 删除选中钮：选中 2 便签（挂一条链接）→ 点 → 删光 + 级联删链接（Delete 同
+/// 路径）→ Ctrl+Z 找回。
+#[test]
+fn t56r_delete_selected_button_with_cascade_undo() {
+    let mut h = board_harness("t56r-delete-selected");
+    h.run();
+    with_app_mut(&h, |a| {
+        a.board.add_object(note("n_del_a", (300.0, 200.0)));
+        a.board.add_object(note("n_del_b", (700.0, 400.0)));
+        a.board
+            .add_object(kz_core::BoardObject::Link(kz_core::board::LinkObj {
+                from_note: "n_del_a".to_owned(),
+                to_note: "n_del_b".to_owned(),
+                bidirectional: false,
+            }));
+        a.board.selected = vec![0, 1];
+    });
+    h.run();
+    click_label(&mut h, "删除选中");
+
+    let n = with_app(&h, |a| a.board.data.objects.len());
+    assert_eq!(n, 0, "删除选中应删光便签并级联删链接");
+    let sel = with_app(&h, |a| a.board.selected.clone());
+    assert!(sel.is_empty(), "删除后选中应清空");
+
+    // Ctrl+Z 找回（删除 + 级联 = 一条撤销）。
+    h.key_press_modifiers(Modifiers::CTRL, egui::Key::Z);
+    h.run();
+    let n = with_app(&h, |a| a.board.data.objects.len());
+    assert_eq!(n, 3, "Ctrl+Z 应找回两便签 + 链接");
+}
+
+/// 对齐面板：选中 <2 不显示；≥2 显示六 mini 钮；点「左对齐」三对象 x 全等
+/// （参照 = 选中集整体包围盒）；一条撤销找得回；「顶对齐」y 全等。
+#[test]
+fn t56r_align_panel_geometric_actions() {
+    let mut h = board_harness("t56r-align");
+    h.run();
+    with_app_mut(&h, |a| {
+        for obj in three_rects() {
+            a.board.add_object(obj);
+        }
+    });
+    h.run();
+
+    // 单选：对齐面板不显示。
+    with_app_mut(&h, |a| a.board.selected = vec![0]);
+    h.run();
+    assert!(
+        h.query_by_label("左对齐").is_none(),
+        "单选时对齐面板不应显示"
+    );
+
+    // 全选：六钮出现；点「左对齐」→ 三个对象 x 全等（= 最左对象左缘 200）。
+    with_app_mut(&h, |a| a.board.selected = vec![0, 1, 2]);
+    h.run();
+    for label in [
+        "左对齐",
+        "水平居中",
+        "右对齐",
+        "顶对齐",
+        "垂直居中",
+        "底对齐",
+    ] {
+        assert_label(&mut h, label);
+    }
+    click_label(&mut h, "左对齐");
+    let xs = with_app(&h, |a| {
+        a.board
+            .data
+            .objects
+            .iter()
+            .map(|o| match o {
+                kz_core::BoardObject::Shape(s) => s.pos.x,
+                _ => unreachable!(),
+            })
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        xs.iter().all(|&x| (x - 200.0).abs() < 1e-3),
+        "左对齐后 x 应全等 200，实测 {xs:?}"
+    );
+
+    // 一条撤销找得回（对齐前原 x：200 / 820 / 1050）。
+    h.key_press_modifiers(Modifiers::CTRL, egui::Key::Z);
+    h.run();
+    let xs = with_app(&h, |a| {
+        a.board
+            .data
+            .objects
+            .iter()
+            .map(|o| match o {
+                kz_core::BoardObject::Shape(s) => s.pos.x,
+                _ => unreachable!(),
+            })
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(xs, vec![200.0, 820.0, 1050.0], "Ctrl+Z 应回到对齐前");
+
+    // 顶对齐 → y 全等（= 最高对象顶缘 150）。
+    with_app_mut(&h, |a| a.board.selected = vec![0, 1, 2]);
+    h.run();
+    click_label(&mut h, "顶对齐");
+    let ys = with_app(&h, |a| {
+        a.board
+            .data
+            .objects
+            .iter()
+            .map(|o| match o {
+                kz_core::BoardObject::Shape(s) => s.pos.y,
+                _ => unreachable!(),
+            })
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        ys.iter().all(|&y| (y - 150.0).abs() < 1e-3),
+        "顶对齐后 y 应全等 150，实测 {ys:?}"
+    );
+}
+
+/// 底部长钮区：「＋ 便签」开便签弹窗（W 键同入口）；「白板导出 PNG」与标签行
+/// 导出同流程（空板 = 同一 toast 口径）。
+#[test]
+fn t56r_long_buttons_note_and_export() {
+    let mut h = board_harness("t56r-long-buttons");
+    h.run();
+
+    // 白板导出 PNG（空板）：与标签行导出同出口 requested_export → 空板 toast。
+    click_label(&mut h, "白板导出 PNG");
+    let toast = with_app(&h, |a| a.toast.last_text().map(str::to_owned));
+    assert_eq!(
+        toast.as_deref(),
+        Some("白板为空，无法导出"),
+        "长钮导出应走标签行同流程（空板口径）"
+    );
+
+    // ＋ 便签：弹窗直接打开（W 键同入口）→ Esc 关。
+    click_label(&mut h, "＋ 便签");
+    assert!(
+        h.query_by_label("便签内容").is_some(),
+        "＋ 便签长钮应打开便签弹窗"
+    );
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(h.query_by_label("便签内容").is_none(), "Esc 应关闭便签弹窗");
+}
+
+/// 三栏几何：左栏 212 / 右栏 253 全高（顶 = 顶栏下缘 32、底 = 窗底 794）、标签行
+/// 贴顶、页头不存在（无「N 对象」计数文本）、画布矩形收窄、边框像素探针。
+#[test]
+fn t56r_three_column_geometry() {
+    let mut h = board_harness("t56r-geometry");
+    h.run();
+
+    let (panel, side, tab, canvas) = with_app(&h, |a| {
+        (
+            a.board.panel_rect,
+            a.board.side_rect,
+            a.board.tab_row_rect,
+            a.board.canvas_viewport,
+        )
+    });
+    // 根 ui 带 8px 页边距（全程既有一致行为）：页面区 = [8,1432]×[40,786]
+    //（顶栏展开 32 从 40 起被面板消费——顶栏下缘 = 40）。
+    // 左栏 = 工具面板 212 全高（顶 = 顶栏下缘、底 = 页底）。
+    assert_near("左栏宽", panel.width(), 212.0, 0.5);
+    assert_near("左栏左缘", panel.left(), 8.0, 0.5);
+    assert_near("左栏顶", panel.top(), 40.0, 0.5);
+    assert_near("左栏底", panel.bottom(), 786.0, 0.5);
+    // 右栏 = SIDE_FILTER_W 253 全高，顶 = 顶栏下缘、底 = 页底、右贴页缘。
+    assert_near("右栏宽", side.width(), kz_app::style::SIDE_FILTER_W, 0.5);
+    assert_near("右栏顶", side.top(), 40.0, 0.5);
+    assert_near("右栏底", side.bottom(), 786.0, 0.5);
+    assert_near("右栏右缘", side.right(), 1432.0, 0.5);
+    assert_near("右栏顶=左栏顶", side.top(), panel.top(), 0.5);
+    assert_near("右栏底=左栏底", side.bottom(), panel.bottom(), 0.5);
+    // 标签行贴顶（顶栏下缘起），横向 = 左栏右缘 → 右栏左缘。
+    assert_near("标签行顶", tab.top(), 40.0, 0.5);
+    assert_near("标签行左", tab.left(), 220.0, 0.5);
+    assert_near("标签行右", tab.right(), 1179.0, 0.5);
+    assert_near("标签行高", tab.height(), 32.0, 0.5);
+    // 画布 = 标签行下、左右栏之间（小 gap 8、底留白 16）。
+    assert_near("画布左", canvas.left(), 228.0, 0.5);
+    assert_near("画布右", canvas.right(), 1171.0, 0.5);
+    assert_near("画布顶", canvas.top(), 80.0, 0.5);
+    assert_near("画布底", canvas.bottom(), 770.0, 0.5);
+
+    // 页头已删：树上不应再有「N 对象」计数（页头残留哨兵）。
+    assert!(
+        !h.query_all_by_label_contains("对象").any(|_| true),
+        "页头删除后不应存在计数文本"
+    );
+
+    // 右栏左边框 = hair 色（探针：右栏左缘 x=1179 列）。
+    let img = h.render().expect("渲染");
+    let px = img.get_pixel(1179, 400).0;
+    assert!(
+        pixel_near(px, [214, 214, 214]),
+        "右栏左缘应为 hair 边框（黑 41α 合成白 ≈ 214），实测 {px:?}"
+    );
+    // 面板右缘 = 墨线（A.css .board-tools border-right ink；画在栏内末列 219）。
+    let px = img.get_pixel(219, 400).0;
+    assert!(pixel_near(px, [0, 0, 0]), "左栏右缘应为墨线，实测 {px:?}");
+}
+
+/// 功能区切换键：下拉开合（树上节点数变化 + 点当前项收起、无 toast）+ 占位
+/// toast（非当前项；表内暂无第二项可点——直驱占位路径）。
+#[test]
+fn t56r_feature_switch_dropdown() {
+    let mut h = board_harness("t56r-feature-switch");
+    h.run();
+
+    // 收起态：树上「测评白板」= 顶栏导航 + 左栏切换键 = 2 个。
+    let nav_and_switch = h.query_all_by_label("测评白板").count();
+    assert_eq!(nav_and_switch, 2, "收起态应只有导航 + 切换键两个节点");
+
+    // 点切换键（左栏顶部：面板 x 18–210、顶栏下 50–82）→ 下拉展开（+1 项）。
+    click_at(&mut h, Pos2::new(100.0, 66.0));
+    h.run();
+    let count = h.query_all_by_label("测评白板").count();
+    assert_eq!(count, 3, "下拉展开后应多出功能区项（当前仅测评白板一项）");
+
+    // 点当前项 = 收起（无 toast）。
+    click_at(&mut h, Pos2::new(100.0, 98.0));
+    h.run();
+    let count = h.query_all_by_label("测评白板").count();
+    assert_eq!(count, 2, "点当前项应收起下拉");
+    let toast = with_app(&h, |a| a.toast.last_text().map(str::to_owned));
+    assert_eq!(toast, None, "当前项不应弹占位 toast");
+
+    // 占位分支：非当前项 = toast「该功能区尚未开放」。
+    with_app_mut(&h, |a| a.board.select_feature(1));
+    h.run();
+    let toast = with_app(&h, |a| a.toast.last_text().map(str::to_owned));
+    assert_eq!(
+        toast.as_deref(),
+        Some("该功能区尚未开放"),
+        "非当前项应弹占位 toast"
+    );
+}
+
+/// 错误行迁移：op_error 出现 = 标签行正下方占行（画布下移 18），清空 = 不占位。
+#[test]
+fn t56r_error_line_below_tab_row() {
+    let mut h = board_harness("t56r-error-line");
+    h.run();
+    let top0 = with_app(&h, |a| a.board.canvas_viewport.top());
+
+    with_app_mut(&h, |a| {
+        a.board.op_error = Some("保存失败：测试注入".to_owned())
+    });
+    h.run();
+    let top1 = with_app(&h, |a| a.board.canvas_viewport.top());
+    assert_near("错误行应占行（画布下移）", top1 - top0, 18.0, 0.5);
+    assert!(
+        h.query_by_label("保存失败：测试注入").is_some(),
+        "错误信息应在无障碍树可见（不能静默）"
+    );
+    // 错误行位置 = 标签行正下方（标签行底 72 → 错误行 [72, 90]）。
+    let err_r = h.get_by_label("保存失败：测试注入").rect();
+    assert_near("错误行顶=标签行底", err_r.top(), 72.0, 0.5);
+
+    // 清空 → 不占位（画布回原位、文本消失）。
+    with_app_mut(&h, |a| a.board.op_error = None);
+    h.run();
+    let top2 = with_app(&h, |a| a.board.canvas_viewport.top());
+    assert_near("清空后画布应回原位", top2, top0, 0.5);
+    assert!(
+        h.query_by_label("保存失败：测试注入").is_none(),
+        "清空后错误行不应残留"
+    );
 }

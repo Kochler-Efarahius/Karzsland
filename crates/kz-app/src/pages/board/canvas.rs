@@ -223,8 +223,8 @@ impl Geometry {
     }
 
     /// 旋转外接的画布 AABB（橡皮命中口径 = 旧版 `getBoundingRect(true,true)`：
-    /// 含旋转的轴对齐包围盒，T58）。
-    fn aabb_canvas(&self) -> Rect {
+    /// 含旋转的轴对齐包围盒，T58）。pub(crate) = 框选相交结算（R1-③）同用。
+    pub(crate) fn aabb_canvas(&self) -> Rect {
         let cs = self.corners_canvas();
         let (mut min, mut max) = (cs[0], cs[0]);
         for c in &cs[1..] {

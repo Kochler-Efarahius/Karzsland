@@ -293,6 +293,180 @@ impl Default for ImageObj {
     }
 }
 
+/// 对齐模式（T56r 对齐面板六键 = 旧版 `alignPanel` 的 `data-align`：
+/// left / center / right / top / middle / bottom）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlignMode {
+    /// 左：各对象左缘对齐选中集包围盒左缘。
+    Left,
+    /// 中（横向）：各对象中心 x 对齐包围盒中心 x。
+    HCenter,
+    /// 右：各对象右缘对齐包围盒右缘。
+    Right,
+    /// 上：各对象顶缘对齐包围盒顶缘。
+    Top,
+    /// 中（纵向）：各对象中心 y 对齐包围盒中心 y。
+    VCenter,
+    /// 下：各对象底缘对齐包围盒底缘。
+    Bottom,
+}
+
+/// 对象的画布 AABB =（min 角，max 角），含旋转外接（旋转对象用其轴对齐包围盒，
+/// kz-app canvas.rs `Geometry::aabb_canvas` 同口径）；Link 无画布几何 = None。
+fn object_aabb(obj: &BoardObject) -> Option<(Pt, Pt)> {
+    let (pos, size, rot_deg) = match obj {
+        BoardObject::Card(o) => (o.pos, o.size, o.rotation),
+        BoardObject::Note(o) => (o.pos, o.size, o.rotation),
+        BoardObject::Shape(o) => (o.pos, o.size, o.rotation),
+        BoardObject::Image(o) => (o.pos, o.size, o.rotation),
+        BoardObject::Text(o) => (
+            o.pos,
+            Size {
+                w: o.width,
+                h: o.font_size * 1.4,
+            },
+            o.rotation,
+        ),
+        BoardObject::Line(o) => {
+            return Some((
+                Pt {
+                    x: o.p1.x.min(o.p2.x),
+                    y: o.p1.y.min(o.p2.y),
+                },
+                Pt {
+                    x: o.p1.x.max(o.p2.x),
+                    y: o.p1.y.max(o.p2.y),
+                },
+            ));
+        }
+        BoardObject::Draw(o) => {
+            let mut min = Pt {
+                x: f32::MAX,
+                y: f32::MAX,
+            };
+            let mut max = Pt {
+                x: f32::MIN,
+                y: f32::MIN,
+            };
+            for p in &o.points {
+                min.x = min.x.min(p.x);
+                min.y = min.y.min(p.y);
+                max.x = max.x.max(p.x);
+                max.y = max.y.max(p.y);
+            }
+            return Some((min, max));
+        }
+        BoardObject::Link(_) => return None,
+    };
+    let (s, c) = rot_deg.to_radians().sin_cos();
+    let cx = pos.x + size.w / 2.0;
+    let cy = pos.y + size.h / 2.0;
+    let (hw, hh) = (size.w / 2.0, size.h / 2.0);
+    // 四角（旋转绕中心，canvas.rs corners_canvas 同式）→ min/max。
+    let mut min = Pt {
+        x: f32::MAX,
+        y: f32::MAX,
+    };
+    let mut max = Pt {
+        x: f32::MIN,
+        y: f32::MIN,
+    };
+    for (lx, ly) in [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)] {
+        let x = cx + lx * c - ly * s;
+        let y = cy + lx * s + ly * c;
+        min.x = min.x.min(x);
+        min.y = min.y.min(y);
+        max.x = max.x.max(x);
+        max.y = max.y.max(y);
+    }
+    Some((min, max))
+}
+
+/// 平移一个对象（对齐 = 整体位移：pos 系对象移 pos，直线移两端，笔迹移点列；
+/// 旋转绕中心不变式下整体位移后几何关系不变）。
+fn translate_object(obj: &mut BoardObject, dx: f32, dy: f32) {
+    let shift = |p: &mut Pt| {
+        p.x += dx;
+        p.y += dy;
+    };
+    match obj {
+        BoardObject::Card(o) => shift(&mut o.pos),
+        BoardObject::Note(o) => shift(&mut o.pos),
+        BoardObject::Shape(o) => shift(&mut o.pos),
+        BoardObject::Image(o) => shift(&mut o.pos),
+        BoardObject::Text(o) => shift(&mut o.pos),
+        BoardObject::Line(o) => {
+            shift(&mut o.p1);
+            shift(&mut o.p2);
+        }
+        BoardObject::Draw(o) => {
+            for p in &mut o.points {
+                shift(p);
+            }
+        }
+        BoardObject::Link(_) => {}
+    }
+}
+
+/// 对齐选中集（T56r 对齐面板；旧版 align 面板同职责）：参照 = **选中集整体包围盒**
+/// （各选中对象 AABB 的并集）——左 = 各对象左缘对齐包围盒左缘、中 = 各对象中心 x
+/// 对齐包围盒中心 x、右同理；上 / 中 / 下为 y 向。返回**新对象数组**（不动传入）；
+/// 空选 / 单选（包围盒 = 自身 AABB，位移为零）/ 无几何对象（Link）原样。
+pub fn align_selection(
+    objects: &[BoardObject],
+    selected: &[usize],
+    mode: AlignMode,
+) -> Vec<BoardObject> {
+    let mut out = objects.to_vec();
+    // 选中集整体包围盒 = 各选中对象 AABB 的并集。
+    let mut bbox: Option<(Pt, Pt)> = None;
+    for &i in selected {
+        let Some(aabb) = objects.get(i).and_then(object_aabb) else {
+            continue;
+        };
+        bbox = Some(match bbox {
+            None => aabb,
+            Some((bmin, bmax)) => (
+                Pt {
+                    x: bmin.x.min(aabb.0.x),
+                    y: bmin.y.min(aabb.0.y),
+                },
+                Pt {
+                    x: bmax.x.max(aabb.1.x),
+                    y: bmax.y.max(aabb.1.y),
+                },
+            ),
+        });
+    }
+    let Some((bmin, bmax)) = bbox else {
+        return out;
+    };
+    let bcx = (bmin.x + bmax.x) / 2.0;
+    let bcy = (bmin.y + bmax.y) / 2.0;
+    for &i in selected {
+        let Some(obj) = out.get_mut(i) else {
+            continue;
+        };
+        let Some((amin, amax)) = object_aabb(obj) else {
+            continue;
+        };
+        let acx = (amin.x + amax.x) / 2.0;
+        let acy = (amin.y + amax.y) / 2.0;
+        let (dx, dy) = match mode {
+            AlignMode::Left => (bmin.x - amin.x, 0.0),
+            AlignMode::HCenter => (bcx - acx, 0.0),
+            AlignMode::Right => (bmax.x - amax.x, 0.0),
+            AlignMode::Top => (0.0, bmin.y - amin.y),
+            AlignMode::VCenter => (0.0, bcy - acy),
+            AlignMode::Bottom => (0.0, bmax.y - amax.y),
+        };
+        if dx != 0.0 || dy != 0.0 {
+            translate_object(obj, dx, dy);
+        }
+    }
+    out
+}
+
 /// 下一个默认标题「测评白板 N」：已有标题里同前缀最大 N + 1。旧版
 /// `create_board` 规则为「测评白板 %d」递增（板数 +1）；这里按 kz-core 默认名
 /// 惯例取最大号 +1——删板/改名后板数 +1 会重号，最大号 +1 不会。
@@ -420,5 +594,163 @@ mod tests {
         assert_eq!(next_default_title(&gap), "测评白板 4");
         let mixed = vec!["欧靶 01".to_owned(), "测评白板x".to_owned()];
         assert_eq!(next_default_title(&mixed), "测评白板 1");
+    }
+
+    // ===== align_selection（T56r 对齐面板）=====
+
+    fn rect_obj(x: f32, y: f32, w: f32, h: f32) -> BoardObject {
+        BoardObject::Shape(ShapeObj {
+            shape: ShapeKind::Rect,
+            pos: Pt { x, y },
+            size: Size { w, h },
+            ..ShapeObj::default()
+        })
+    }
+
+    fn shape_pos(obj: &BoardObject) -> (f32, f32, f32, f32) {
+        match obj {
+            BoardObject::Shape(s) => (s.pos.x, s.pos.y, s.size.w, s.size.h),
+            _ => panic!("应为图形对象"),
+        }
+    }
+
+    /// 三个不重叠矩形：A(0,0,100,50) B(300,200,80,40) C(600,500,60,30)。
+    fn align_scene() -> Vec<BoardObject> {
+        vec![
+            rect_obj(0.0, 0.0, 100.0, 50.0),
+            rect_obj(300.0, 200.0, 80.0, 40.0),
+            rect_obj(600.0, 500.0, 60.0, 30.0),
+        ]
+    }
+
+    /// 六模式几何断言（选中 [0,1,2]；参照 = 并集包围盒 (0,0)-(660,530)）。
+    #[test]
+    fn align_selection_six_modes() {
+        let sel = [0usize, 1, 2];
+
+        // 左：全部左缘 = 0；宽度不变、y 不动。
+        let scene = align_scene();
+        let out = align_selection(&scene, &sel, AlignMode::Left);
+        for (i, obj) in out.iter().enumerate() {
+            let (x, _y, w, _h) = shape_pos(obj);
+            assert_eq!(x, 0.0, "左对齐后 x 应全等");
+            assert_eq!(w, shape_pos(&scene[i]).2, "左对齐不应改宽");
+        }
+        let ys: Vec<f32> = out.iter().map(|o| shape_pos(o).1).collect();
+        assert_eq!(ys, vec![0.0, 200.0, 500.0], "左对齐不动 y");
+
+        // 右：全部右缘 = 660（x = 660 − w）。
+        let out = align_selection(&align_scene(), &sel, AlignMode::Right);
+        let xs: Vec<f32> = out
+            .iter()
+            .map(|o| shape_pos(o).0 + shape_pos(o).2)
+            .collect();
+        assert!(
+            xs.iter().all(|&x| (x - 660.0).abs() < 1e-4),
+            "右对齐后右缘应全等 660，实测 {xs:?}"
+        );
+
+        // 横中：全部中心 x = 330。
+        let out = align_selection(&align_scene(), &sel, AlignMode::HCenter);
+        let cxs: Vec<f32> = out
+            .iter()
+            .map(|o| shape_pos(o).0 + shape_pos(o).2 / 2.0)
+            .collect();
+        assert!(
+            cxs.iter().all(|&c| (c - 330.0).abs() < 1e-4),
+            "横中对齐后中心 x 应全等 330，实测 {cxs:?}"
+        );
+
+        // 上：全部顶缘 = 0，y 全等。
+        let out = align_selection(&align_scene(), &sel, AlignMode::Top);
+        let ys: Vec<f32> = out.iter().map(|o| shape_pos(o).1).collect();
+        assert!(ys.iter().all(|&y| y.abs() < 1e-4), "上对齐后 y 应全等 0");
+
+        // 下：全部底缘 = 530。
+        let out = align_selection(&align_scene(), &sel, AlignMode::Bottom);
+        let ys: Vec<f32> = out
+            .iter()
+            .map(|o| shape_pos(o).1 + shape_pos(o).3)
+            .collect();
+        assert!(
+            ys.iter().all(|&y| (y - 530.0).abs() < 1e-4),
+            "下对齐后底缘应全等 530，实测 {ys:?}"
+        );
+
+        // 纵中：全部中心 y = 265。
+        let out = align_selection(&align_scene(), &sel, AlignMode::VCenter);
+        let cys: Vec<f32> = out
+            .iter()
+            .map(|o| shape_pos(o).1 + shape_pos(o).3 / 2.0)
+            .collect();
+        assert!(
+            cys.iter().all(|&c| (c - 265.0).abs() < 1e-4),
+            "纵中对齐后中心 y 应全等 265，实测 {cys:?}"
+        );
+    }
+
+    /// 旋转对象用其 AABB（45° 旋转的正方形 AABB = 对角外接，参照盒含它）。
+    #[test]
+    fn align_selection_uses_rotated_aabb() {
+        let mut objs = align_scene();
+        if let BoardObject::Shape(s) = &mut objs[2] {
+            s.rotation = 45.0; // 60×30 @45° → AABB ≈ 63.6×63.6
+        }
+        let out = align_selection(&objs, &[0, 2], AlignMode::Left);
+        // 对象 2 左缘（旋转 AABB 左缘）应贴 0：pos.x = 0 − (aabb_w/2 − w/2 − …)
+        // 直接验：旋转 AABB 左缘 = 0。
+        let (amin, amax) = object_aabb(&out[2]).expect("旋转对象应有 AABB");
+        assert!(
+            (amin.x - 0.0).abs() < 1e-3,
+            "旋转对象左缘应对齐 0，实测 {}",
+            amin.x
+        );
+        assert!((amax.x - amin.x - 63.64).abs() < 0.1, "AABB 宽 ≈ 63.64");
+    }
+
+    /// 空选 / 单选 / 越界下标 = 原样；直线 / 笔迹平移端点与点列。
+    #[test]
+    fn align_selection_edges_and_line_draw() {
+        // 空选。
+        let scene = align_scene();
+        assert_eq!(align_selection(&scene, &[], AlignMode::Left), scene);
+        // 单选：包围盒 = 自身 AABB，位移为零。
+        let out = align_selection(&scene, &[1], AlignMode::Left);
+        assert_eq!(out, scene, "单选左对齐应无位移");
+        // 越界下标安全跳过。
+        let out = align_selection(&scene, &[0, 99], AlignMode::Left);
+        assert_eq!(shape_pos(&out[0]), shape_pos(&scene[0]));
+
+        // 直线（AABB 左缘 100）+ 笔迹（左缘 150）：并集左缘 = 100 →
+        // 左对齐 = 直线不动、笔迹整体移 −50。
+        let objs = vec![
+            BoardObject::Line(LineObj {
+                p1: Pt { x: 100.0, y: 0.0 },
+                p2: Pt { x: 200.0, y: 50.0 },
+                ..LineObj::default()
+            }),
+            BoardObject::Draw(DrawObj {
+                points: vec![Pt { x: 150.0, y: 0.0 }, Pt { x: 250.0, y: 30.0 }],
+                ..DrawObj::default()
+            }),
+        ];
+        let out = align_selection(&objs, &[0, 1], AlignMode::Left);
+        match &out[0] {
+            BoardObject::Line(l) => {
+                assert!((l.p1.x - 100.0).abs() < 1e-4 && (l.p2.x - 200.0).abs() < 1e-4);
+            }
+            _ => panic!("应为直线"),
+        }
+        match &out[1] {
+            BoardObject::Draw(d) => {
+                assert!(
+                    (d.points[0].x - 100.0).abs() < 1e-4 && (d.points[1].x - 200.0).abs() < 1e-4
+                );
+            }
+            _ => panic!("应为笔迹"),
+        }
+        // Link（无几何）不参与：全 Link 选中 = 包围盒 None → 原样。
+        let links = vec![BoardObject::Link(LinkObj::default())];
+        assert_eq!(align_selection(&links, &[0], AlignMode::Left), links);
     }
 }

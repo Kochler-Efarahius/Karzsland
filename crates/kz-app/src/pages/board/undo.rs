@@ -53,6 +53,15 @@ impl History {
         self.undo.clear();
         self.redo.clear();
     }
+
+    /// 只读栈态（T56r 面板撤销 / 前进钮置灰联动：空栈 = 置灰）。
+    pub(crate) fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub(crate) fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
 }
 
 #[cfg(test)]

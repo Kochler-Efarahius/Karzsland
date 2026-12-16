@@ -104,7 +104,7 @@ impl BoardPage {
         let cy = row.center().y;
 
         // ── 左：板标签（选中加粗 + 底线）。
-        let mut x = row.left() + super::CANVAS_MARGIN_X;
+        let mut x = row.left() + super::CANVAS_GAP;
         let tabs = self.tabs.clone();
         for b in &tabs {
             let selected = Some(&b.id) == self.loaded_id.as_ref();
@@ -168,7 +168,7 @@ impl BoardPage {
             RowItem::LinkView(self.link_view),
             RowItem::Export,
         ];
-        let mut rx = row.right() - super::CANVAS_MARGIN_X;
+        let mut rx = row.right() - super::CANVAS_GAP;
         for item in items.iter().rev() {
             let label = item.label();
             let w = text::text_w(ui, &label, &font)
