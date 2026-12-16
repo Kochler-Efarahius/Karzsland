@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotOptions};
 use kz_app::app::{build_app_ctx, load_official, App};
 use kz_app::pages::Page;
@@ -215,12 +215,13 @@ fn analysis_params_panel() {
 }
 
 /// KPI 概览 28 条结构断言（A8）：逐行按无障碍名定位，缺一行即 panic。
+/// T69 起标签带计算值（`KPI {记号} {名称} {数值}`），前缀匹配定位行。
 #[test]
 fn analysis_kpi_rows_28() {
     let mut h = analysis_harness(deck_sample());
     h.run();
     for (name, sym) in kz_app::pages::analysis::KPI_ROWS {
-        h.get_by_label(&format!("KPI {sym} {name}"));
+        h.get_by_label_contains(&format!("KPI {sym} {name} "));
     }
 }
 
@@ -365,4 +366,172 @@ fn analysis_assembles_compute_params() {
 fn num_field_fmt2() {
     assert_eq!(kz_app::widgets::num_field::fmt2(0.9), "0.90");
     assert_eq!(kz_app::widgets::num_field::fmt2(0.12345), "0.12");
+}
+
+// ===== T69 · 十二张图表 =====
+
+/// 图表用富卡组（deck_sample 单目标 y=12 c=1 → Z_D=1 全程退化平线）。
+/// 6×「7Z」+ 6×「8Z」+ 20×「9A」（非目标充数）：M = 32 + 总部 1 = 33
+/// （totalWithHq），目标 = 阅兵(y=6, c=1) / 步兵第 95 团(y=6, c=1)，
+/// Y = 12 ≤ M，T_c = 28，Z_D = 25 → S_t 渐升曲线（各图形态可辨）。
+fn deck_charts_sample() -> Vec<kz_core::Deck> {
+    let mut d = kz_core::Deck {
+        id: "c0".into(),
+        name: "图表卡组".into(),
+        mode: kz_core::MODE_OFFICIAL.into(),
+        main_nation: kz_core::Nation::SovietUnion,
+        ally_nation: kz_core::Nation::UnitedStates,
+        hq_name: None,
+        cards: Default::default(),
+        cover_card_id: None,
+        highlighted: false,
+        main_cap: None,
+        ally_cap: None,
+        ally_gold_allowed: None,
+        created_at: "2026-12-16T00:00:00Z".into(),
+        updated_at: "2026-12-16T00:00:00Z".into(),
+    };
+    d.add_card("7Z", 6);
+    d.add_card("8Z", 6);
+    d.add_card("9A", 20);
+    vec![d]
+}
+
+/// T69 十二张稳态快照（A10/A11）：每卡标题 + F 徽标 + 副标题读数 + 右上「＋」，
+/// 回合轴图带 t* 竖虚线 + 交点圆点 + 读数；检索 / 路线未启用 = 占位读数。
+/// 稳态口径：h.run() 推帧到动画结束（默认 step_dt 0.25s ≥ M-16 180ms）。
+#[test]
+fn analysis_charts_grid_snapshot() {
+    let mut h = analysis_harness(deck_charts_sample());
+    h.run();
+    with_app(&h, |a| {
+        assert_eq!(a.analysis.cur.tstar, 4, "首算回显 t* = 缺省 4");
+        assert!(a.analysis.cur.ok, "有效卡组应出图");
+        assert_eq!(
+            a.analysis.cur.s.len(),
+            25,
+            "Z_D = 25（M=33 双目标 + 充数牌）"
+        );
+    });
+    // 12 个「＋」钮（每卡一个）。
+    assert_eq!(
+        h.get_all_by_label_contains("放大 ").count(),
+        12,
+        "十二张各一个放大钮"
+    );
+    h.snapshot_options("analysis_charts", &opts());
+}
+
+/// 产品 77：改 t* → 竖线和读数随之移动（签名 diff 重算 + M-16 稳态落新值）。
+/// 快照与 analysis_charts（t*=4）对比即竖线 / 交点 / 读数位移的证据。
+#[test]
+fn analysis_charts_tstar_moves() {
+    let mut h = analysis_harness(deck_charts_sample());
+    h.run();
+    with_app_mut(&h, |a| a.analysis.params.tstar = 6);
+    h.run();
+    with_app(&h, |a| {
+        assert_eq!(a.analysis.params.tstar, 6);
+        let out = a
+            .analysis
+            .result
+            .as_ref()
+            .expect("签名变化后应已重算")
+            .as_ref()
+            .expect("有效卡组应 Ok");
+        assert_eq!(out.params.tstar, 6, "compute 回显 t* = 6");
+        assert_eq!(a.analysis.cur.tstar, 6);
+    });
+    h.snapshot_options("analysis_charts_t6", &opts());
+}
+
+/// 产品 78：点「＋」铺满图表面板（放大态可改 t*、切先后手）；「−」复原。
+#[test]
+fn analysis_zoom_full_and_restore() {
+    let mut h = analysis_harness(deck_charts_sample());
+    h.run();
+    h.get_by_label("放大 S_t · 累计达标概率").click();
+    h.run();
+    with_app(&h, |a| {
+        assert_eq!(a.analysis.zoom, Some(0), "点＋应进入放大态")
+    });
+    h.snapshot_options("analysis_zoom", &opts());
+    // 放大态切先后手 → 同一参数字段 → 实时重算（主口径回显后手）。
+    h.get_by_label("放大 先后手 后手").click();
+    h.run();
+    with_app(&h, |a| {
+        assert_eq!(a.analysis.params.primary, kz_core::HandSide::Second);
+        let out = a
+            .analysis
+            .result
+            .as_ref()
+            .expect("已算")
+            .as_ref()
+            .expect("ok");
+        assert_eq!(out.params.primary, kz_core::HandSide::Second);
+    });
+    // 放大态改 t*（状态直驱同通道）→ 重算。
+    with_app_mut(&h, |a| a.analysis.params.tstar = 5);
+    h.run();
+    with_app(&h, |a| {
+        assert_eq!(a.analysis.cur.tstar, 5, "放大态改 t* 实时重算")
+    });
+    // 「−」复原回两列网格。
+    h.get_by_label("复原 S_t · 累计达标概率").click();
+    h.run();
+    with_app(&h, |a| assert_eq!(a.analysis.zoom, None, "点−应复原"));
+}
+
+/// F35 / F36 启用（读数 / 图型切换通道）：检索对比与多路线并集由占位出图。
+#[test]
+fn analysis_retrieval_routes_enable() {
+    let mut h = analysis_harness(deck_charts_sample());
+    h.run();
+    with_app(&h, |a| {
+        assert!(a.analysis.cur.retrieval.is_none(), "未启用检索 = 占位");
+        assert!(a.analysis.cur.union.is_none(), "未启用多路线 = 占位");
+    });
+    with_app_mut(&h, |a| {
+        a.analysis.params.retrieval_enabled = true;
+        a.analysis.params.routes_enabled = true;
+    });
+    h.run();
+    with_app(&h, |a| {
+        assert!(
+            a.analysis.cur.retrieval.is_some(),
+            "启用检索 → 基线 + 检索两条序列"
+        );
+        assert!(a.analysis.cur.union.is_some(), "启用多路线 → 容斥并集序列");
+    });
+    // 检索对比读数从「未启用」换成实值（t_s = 3 …）。
+    h.get_by_label_contains("t_s = 3");
+}
+
+/// KPI 28 条数值（T69 接 compute）：核心行带实值读数（不再是占位 —）。
+#[test]
+fn analysis_kpi_values_filled() {
+    let mut h = analysis_harness(deck_charts_sample());
+    h.run();
+    for (name, sym) in [
+        ("关键回合达标率", "S_t*"),
+        ("期望完成回合", "E[D]"),
+        ("目标占比", "Y/M"),
+    ] {
+        let label = h
+            .get_by_label_contains(&format!("KPI {sym} {name} "))
+            .accesskit_node()
+            .value()
+            .unwrap_or_default();
+        assert!(
+            !label.trim_end().ends_with('—'),
+            "{sym} {name} 应为计算值：{label}"
+        );
+    }
+    // S_t* 读数带百分号（deck_charts_sample 下恒有值）。
+    let label = h
+        .get_by_label_contains("KPI S_t* 关键回合达标率")
+        .accesskit_node()
+        .value()
+        .unwrap_or_default();
+    assert!(label.contains('%'), "S_t* 应为百分数：{label}");
 }

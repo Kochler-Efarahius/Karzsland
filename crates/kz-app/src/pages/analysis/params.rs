@@ -1,40 +1,34 @@
-//! 数据分析页（T67 三栏骨架 + T68 参数面板）——样机 10 的复刻：
-//! 左栏卡组列表（270px）｜中栏参数面板（380px）｜右栏图表两列网格。
+//! 数据分析页 · 中栏参数面板（T68 填充）+ 左栏卡组列表（T67）。
 //! 全部尺寸/配色取样机交互源 redesign/src（坑 #30 禁 PNG 目测）：
-//! - 列宽 = A.css `.tool.aw{grid-template-columns:270px 380px minmax(0,1fr)}`；
-//! - 左栏 = `.aw-l`（内距 20/20/24/--m=32，行 `.ar` 高 34 间距 2、选中黑底、
-//!   底部「选择其他卡组」黑底长钮 `.aw-b`）；对照 A1/A2；
 //! - 中栏 = `.aw-m`（内距 20/24/24）+ `.kz-ag` 分节（节距 28、题行编号+标题），
-//!   分节可折叠（产品 3.8「分节可折叠」）；T68 填五节内容（A3–A8）：
+//!   分节可折叠（产品 3.8「分节可折叠」）；五节内容（A3–A8）：
 //!   引导行 `.kz-guide`（「怎么调参数 · 展开」）、节 1 模型输入（grid2 两列）、
 //!   节 2 起手与调度（先手/后手 `.kz-seg` + 参数字段 + 调度策略三选一）、
 //!   节 3 目标牌（`.kz-trow` 缩略图 30 高 + 名称·兵种 + y / c 小输入 + ×，行高
 //!   44、hair 底线，题行右上角「N 种」角标）、节 4 检索与路线、节 5 KPI 概览
-//!   （`.kz-klist` 28 条单列，dt dim 左、数值右对齐、min-height 28 hair 底线）。
+//!   （`.kz-klist` 28 条单列，dt dim 左、数值右对齐、min-height 28 hair 底线；
+//!   数值 = [`super::AnalysisPage::kpi_value`]，T69 起 compute 实值）。
 //!   节内字段记号以 `卡牌的概率与期望/计算公式/变量说明.md` 为准（样机字段名
 //!   是占位假名，出入见 T68 验收文档偏差清单）；
-//! - 右栏 = `.aw-r`（内距 20/24/24/--m=32）+ `.kz-kpis` 两列网格 gap 24 +
-//!   `.kz-kpi` 上边框黑线；图表本轮占位方块（T69 填 A9–A11 自绘图）；
-//! - 空态（产品 82）：无卡组时整区显示「从卡组库导入」入口，点击跳卡组库。
+//! - 左栏 = `.aw-l`（内距 20/20/24/--m=32，行 `.ar` 高 34 间距 2、选中黑底、
+//!   底部「选择其他卡组」黑底长钮 `.aw-b`）；对照 A1/A2。
 //!
-//! 参数模型 = kz-core `ComputeParams`（T65）；本轮面板**内存装配**
+//! 参数模型 = kz-core `ComputeParams`（T65）；面板**内存装配**
 //! （[`AnalysisPage::to_compute_params`] / [`AnalysisPage::to_deck_spec`]），
-//! per-deck 落库随 T71。目标牌初始 = 选中卡组前两码（样机 2 行占位形态；
-//! 真实「点选目标牌」链路 T71，产品 75）。产品 79 的「带入」= 点目标牌行重读
-//! 卡组张数到 y；「重新计算」触发随 T70 后台计算接通。
+//! per-deck 落库随 T71。产品 79 的「带入」= 点目标牌行重读卡组张数到 y。
 //! 数值控件 = [`crate::widgets::num_field`]（滑杆 + 输入框 + ± 步进，两位小数、
-//! 越界夹取）。滚动复用 [`crate::widgets::browse::scroll_region`]（坑 #29），
-//! 零新增依赖。
+//! 越界夹取）。滚动复用 [`crate::widgets::browse::scroll_region`]（坑 #29）。
 
 use kz_core::{Deck, HandSide, OfficialData, Strategy};
 use kz_media::CardMedia;
 
-use crate::pages::Page;
 use crate::style;
 use crate::widgets::{browse, num_field};
 
+use super::AnalysisPage;
+
 /// 左栏宽（A.css `.tool.aw` 270px）。
-const AW_L_W: f32 = 270.0;
+pub(super) const AW_L_W: f32 = 270.0;
 /// 中栏宽（A.css `.tool.aw` 380px）。
 const AW_M_W: f32 = 380.0;
 /// 卡组行高（A.css `.ar` height:34px）。
@@ -49,20 +43,9 @@ const SECTION_GAP: f32 = 28.0;
 const SECTION_TITLE_H: f32 = 20.0;
 /// 分节题与内容的距（A.css `.kz-ag .kz-grid2` margin-top:12px）。
 const SECTION_BODY_GAP: f32 = 12.0;
-/// 图表网格间距（A.css `.kz-kpis` gap:24px）。
-const GRID_GAP: f32 = 24.0;
-/// 图表区高占位（A.css `.kz-kpi .kz-svg` height:128px；T69 自绘图同高）。
-const CHART_H: f32 = 128.0;
-/// 图表卡头区高占位（T69 填标题/编号/读数——`.kz-kpi` padding-top:10 + 一行题）。
-const CARD_HEAD_H: f32 = 10.0 + 18.0;
-/// 图表卡头与图区的距（A.css `.kz-kpi .kz-svg` margin-top:8px）。
-const CARD_BODY_GAP: f32 = 8.0;
-/// 右栏图表张数（产品 3.8「12 张，两列排布」；样机 10 可视 8 张为 KPI 子集，
-/// 张数以产品文档为准，T69 按引擎输出定稿）。
-const CHARTS: usize = 12;
 /// 中栏参数分节（A4–A8 五节题 = 样机 `F.anParams`）。
 const SECTIONS: [&str; 5] = ["模型输入", "起手与调度", "目标牌", "检索与路线", "KPI 概览"];
-const SECTION_N: usize = SECTIONS.len();
+pub(super) const SECTION_N: usize = SECTIONS.len();
 /// grid2 两列列距 / 行距（A.css `.kz-grid2{gap:10px 16px}`）。
 const GRID2_COL_GAP: f32 = 16.0;
 const GRID2_ROW_GAP: f32 = 10.0;
@@ -87,8 +70,8 @@ const ROUTE_GAP: f32 = 14.0;
 /// KPI 概览 28 条（任务卡「KPI 概览（28 条单列）」；行集 = 旧库
 /// analysis.js `kpiRows()` 基础五组平铺：核心 7 + 分布与分位 6 + 效率与成本 6 +
 /// 离散度 2 + 边际与对比 7；检索 / 路线两组为启用后的附加项不计）。
-/// (名称, 记号) 记号以变量说明.md 为准；数值随 T70 接入计算，本轮占位 —。
-/// pub 供结构断言测试（tests/analysis_page.rs）逐行核对。
+/// (名称, 记号) 记号以变量说明.md 为准；数值 = [`super::AnalysisPage::kpi_value`]
+/// 按 compute 输出填充（T69）。pub 供结构断言测试（tests/analysis_page.rs）逐行核对。
 pub const KPI_ROWS: [(&str, &str); 28] = [
     // 核心
     ("关键回合达标率", "S_t*"),
@@ -218,120 +201,11 @@ pub struct PanelTarget {
     pub c: u32,
 }
 
-/// 数据分析页状态：选中 / 折叠 / 参数均为页级内存态（参数落库随 T71）。
-pub struct AnalysisPage {
-    /// 左栏选中卡组 id。None = 进页自动选首套（样机首行 `on`）；
-    /// 指向已删卡组时同样兜底回首套。T71 起由入口带卡组置位。
-    pub selected: Option<String>,
-    /// 中栏五节折叠态（true = 展开；默认全开 = 样机形态）。
-    pub open: [bool; SECTION_N],
-    /// 页内跳转请求：空态「从卡组库导入」/ 左栏「选择其他卡组」→ 卡组库
-    /// （任务卡指定：按钮在即可，点击先接跳卡组库；真实带卡组链路 T71）。
-    pub requested_page: Option<Page>,
-    /// A3 引导行展开态（样机「怎么调参数 · 展开」，默认收起）。
-    pub guide_open: bool,
-    /// 面板参数（内存态）。
-    pub params: PanelParams,
-    /// 目标牌行（节 3）。
-    pub targets: Vec<PanelTarget>,
-    /// 主口径目标下标（产品 79「点目标牌 → y 和 c 带入该卡」的选中位）。
-    pub active_target: Option<usize>,
-    /// 路线数（1–6；routes 形状随之同步）。
-    pub routes_n: u32,
-    /// 已按哪套卡组播种（切换卡组时重播）。
-    seeded_for: Option<String>,
-    /// 左栏列表滚动偏移（[`browse::scroll_region`] 自绘滚动）。
-    list_scroll: f32,
-    /// 中栏参数滚动偏移（pub 只读给测试；写入走滚轮）。
-    pub params_scroll: f32,
-    /// 右栏图表滚动偏移。
-    charts_scroll: f32,
-}
-
-impl Default for AnalysisPage {
-    fn default() -> Self {
-        Self {
-            selected: None,
-            open: [true; SECTION_N],
-            requested_page: None,
-            guide_open: false,
-            params: PanelParams::default(),
-            targets: Vec::new(),
-            active_target: None,
-            routes_n: 1,
-            seeded_for: None,
-            list_scroll: 0.0,
-            params_scroll: 0.0,
-            charts_scroll: 0.0,
-        }
-    }
-}
-
 impl AnalysisPage {
-    pub fn show(
-        &mut self,
-        ui: &mut egui::Ui,
-        decks: &[Deck],
-        data: &OfficialData,
-        media: &mut CardMedia,
-    ) {
-        // 空态（产品 82）：整区「从卡组库导入」入口，三栏骨架不出。
-        if decks.is_empty() {
-            self.show_empty(ui);
-            return;
-        }
-        // 选中兜底：无选中 / 指向不在列表的卡组（被删）→ 首套（样机首行选中语义）。
-        let first = decks[0].id.clone();
-        let valid = self
-            .selected
-            .as_deref()
-            .is_some_and(|id| decks.iter().any(|d| d.id == id));
-        if !valid {
-            self.selected = Some(first);
-        }
-        // 参数播种：选中卡组变化（含首帧）→ 参数缺省 + 目标牌 = 前两码。
-        self.ensure_seeded(decks, data);
-
-        self.deck_list_panel(ui, decks);
-        let deck = decks
-            .iter()
-            .find(|d| self.selected.as_deref() == Some(d.id.as_str()));
-        self.params_panel(ui, deck, media);
-        self.charts_panel(ui);
-    }
-
-    /// 空态（产品 82）：三栏区域整体显示「从卡组库导入」入口。
-    /// 文案口径对齐卡组库空态（「还没有卡组」+ 中性说明 + 黑色主按钮）。
-    fn show_empty(&mut self, ui: &mut egui::Ui) {
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.add_space(160.0);
-                ui.label(egui::RichText::new("还没有卡组").font(style::label_strong()));
-                ui.add_space(8.0);
-                ui.label(
-                    egui::RichText::new("先导入或新建一套卡组，再来分析。")
-                        .font(style::label())
-                        .color(style::DIM),
-                );
-                ui.add_space(24.0);
-                let btn = egui::Button::new(
-                    egui::RichText::new("从卡组库导入")
-                        .font(style::label_strong())
-                        .color(style::ON_INK),
-                )
-                .fill(style::INK)
-                .corner_radius(0.0);
-                if ui.add_sized([120.0, BTN_H], btn).clicked() {
-                    self.requested_page = Some(Page::Decks);
-                }
-            });
-        });
-    }
-
     /// 参数播种（内存态）：换选中卡组 → 参数缺省 + 目标牌 = 卡表前两码
     /// （BTreeMap 升序；样机 2 行形态。真实「点选目标牌」链路 T71，产品 75）。
     /// y = 卡组内张数（产品 79「y 自动带出」），c 缺省 1。
-    fn ensure_seeded(&mut self, decks: &[Deck], data: &OfficialData) {
+    pub(super) fn ensure_seeded(&mut self, decks: &[Deck], data: &OfficialData) {
         let sel = self.selected.clone();
         if self.seeded_for.as_deref() == sel.as_deref() {
             return;
@@ -433,7 +307,7 @@ impl AnalysisPage {
     }
 
     /// 左栏（A1/A2）：卡组列表 + 底部「选择其他卡组」黑底长钮。
-    fn deck_list_panel(&mut self, ui: &mut egui::Ui, decks: &[Deck]) {
+    pub(super) fn deck_list_panel(&mut self, ui: &mut egui::Ui, decks: &[Deck]) {
         egui::Panel::left("kz_analysis_decks")
             .exact_size(AW_L_W)
             .resizable(false)
@@ -484,14 +358,19 @@ impl AnalysisPage {
                         // A2「黑底长按钮」：通栏宽。
                         if ui.add_sized([ui.available_width(), BTN_H], btn).clicked() {
                             // 点击先接「跳卡组库」（选其他卡组在库里选；T71 换真实链路）。
-                            self.requested_page = Some(Page::Decks);
+                            self.requested_page = Some(crate::pages::Page::Decks);
                         }
                     });
             });
     }
 
     /// 中栏（A3–A8，T68 填内容）：引导行 + 五节（题行可折叠 + 节内字段）。
-    fn params_panel(&mut self, ui: &mut egui::Ui, deck: Option<&Deck>, media: &mut CardMedia) {
+    pub(super) fn params_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        deck: Option<&Deck>,
+        media: &mut CardMedia,
+    ) {
         egui::Panel::left("kz_analysis_params")
             .exact_size(AW_M_W)
             .resizable(false)
@@ -703,7 +582,8 @@ impl AnalysisPage {
     }
 
     /// 节 3 目标牌（A6）：每行 缩略图 + 名称·兵种 + y / c 小输入 + ×。
-    /// 点行 = 产品 79「带入」：y 重读卡组张数 + 置主口径目标（重算随 T70）。
+    /// 点行 = 产品 79「带入」：y 重读卡组张数 + 置主口径目标（重算 = 页级
+    /// 参数签名 diff → 自动触发，见 mod.rs `sync_compute`）。
     fn section_targets(&mut self, ui: &mut egui::Ui, deck: Option<&Deck>, media: &mut CardMedia) {
         if self.targets.is_empty() {
             ui.label(
@@ -727,7 +607,7 @@ impl AnalysisPage {
             }
             if row.clicked_row {
                 // 产品 79：点另一张目标牌 → y 和 c 带入该卡（y = 卡组内张数，
-                // c 保留该卡已填阈值；主口径目标切到该行；重新计算随 T70）。
+                // c 保留该卡已填阈值；主口径目标切到该行；重算自动）。
                 self.active_target = Some(i);
                 if let Some(d) = deck {
                     let y = u32::from(d.card_count(&self.targets[i].code)).clamp(1, 40);
@@ -835,11 +715,13 @@ impl AnalysisPage {
     }
 
     /// 节 5 KPI 概览（A8）：28 条单列（dt 记号+名称 dim 左，数值右对齐 ink，
-    /// min-height 28、hair 底线）。数值随 T70 接入计算，本轮占位 —。
+    /// min-height 28、hair 底线）。数值 = [`super::AnalysisPage::kpi_value`]
+    /// （T69 接 compute；无结果时 —）。
     fn section_kpis(&mut self, ui: &mut egui::Ui) {
         ui.add_space(8.0); // `.kz-klist{margin-top:8px}`（题下 12 已含）
         let w = ui.available_width();
-        for (name, sym) in KPI_ROWS {
+        for (i, (name, sym)) in KPI_ROWS.iter().enumerate() {
+            let value = self.kpi_value(i).unwrap_or_else(|| "—".to_owned());
             let (rect, resp) =
                 ui.allocate_exact_size(egui::Vec2::new(w, KPI_ROW_H), egui::Sense::hover());
             let p = ui.painter();
@@ -855,7 +737,7 @@ impl AnalysisPage {
             p.text(
                 egui::pos2(rect.right(), cy),
                 egui::Align2::RIGHT_CENTER,
-                "—",
+                &value,
                 style::label_strong(),
                 style::INK,
             );
@@ -869,63 +751,13 @@ impl AnalysisPage {
                 egui::Stroke::new(1.0, style::HAIR),
             );
             resp.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, format!("KPI {dt}"))
+                egui::WidgetInfo::labeled(
+                    egui::accesskit::Role::Label,
+                    true,
+                    format!("KPI {dt} {value}"),
+                )
             });
         }
-    }
-
-    /// 右栏（A11 结构）：图表两列网格，本轮占位方块（T69 换自绘图 A9/A10）。
-    fn charts_panel(&mut self, ui: &mut egui::Ui) {
-        egui::CentralPanel::default().show(ui, |ui| {
-            // `.aw-r` padding:20px var(--m) 24px 24px（右 32）。
-            egui::Frame::new()
-                .inner_margin(egui::Margin {
-                    left: 24,
-                    right: 32,
-                    top: 20,
-                    bottom: 24,
-                })
-                .show(ui, |ui| {
-                    let scroll = &mut self.charts_scroll;
-                    browse::scroll_region(
-                        ui,
-                        egui::Id::unique(("scroll", "analysis_charts")),
-                        scroll,
-                        false,
-                        false,
-                        |ui| {
-                            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-                            let card_w = (ui.available_width() - GRID_GAP) / 2.0;
-                            // 卡高 = 上边框 1 + 头区 28 + 题图距 8 + 图区 128。
-                            let card_h = 1.0 + CARD_HEAD_H + CARD_BODY_GAP + CHART_H;
-                            for r in 0..CHARTS.div_ceil(2) {
-                                // 一行两卡：allocate 在默认 top_down 布局里会竖排，
-                                // 行内必须显式左到右（decks.rs 网格同式）。
-                                ui.with_layout(
-                                    egui::Layout::left_to_right(egui::Align::TOP),
-                                    |ui| {
-                                        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-                                        for c in 0..2 {
-                                            if r * 2 + c >= CHARTS {
-                                                break;
-                                            }
-                                            if c == 1 {
-                                                ui.add_space(GRID_GAP);
-                                            }
-                                            let (rect, _) = ui.allocate_exact_size(
-                                                egui::Vec2::new(card_w, card_h),
-                                                egui::Sense::hover(),
-                                            );
-                                            chart_placeholder(ui, rect);
-                                        }
-                                    },
-                                );
-                                ui.add_space(GRID_GAP);
-                            }
-                        },
-                    );
-                });
-        });
     }
 }
 
@@ -1099,13 +931,11 @@ impl TargetRow {
         if x_resp.clicked() {
             self.remove = true;
         }
-        #[cfg(debug_assertions)]
-        if ui.input(|i| i.pointer.latest_pos().is_some_and(|p| xr.contains(p))) {}
     }
 }
 
 /// 左栏卡组行（A.css `.ar`）：高 34、行距 2、名称（左、单行省略）+ n / 40（右、灰）；
-/// 选中 = 黑底白字（计数 `.dimw`）。点选只切选中，不触发计算（计算随 T70/T71）。
+/// 选中 = 黑底白字（计数 `.dimw`）。点选只切选中（重算 = 页级签名 diff 自动触发）。
 fn deck_row(ui: &mut egui::Ui, selected: &mut Option<String>, row_w: f32, d: &Deck) {
     let sel = selected.as_deref() == Some(d.id.as_str());
     let (rect, resp) = ui.allocate_exact_size(egui::Vec2::new(row_w, ROW_H), egui::Sense::click());
@@ -1252,7 +1082,7 @@ fn guide_row(ui: &mut egui::Ui, open: &mut bool) {
 /// 分段选择（样机 `.kz-seg`：按钮 gap 8、高 26、左右衬 12；选中黑底白字）。
 /// 垂直对齐必须 TOP：本栏滚动内容 ui 高度无界（scroll_region），Center 取
 /// 可用高中点 = inf → NaN 污染其后全部控件坐标（kittest 点击即 NaN 指针）。
-fn seg(ui: &mut egui::Ui, prefix: &str, options: &[&str], sel: &mut usize) {
+pub(super) fn seg(ui: &mut egui::Ui, prefix: &str, options: &[&str], sel: &mut usize) {
     ui.with_layout(egui::Layout::left_to_right(egui::Align::TOP), |ui| {
         ui.spacing_mut().item_spacing = egui::Vec2::splat(8.0); // `.kz-seg{gap:8px}`
         for (i, opt) in options.iter().enumerate() {
@@ -1395,30 +1225,4 @@ fn ellipsize(s: &str, max_chars: usize) -> String {
         let cut: String = s.chars().take(max_chars.saturating_sub(1)).collect();
         format!("{cut}…")
     }
-}
-
-/// 图表占位卡（A.css `.kz-kpi` 结构位）：上边框黑线 + 头区留空（T69 填标题/编号/
-/// 读数）+ 图区灰底方块（T69 换自绘图）。
-fn chart_placeholder(ui: &mut egui::Ui, rect: egui::Rect) {
-    let p = ui.painter();
-    // 上边框线落在整物理像素行（y + 0.5 居中，1px 描边不跨两行稀释——坑 #47 口径）。
-    let line_y = rect.top() + 0.5;
-    p.line_segment(
-        [
-            egui::pos2(rect.left(), line_y),
-            egui::pos2(rect.right(), line_y),
-        ],
-        egui::Stroke::new(1.0, style::INK),
-    );
-    let block = egui::Rect::from_min_max(
-        egui::pos2(rect.left(), rect.top() + 1.0 + CARD_HEAD_H + CARD_BODY_GAP),
-        egui::pos2(rect.right(), rect.bottom()),
-    );
-    p.rect_filled(block, 0.0, style::SURFACE2);
-    p.rect_stroke(
-        block,
-        0.0,
-        egui::Stroke::new(1.0, style::HAIR),
-        egui::StrokeKind::Inside,
-    );
 }
