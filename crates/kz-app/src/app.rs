@@ -1372,9 +1372,11 @@ impl App {
                     self.export_board_png(ctx);
                 }
             } else if self.route.current == pages::Page::Analysis {
-                // T67 三栏骨架：页自管左栏选中与中栏折叠；空态「从卡组库导入」/
-                // 「选择其他卡组」上报跳卡组库（取走切页；带卡组进页链路随 T71）。
-                self.analysis.show(ui, &self.decks);
+                // T67 三栏骨架 + T68 参数面板：页自管左栏选中、中栏折叠与参数
+                // 内存态；空态「从卡组库导入」/「选择其他卡组」上报跳卡组库
+                // （取走切页；带卡组进页链路随 T71）。
+                self.analysis
+                    .show(ui, &self.decks, &self.data, &mut self.media);
                 if let Some(p) = self.analysis.requested_page.take() {
                     self.route.switch_to(p, ctx.time());
                 }

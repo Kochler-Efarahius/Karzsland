@@ -1,4 +1,5 @@
-//! T67 · 数据分析页三栏骨架测试（快照 + 直驱交互，坑 #21 纪律：不走模拟输入）。
+//! 数据分析页测试（T67 三栏骨架 + T68 参数面板；快照 + 直驱交互，坑 #21 纪律：
+//! 不走模拟输入）。
 //!
 //! 快照基线口径 = tests/snapshots/harness.rs 同款（1440×794、真数据、卡图空路径
 //! 灰底、UPDATE_SNAPSHOTS=1 重建黄金文件——决策 #105④）；黄金图落
@@ -68,6 +69,12 @@ fn goto_analysis(h: &Harness<'static, HeldApp>) {
 fn with_app<R>(h: &Harness<'static, HeldApp>, f: impl FnOnce(&App) -> R) -> R {
     let g = h.state().lock().unwrap();
     f(g.as_ref().expect("app"))
+}
+
+/// 可变状态直驱（T68：改卡组张数 / 参数后回放帧验证）。
+fn with_app_mut<R>(h: &Harness<'static, HeldApp>, f: impl FnOnce(&mut App) -> R) -> R {
+    let mut g = h.state().lock().unwrap();
+    f(g.as_mut().expect("app"))
 }
 
 /// 内存样例卡组（快照 harness `deck_sample` 精简版：3 套、张数各异）。
@@ -169,4 +176,193 @@ fn analysis_choose_other_deck_jumps_to_decks() {
     h.run();
     let route = with_app(&h, |a| a.route.current);
     assert_eq!(route, Page::Decks, "「选择其他卡组」应跳卡组库");
+}
+
+// ===== T68 · 参数面板 =====
+
+/// T68 参数面板快照（A3–A8 五节内容）：引导行 + 字段 + 目标牌行 + KPI 28 条。
+/// 同时锚播种缺省（d0 = 12×「7Z」→ 目标 1 行，M = 卡表 12 + 总部 1 = 13）。
+#[test]
+fn analysis_params_panel() {
+    let mut h = analysis_harness(deck_sample());
+    h.run();
+    with_app(&h, |a| {
+        let t = &a.analysis.targets;
+        assert_eq!(t.len(), 1, "d0 单码卡表应播 1 行目标");
+        assert_eq!(a.analysis.params.m, 13, "M 缺省 = totalWithHq");
+        assert_eq!(t[0].y, 12, "y 自动带出 = 卡组内张数");
+        assert_eq!(t[0].c, 1, "c 缺省 1");
+        assert_eq!(a.analysis.active_target, Some(0), "首目标为主口径位");
+        // 缺省参数（compute.rs 钳制缺省，样机 10 同值）。
+        let p = &a.analysis.params;
+        assert_eq!(p.x_s, 4);
+        assert_eq!(p.h_s, 5);
+        assert_eq!(p.k, 1);
+        assert_eq!(p.b, 0);
+        assert!((p.q - 0.9).abs() < 1e-9);
+        assert_eq!(p.tstar, 4);
+        assert_eq!(p.cursor, 1);
+        assert_eq!(p.t1, 2);
+        assert_eq!(p.t2, 5);
+        assert_eq!(p.strategy, kz_core::Strategy::New);
+        assert_eq!(p.primary, kz_core::HandSide::First);
+        assert!(!p.retrieval_enabled);
+        assert_eq!(p.ts, 3);
+        assert!(!p.routes_enabled);
+        assert_eq!(a.analysis.routes_n, 1);
+    });
+    h.snapshot_options("analysis_params", &opts());
+}
+
+/// KPI 概览 28 条结构断言（A8）：逐行按无障碍名定位，缺一行即 panic。
+#[test]
+fn analysis_kpi_rows_28() {
+    let mut h = analysis_harness(deck_sample());
+    h.run();
+    for (name, sym) in kz_app::pages::analysis::KPI_ROWS {
+        h.get_by_label(&format!("KPI {sym} {name}"));
+    }
+}
+
+/// 先手 / 后手切换（产品 3.8）：点 seg「后手」→ 主口径切后手，再点回先手。
+#[test]
+fn analysis_hand_side_switch() {
+    let mut h = analysis_harness(deck_sample());
+    h.run();
+    h.get_by_label("先后手 后手").click();
+    h.run();
+    with_app(&h, |a| {
+        assert_eq!(
+            a.analysis.params.primary,
+            kz_core::HandSide::Second,
+            "点 seg 后手应切主口径"
+        );
+    });
+    h.get_by_label("先后手 先手").click();
+    h.run();
+    with_app(&h, |a| {
+        assert_eq!(a.analysis.params.primary, kz_core::HandSide::First);
+    });
+}
+
+/// 数值控件（T68）：± 步进生效 + 越界夹取（q 钳 [0.01,0.99]、M 钳 [1,60]）。
+#[test]
+fn analysis_num_field_step_and_clamp() {
+    let mut h = analysis_harness(deck_sample());
+    h.run();
+    // q = 0.9，连点 + 12 次（0.9 + 0.12 > 0.99 → 夹上限）。
+    for _ in 0..12 {
+        h.get_by_label("数值 分位点（q） 加").click();
+        h.run();
+    }
+    with_app(&h, |a| {
+        assert!(
+            (a.analysis.params.q - 0.99).abs() < 1e-9,
+            "q 应夹取上限 0.99，实际 {}",
+            a.analysis.params.q
+        );
+    });
+    // 减 3 次 → 0.96（两位小数步进精确）。
+    for _ in 0..3 {
+        h.get_by_label("数值 分位点（q） 减").click();
+        h.run();
+    }
+    with_app(&h, |a| {
+        assert!((a.analysis.params.q - 0.96).abs() < 1e-9);
+    });
+    // M = 13，连点 + 50 次（13 + 50 = 63 > 60 → 夹上限）。
+    for _ in 0..50 {
+        h.get_by_label("数值 卡组总数（M） 加").click();
+        h.run();
+    }
+    with_app(&h, |a| {
+        assert_eq!(a.analysis.params.m, 60, "M 应夹取上限 60");
+    });
+}
+
+/// A3 引导行：点「怎么调参数 · 展开」→ 展开态（钮文转收起）。
+#[test]
+fn analysis_guide_toggle() {
+    let mut h = analysis_harness(deck_sample());
+    h.run();
+    h.get_by_label("怎么调参数 · 展开").click();
+    h.run();
+    with_app(&h, |a| assert!(a.analysis.guide_open, "引导应展开"));
+    h.get_by_label("怎么调参数 · 收起").click();
+    h.run();
+    with_app(&h, |a| assert!(!a.analysis.guide_open, "引导应收起"));
+}
+
+/// 产品 79「带入」：卡组张数变了 → 点目标牌行 → y 重读卡组张数 + 主口径切该行
+/// （重新计算触发随 T70 后台计算）。行在默认视口折叠线下，先滚中栏再点
+/// （clip 外的控件不参与命中测试）。
+#[test]
+fn analysis_target_click_brings_y() {
+    let mut h = analysis_harness(deck_sample());
+    h.run();
+    let name = with_app(&h, |a| a.analysis.targets[0].name.clone());
+    with_app_mut(&h, |a| {
+        a.decks[0].add_card("7Z", 3); // 12 → 15
+        a.analysis.params_scroll = 120.0;
+    });
+    h.run();
+    h.get_by_label(&format!("目标牌 {name}")).click();
+    h.run();
+    with_app(&h, |a| {
+        assert_eq!(a.analysis.active_target, Some(0));
+        assert_eq!(a.analysis.targets[0].y, 15, "点行应重读卡组张数（y 带入）");
+    });
+}
+
+/// 目标牌 × 移除：行清空 + 主口径位回收（节 3 转空态提示）。
+#[test]
+fn analysis_target_remove() {
+    let mut h = analysis_harness(deck_sample());
+    h.run();
+    let name = with_app(&h, |a| a.analysis.targets[0].name.clone());
+    with_app_mut(&h, |a| a.analysis.params_scroll = 120.0);
+    h.run();
+    let _ = &name;
+    // × 钮 bbox 与行内其他叠层核实：打印后仍走 node click。
+    h.get_by_label(&format!("移除目标 {name}")).click();
+    h.run();
+    with_app(&h, |a| {
+        assert!(a.analysis.targets.is_empty(), "× 应移除目标行");
+        assert_eq!(a.analysis.active_target, None, "主口径位应回收");
+    });
+}
+
+/// 内存装配（T70 直取）：to_compute_params / to_deck_spec 字段面与钳制缺省对齐；
+/// M 与卡组缺省一致时传 None（跟卡组），改过传 Some。
+#[test]
+fn analysis_assembles_compute_params() {
+    let mut h = analysis_harness(deck_sample());
+    h.run();
+    with_app_mut(&h, |a| {
+        let m_default = 13u32;
+        let p = a.analysis.to_compute_params(m_default);
+        assert_eq!(p.m, None, "M 未改 = 跟卡组");
+        assert_eq!(p.x_s, Some(4));
+        assert_eq!(p.q, Some(0.9));
+        assert_eq!(p.strategy, Some(kz_core::Strategy::New));
+        assert_eq!(p.primary, Some(kz_core::HandSide::First));
+        assert!(!p.retrieval_enabled);
+        assert_eq!(p.ts, Some(3));
+        assert!(p.routes.is_empty() || p.routes.iter().all(|r| r.len() == 1));
+        let spec = a.analysis.to_deck_spec(m_default);
+        assert_eq!(spec.m_default, 13);
+        assert_eq!(spec.targets[0].y, 12);
+        assert_eq!(spec.targets[0].raw_c, 1);
+        // M 改过 → Some。
+        a.analysis.params.m = 40;
+        let p2 = a.analysis.to_compute_params(m_default);
+        assert_eq!(p2.m, Some(40));
+    });
+}
+
+/// 两位小数格式口径（num_field::fmt2）。
+#[test]
+fn num_field_fmt2() {
+    assert_eq!(kz_app::widgets::num_field::fmt2(0.9), "0.90");
+    assert_eq!(kz_app::widgets::num_field::fmt2(0.12345), "0.12");
 }

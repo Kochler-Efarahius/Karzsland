@@ -1,25 +1,37 @@
-//! 数据分析页（T67 · 三栏骨架）——样机 10 的结构级复刻：
+//! 数据分析页（T67 三栏骨架 + T68 参数面板）——样机 10 的复刻：
 //! 左栏卡组列表（270px）｜中栏参数面板（380px）｜右栏图表两列网格。
 //! 全部尺寸/配色取样机交互源 redesign/src（坑 #30 禁 PNG 目测）：
 //! - 列宽 = A.css `.tool.aw{grid-template-columns:270px 380px minmax(0,1fr)}`；
 //! - 左栏 = `.aw-l`（内距 20/20/24/--m=32，行 `.ar` 高 34 间距 2、选中黑底、
 //!   底部「选择其他卡组」黑底长钮 `.aw-b`）；对照 A1/A2；
 //! - 中栏 = `.aw-m`（内距 20/24/24）+ `.kz-ag` 分节（节距 28、题行编号+标题），
-//!   分节可折叠（产品 3.8「分节可折叠」）；内容容器本轮留空（T68 填 A3–A8）；
+//!   分节可折叠（产品 3.8「分节可折叠」）；T68 填五节内容（A3–A8）：
+//!   引导行 `.kz-guide`（「怎么调参数 · 展开」）、节 1 模型输入（grid2 两列）、
+//!   节 2 起手与调度（先手/后手 `.kz-seg` + 参数字段 + 调度策略三选一）、
+//!   节 3 目标牌（`.kz-trow` 缩略图 30 高 + 名称·兵种 + y / c 小输入 + ×，行高
+//!   44、hair 底线，题行右上角「N 种」角标）、节 4 检索与路线、节 5 KPI 概览
+//!   （`.kz-klist` 28 条单列，dt dim 左、数值右对齐、min-height 28 hair 底线）。
+//!   节内字段记号以 `卡牌的概率与期望/计算公式/变量说明.md` 为准（样机字段名
+//!   是占位假名，出入见 T68 验收文档偏差清单）；
 //! - 右栏 = `.aw-r`（内距 20/24/24/--m=32）+ `.kz-kpis` 两列网格 gap 24 +
 //!   `.kz-kpi` 上边框黑线；图表本轮占位方块（T69 填 A9–A11 自绘图）；
 //! - 空态（产品 82）：无卡组时整区显示「从卡组库导入」入口，点击跳卡组库。
 //!
-//! 「带卡组进来」（产品 75，从卡组库操作面板点「数据分析」）随 T71；本轮左栏
-//! 选中 = 进页兜底选首套（样机首行 `on` 语义）+ 页内点选切换，不触发计算。
-//! 滚动复用 [`crate::widgets::browse::scroll_region`]（坑 #29：Panel 内 egui
-//! ScrollArea 滚轮失效的自绘件），零新增依赖。
+//! 参数模型 = kz-core `ComputeParams`（T65）；本轮面板**内存装配**
+//! （[`AnalysisPage::to_compute_params`] / [`AnalysisPage::to_deck_spec`]），
+//! per-deck 落库随 T71。目标牌初始 = 选中卡组前两码（样机 2 行占位形态；
+//! 真实「点选目标牌」链路 T71，产品 75）。产品 79 的「带入」= 点目标牌行重读
+//! 卡组张数到 y；「重新计算」触发随 T70 后台计算接通。
+//! 数值控件 = [`crate::widgets::num_field`]（滑杆 + 输入框 + ± 步进，两位小数、
+//! 越界夹取）。滚动复用 [`crate::widgets::browse::scroll_region`]（坑 #29），
+//! 零新增依赖。
 
-use kz_core::Deck;
+use kz_core::{Deck, HandSide, OfficialData, Strategy};
+use kz_media::CardMedia;
 
 use crate::pages::Page;
 use crate::style;
-use crate::widgets::browse;
+use crate::widgets::{browse, num_field};
 
 /// 左栏宽（A.css `.tool.aw` 270px）。
 const AW_L_W: f32 = 270.0;
@@ -48,11 +60,165 @@ const CARD_BODY_GAP: f32 = 8.0;
 /// 右栏图表张数（产品 3.8「12 张，两列排布」；样机 10 可视 8 张为 KPI 子集，
 /// 张数以产品文档为准，T69 按引擎输出定稿）。
 const CHARTS: usize = 12;
-/// 中栏参数分节（A4–A8 五节题 = 样机 `F.anParams`；内容 T68 填）。
+/// 中栏参数分节（A4–A8 五节题 = 样机 `F.anParams`）。
 const SECTIONS: [&str; 5] = ["模型输入", "起手与调度", "目标牌", "检索与路线", "KPI 概览"];
 const SECTION_N: usize = SECTIONS.len();
+/// grid2 两列列距 / 行距（A.css `.kz-grid2{gap:10px 16px}`）。
+const GRID2_COL_GAP: f32 = 16.0;
+const GRID2_ROW_GAP: f32 = 10.0;
+/// grid2 单元高（标签 ≈17 + 下距 4 + 控件 28，留 1px 余量）。
+const CELL_H: f32 = 50.0;
+/// 目标牌行高（A.css `.kz-trow{height:44px}`）与行距（margin-top:8px）。
+const TROW_H: f32 = 44.0;
+const TROW_GAP: f32 = 8.0;
+/// 目标牌缩略图高（A.css `.kz-trow img{height:30px}`）；宽按卡图 229×322 比例。
+const THUMB_H: f32 = 30.0;
+const THUMB_W: f32 = 30.0 * 229.0 / 322.0;
+/// 目标牌 y / c 小输入（A.css `.kz-trow input{width:30px;height:24px}`）。
+const TIN_W: f32 = 30.0;
+const TIN_H: f32 = 24.0;
+/// KPI 概览行高（A.css `.kz-klist>div{min-height:28px}`）。
+const KPI_ROW_H: f32 = 28.0;
+/// 引导行下距（A.css `.kz-guide{margin-bottom:20px}`）。
+const GUIDE_GAP: f32 = 20.0;
+/// 路线组上距（A.css `.kz-route{margin-top:14px}`）。
+const ROUTE_GAP: f32 = 14.0;
 
-/// 数据分析页状态（T67 骨架）：选中与折叠为内存态（参数落库随 T68/T71）。
+/// KPI 概览 28 条（任务卡「KPI 概览（28 条单列）」；行集 = 旧库
+/// analysis.js `kpiRows()` 基础五组平铺：核心 7 + 分布与分位 6 + 效率与成本 6 +
+/// 离散度 2 + 边际与对比 7；检索 / 路线两组为启用后的附加项不计）。
+/// (名称, 记号) 记号以变量说明.md 为准；数值随 T70 接入计算，本轮占位 —。
+/// pub 供结构断言测试（tests/analysis_page.rs）逐行核对。
+pub const KPI_ROWS: [(&str, &str); 28] = [
+    // 核心
+    ("关键回合达标率", "S_t*"),
+    ("当前回合达标率", "S_t"),
+    ("期望完成回合", "E[D]"),
+    ("未达标率", "1−S_t*"),
+    ("分位回合", "t_q"),
+    ("尾部条件期望", "CTE_q"),
+    ("无调度自然达标率", "S_nat"),
+    // 分布与分位
+    ("达标过半回合", "t50"),
+    ("70% 达标回合", "t70"),
+    ("90% 达标回合", "t90"),
+    ("恰好达标峰值回合", "argmax f_t"),
+    ("条件风险率（t* 处）", "h_t*"),
+    ("最晚可完成回合", "Z_D"),
+    // 效率与成本
+    ("抽牌效率", "η_D"),
+    ("归一化抽牌效率", "η_Z*"),
+    ("净过滤成本", "C_b"),
+    ("物理过滤成本", "C_b^phys"),
+    ("物理期望回合", "E[Z_phys]"),
+    ("调度弃牌数", "E[d]"),
+    // 离散度
+    ("回合标准差", "σ_D"),
+    ("离散系数", "CV_D"),
+    // 边际与对比
+    ("先后手期望差（先−后）", "ΔE[D]"),
+    ("最优换牌收益", "ΔE[D]"),
+    ("压缩 1 张非目标", "ΔE[D]"),
+    ("最大瓶颈", "β_max"),
+    ("旧策略期望差", "G_old"),
+    ("目标占比", "Y/M"),
+    ("起手最概形概率", "max A_k"),
+];
+
+/// 引导文案（A3「怎么调参数 · 展开」展开后；旧库 GUIDE_TEXT 速览版）。
+const GUIDE_LINES: [&str; 4] = [
+    "导入卡组后点目标牌，y 自动带出（卡组内张数），c 是调度打算留的张数。",
+    "t* 是你关心的回合；所有「达标率」都指到 t* 为止拿到手的概率。",
+    "k / b 是过牌速度（默认 1 / 0）；检索 t_s 与多路线按需开启。",
+    "图表竖线永远在 t*；参数改完重新计算即更新读数。",
+];
+
+/// 面板内存参数（字段集 = `kz_core::ComputeParams` 的可编辑面；缺省值 =
+/// compute.rs 钳制缺省）。样机字段名是占位假名（换牌策略 y 等），记号以
+/// 变量说明.md 为准——出入记录在 T68 验收文档。
+#[derive(Debug, Clone)]
+pub struct PanelParams {
+    /// 卡组总数 M（1–60；缺省随卡组 = totalWithHq）。
+    pub m: u32,
+    /// 先手起手 x_s（1–10）。
+    pub x_s: u32,
+    /// 后手起手 h_s（1–10）。
+    pub h_s: u32,
+    /// 每回合抽牌 k（1–10）。
+    pub k: u32,
+    /// 调度后额外抽 b（0–30）。
+    pub b: u32,
+    /// 分位点 q（0.01–0.99，两位小数）。
+    pub q: f64,
+    /// 关键回合 t*（1–30）。
+    pub tstar: u32,
+    /// 回合游标 t（1–30）。
+    pub cursor: u32,
+    /// 窗口起 t1（1–30）。
+    pub t1: u32,
+    /// 窗口止 t2（1–30）。
+    pub t2: u32,
+    /// 调度策略 π（缺省新）。
+    pub strategy: Strategy,
+    /// 主口径先后手（缺省先手；两手恒全算，只影响主口径读数）。
+    pub primary: HandSide,
+    /// 启用检索（F35）。
+    pub retrieval_enabled: bool,
+    /// 检索回合 t_s（1–30，缺省 3）。
+    pub ts: u32,
+    /// 检索种类 j（目标下标，缺省 0）。
+    pub j: usize,
+    /// 启用多路线（F36）。
+    pub routes_enabled: bool,
+    /// 路线配额（每条 = 各目标种的 c 向量；硬上限 6）。
+    pub routes: Vec<Vec<u32>>,
+}
+
+impl Default for PanelParams {
+    fn default() -> Self {
+        Self {
+            m: 39,
+            x_s: 4,
+            h_s: 5,
+            k: 1,
+            b: 0,
+            q: 0.9,
+            tstar: 4,
+            cursor: 1,
+            t1: 2,
+            t2: 5,
+            strategy: Strategy::New,
+            primary: HandSide::First,
+            retrieval_enabled: false,
+            ts: 3,
+            j: 0,
+            routes_enabled: false,
+            routes: Vec::new(),
+        }
+    }
+}
+
+/// 目标牌行（节 3；样机 `.kz-trow`）。y / c 可编辑（越界夹取），× 移除，
+/// 点行 = 产品 79「带入」：y 重读卡组张数并置为主口径目标。
+#[derive(Debug, Clone)]
+pub struct PanelTarget {
+    /// 卡码（deck.cards 键；带入时按码重读张数）。
+    pub code: String,
+    /// 官方卡 id（缩略图来源；码解析不到时 None）。
+    pub card_id: Option<String>,
+    /// 展示名（官方卡名；解析不到 = 码）。
+    pub name: String,
+    /// 兵种（行内灰字；样机 `.kz-trow>span i`）。
+    pub type_name: String,
+    /// 卡图相对路径（kz-media）。
+    pub image_rel: String,
+    /// 卡组内张数 y（1–40）。
+    pub y: u32,
+    /// 阈值 c（0–99 原始值；引擎按 [1, y] 钳制并写 warnings）。
+    pub c: u32,
+}
+
+/// 数据分析页状态：选中 / 折叠 / 参数均为页级内存态（参数落库随 T71）。
 pub struct AnalysisPage {
     /// 左栏选中卡组 id。None = 进页自动选首套（样机首行 `on`）；
     /// 指向已删卡组时同样兜底回首套。T71 起由入口带卡组置位。
@@ -62,10 +228,22 @@ pub struct AnalysisPage {
     /// 页内跳转请求：空态「从卡组库导入」/ 左栏「选择其他卡组」→ 卡组库
     /// （任务卡指定：按钮在即可，点击先接跳卡组库；真实带卡组链路 T71）。
     pub requested_page: Option<Page>,
+    /// A3 引导行展开态（样机「怎么调参数 · 展开」，默认收起）。
+    pub guide_open: bool,
+    /// 面板参数（内存态）。
+    pub params: PanelParams,
+    /// 目标牌行（节 3）。
+    pub targets: Vec<PanelTarget>,
+    /// 主口径目标下标（产品 79「点目标牌 → y 和 c 带入该卡」的选中位）。
+    pub active_target: Option<usize>,
+    /// 路线数（1–6；routes 形状随之同步）。
+    pub routes_n: u32,
+    /// 已按哪套卡组播种（切换卡组时重播）。
+    seeded_for: Option<String>,
     /// 左栏列表滚动偏移（[`browse::scroll_region`] 自绘滚动）。
     list_scroll: f32,
-    /// 中栏参数滚动偏移。
-    params_scroll: f32,
+    /// 中栏参数滚动偏移（pub 只读给测试；写入走滚轮）。
+    pub params_scroll: f32,
     /// 右栏图表滚动偏移。
     charts_scroll: f32,
 }
@@ -76,6 +254,12 @@ impl Default for AnalysisPage {
             selected: None,
             open: [true; SECTION_N],
             requested_page: None,
+            guide_open: false,
+            params: PanelParams::default(),
+            targets: Vec::new(),
+            active_target: None,
+            routes_n: 1,
+            seeded_for: None,
             list_scroll: 0.0,
             params_scroll: 0.0,
             charts_scroll: 0.0,
@@ -84,7 +268,13 @@ impl Default for AnalysisPage {
 }
 
 impl AnalysisPage {
-    pub fn show(&mut self, ui: &mut egui::Ui, decks: &[Deck]) {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        decks: &[Deck],
+        data: &OfficialData,
+        media: &mut CardMedia,
+    ) {
         // 空态（产品 82）：整区「从卡组库导入」入口，三栏骨架不出。
         if decks.is_empty() {
             self.show_empty(ui);
@@ -99,9 +289,14 @@ impl AnalysisPage {
         if !valid {
             self.selected = Some(first);
         }
+        // 参数播种：选中卡组变化（含首帧）→ 参数缺省 + 目标牌 = 前两码。
+        self.ensure_seeded(decks, data);
 
         self.deck_list_panel(ui, decks);
-        self.params_panel(ui);
+        let deck = decks
+            .iter()
+            .find(|d| self.selected.as_deref() == Some(d.id.as_str()));
+        self.params_panel(ui, deck, media);
         self.charts_panel(ui);
     }
 
@@ -131,6 +326,110 @@ impl AnalysisPage {
                 }
             });
         });
+    }
+
+    /// 参数播种（内存态）：换选中卡组 → 参数缺省 + 目标牌 = 卡表前两码
+    /// （BTreeMap 升序；样机 2 行形态。真实「点选目标牌」链路 T71，产品 75）。
+    /// y = 卡组内张数（产品 79「y 自动带出」），c 缺省 1。
+    fn ensure_seeded(&mut self, decks: &[Deck], data: &OfficialData) {
+        let sel = self.selected.clone();
+        if self.seeded_for.as_deref() == sel.as_deref() {
+            return;
+        }
+        let Some(deck) = decks.iter().find(|d| Some(&d.id) == sel.as_ref()) else {
+            return;
+        };
+        self.params = PanelParams::default();
+        // M 缺省随卡组（totalWithHq 口径 = 卡表张数 + 总部 1 张）。
+        self.params.m = u32::from(deck.total_count()) + 1;
+        self.targets.clear();
+        for (code, &n) in deck.cards.iter().take(2) {
+            let Some(id) = data.by_import_code.get(code) else {
+                continue;
+            };
+            let Some(card) = data.card(id) else {
+                continue;
+            };
+            self.targets.push(PanelTarget {
+                code: code.clone(),
+                card_id: Some(id.clone()),
+                name: card.name.clone(),
+                type_name: card.card_type.clone(),
+                image_rel: card.image_rel.clone(),
+                y: u32::from(n),
+                c: 1,
+            });
+        }
+        self.active_target = (!self.targets.is_empty()).then_some(0);
+        self.routes_n = 1;
+        // 首条路线配额缺省 = 各目标当前 c（一条「主线」）。
+        self.params.routes = vec![self.targets.iter().map(|t| t.c).collect()];
+        self.seeded_for = sel;
+    }
+
+    /// 路线形状同步：条数 = [`Self::routes_n`]，每条长度 = 目标种数（缺省补 0）。
+    fn resync_routes(&mut self) {
+        let n = self.targets.len();
+        self.params.routes = (0..self.routes_n as usize)
+            .map(|r| {
+                let mut v = self.params.routes.get(r).cloned().unwrap_or_default();
+                v.resize(n, 0);
+                v
+            })
+            .collect();
+    }
+
+    /// 移除目标牌（行内 ×）：主口径下标回收 + j 钳制 + 路线形状同步。
+    fn remove_target(&mut self, i: usize) {
+        self.targets.remove(i);
+        let n = self.targets.len();
+        if let Some(a) = self.active_target {
+            if a >= n {
+                self.active_target = if n == 0 { None } else { Some(n - 1) };
+            }
+        }
+        self.params.j = self.params.j.min(n.saturating_sub(1));
+        self.resync_routes();
+    }
+
+    /// 内存装配：引擎参数包（T70 后台计算直取；`deck_m_default` = 卡组缺省 M，
+    /// 面板 M 与之一致时传 None 保持「跟卡组」语义）。
+    pub fn to_compute_params(&self, deck_m_default: u32) -> kz_core::ComputeParams {
+        kz_core::ComputeParams {
+            m: (self.params.m != deck_m_default).then_some(self.params.m),
+            x_s: Some(self.params.x_s),
+            h_s: Some(self.params.h_s),
+            k: Some(self.params.k),
+            b: Some(self.params.b),
+            q: Some(self.params.q),
+            tstar: Some(self.params.tstar),
+            cursor: Some(self.params.cursor),
+            t1: Some(self.params.t1),
+            t2: Some(self.params.t2),
+            strategy: Some(self.params.strategy),
+            primary: Some(self.params.primary),
+            retrieval_enabled: self.params.retrieval_enabled,
+            ts: Some(self.params.ts),
+            j: Some(self.params.j as u32),
+            routes_enabled: self.params.routes_enabled,
+            routes: self.params.routes.clone(),
+        }
+    }
+
+    /// 内存装配：牌组解析包（目标 y 与原始 c 按面板当前值）。
+    pub fn to_deck_spec(&self, deck_m_default: u32) -> kz_core::analysis::DeckSpec {
+        kz_core::analysis::DeckSpec {
+            m_default: deck_m_default,
+            targets: self
+                .targets
+                .iter()
+                .map(|t| kz_core::analysis::TargetSpec {
+                    label: t.name.clone(),
+                    y: t.y,
+                    raw_c: t.c,
+                })
+                .collect(),
+        }
     }
 
     /// 左栏（A1/A2）：卡组列表 + 底部「选择其他卡组」黑底长钮。
@@ -191,8 +490,8 @@ impl AnalysisPage {
             });
     }
 
-    /// 中栏（容器，T68 填内容）：分节题行可折叠，内容留空容器。
-    fn params_panel(&mut self, ui: &mut egui::Ui) {
+    /// 中栏（A3–A8，T68 填内容）：引导行 + 五节（题行可折叠 + 节内字段）。
+    fn params_panel(&mut self, ui: &mut egui::Ui, deck: Option<&Deck>, media: &mut CardMedia) {
         egui::Panel::left("kz_analysis_params")
             .exact_size(AW_M_W)
             .resizable(false)
@@ -206,27 +505,373 @@ impl AnalysisPage {
                         bottom: 24,
                     })
                     .show(ui, |ui| {
-                        let scroll = &mut self.params_scroll;
+                        // 滚动偏移取局部（节内容走 self 方法调用，整借 self；
+                        // 与 scroll 的 &mut 字段借冲突——T67 字段级捕获不适用）。
+                        let mut scroll = self.params_scroll;
                         browse::scroll_region(
                             ui,
                             egui::Id::unique(("scroll", "analysis_params")),
-                            scroll,
+                            &mut scroll,
                             false,
                             false,
                             |ui| {
                                 ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+                                // A3 引导行（`.kz-guide`：左对齐文本钮，下距 20px）。
+                                guide_row(ui, &mut self.guide_open);
                                 for (i, title) in SECTIONS.iter().enumerate() {
-                                    section_title(ui, &mut self.open, i, title);
+                                    // 节 3 题行右上角角标「N 种」（样机 `.kz-badge`）。
+                                    let badge =
+                                        (i == 2).then(|| format!("{} 种", self.targets.len()));
+                                    section_title(ui, &mut self.open, i, title, badge.as_deref());
                                     if self.open[i] {
-                                        // 内容容器留空（T68 填 A3–A8）：只留题下 12px 距。
                                         ui.add_space(SECTION_BODY_GAP);
+                                        match i {
+                                            0 => self.section_inputs(ui),
+                                            1 => self.section_hands(ui),
+                                            2 => self.section_targets(ui, deck, media),
+                                            3 => self.section_routes(ui),
+                                            _ => self.section_kpis(ui),
+                                        }
                                     }
                                     ui.add_space(SECTION_GAP);
                                 }
                             },
                         );
+                        self.params_scroll = scroll;
                     });
             });
+    }
+
+    /// 节 1 模型输入（A4）：M 可编辑；n / Y / T_c 派生只读；时间轴参数
+    /// （t* / t / t1 / t2 / q）样机无落点，按「不丢参数」并入本节（偏差留审）。
+    fn section_inputs(&mut self, ui: &mut egui::Ui) {
+        let col_w = grid2_col_w(ui);
+        let mut m = f64::from(self.params.m);
+        // 行 1：卡组总数（M）｜目标种类（n，只读派生）
+        grid2_row(
+            ui,
+            col_w,
+            |ui| {
+                num_field::NumField::new(&mut m, "an_m", "卡组总数（M）")
+                    .range(1.0, 60.0)
+                    .step(1.0)
+                    .decimals(0)
+                    .show(ui);
+            },
+            |ui| {
+                readonly_cell(ui, "目标种类（n）", &self.targets.len().to_string());
+            },
+        );
+        self.params.m = m.round().clamp(1.0, 60.0) as u32;
+        // 行 2：目标张数（Y，只读）｜最晚牌位（T_c，只读公式）
+        let y_total: u32 = self.targets.iter().map(|t| t.y).sum();
+        // 变量说明：T_c = max_{i:cᵢ>0}(M − yᵢ + cᵢ)（最晚需要看到的牌位）。
+        let t_c = self
+            .targets
+            .iter()
+            .filter(|t| t.c > 0)
+            .map(|t| i64::from(self.params.m) - i64::from(t.y) + i64::from(t.c))
+            .max()
+            .unwrap_or_else(|| i64::from(self.params.m));
+        grid2_row(
+            ui,
+            col_w,
+            |ui| {
+                readonly_cell(ui, "目标张数（Y）", &y_total.to_string());
+            },
+            |ui| {
+                readonly_cell(ui, "最晚牌位（T_c）", &t_c.to_string());
+            },
+        );
+        // 行 3：关键回合（t*）｜回合游标（t）
+        grid2_row(
+            ui,
+            col_w,
+            |ui| {
+                num_field::u32_field(
+                    ui,
+                    "an_tstar",
+                    "关键回合（t*）",
+                    &mut self.params.tstar,
+                    1,
+                    30,
+                );
+            },
+            |ui| {
+                num_field::u32_field(
+                    ui,
+                    "an_cursor",
+                    "回合游标（t）",
+                    &mut self.params.cursor,
+                    1,
+                    30,
+                );
+            },
+        );
+        // 行 4：窗口起（t1）｜窗口止（t2）
+        grid2_row(
+            ui,
+            col_w,
+            |ui| {
+                num_field::u32_field(ui, "an_t1", "窗口起（t1）", &mut self.params.t1, 1, 30);
+            },
+            |ui| {
+                num_field::u32_field(ui, "an_t2", "窗口止（t2）", &mut self.params.t2, 1, 30);
+            },
+        );
+        // 行 5：分位点（q，两位小数）｜（右侧留空）
+        grid2_row(
+            ui,
+            col_w,
+            |ui| {
+                let mut q = self.params.q;
+                num_field::NumField::new(&mut q, "an_q", "分位点（q）")
+                    .range(0.01, 0.99)
+                    .step(0.01)
+                    .decimals(2)
+                    .show(ui);
+                self.params.q = q;
+            },
+            |ui| {
+                // 单数行右侧留空。
+                ui.allocate_exact_size(
+                    egui::Vec2::new(ui.available_width(), CELL_H),
+                    egui::Sense::hover(),
+                );
+            },
+        );
+    }
+
+    /// 节 2 起手与调度（A5）：先手 / 后手分段（产品 3.8 先后手切换）+ 起手 /
+    /// 过牌参数 + 调度策略三选一。样机字段名（换牌策略 y / 刷新手牌 c）为占位
+    /// 假名，按变量说明记号重排（偏差留审）。
+    fn section_hands(&mut self, ui: &mut egui::Ui) {
+        let col_w = grid2_col_w(ui);
+        // 先手 / 后手分段（`.kz-ag .kz-seg{margin:12px 0}`）。
+        ui.add_space(12.0);
+        let mut side = match self.params.primary {
+            HandSide::First => 0,
+            HandSide::Second => 1,
+        };
+        seg(ui, "先后手", &["先手", "后手"], &mut side);
+        self.params.primary = if side == 0 {
+            HandSide::First
+        } else {
+            HandSide::Second
+        };
+        ui.add_space(12.0);
+        // 行：先手起手（x_s）｜后手起手（h_s）
+        grid2_row(
+            ui,
+            col_w,
+            |ui| {
+                num_field::u32_field(ui, "an_xs", "先手起手（x_s）", &mut self.params.x_s, 1, 10);
+            },
+            |ui| {
+                num_field::u32_field(ui, "an_hs", "后手起手（h_s）", &mut self.params.h_s, 1, 10);
+            },
+        );
+        // 行：每回合抽牌（k）｜调度后额外抽（b）
+        grid2_row(
+            ui,
+            col_w,
+            |ui| {
+                num_field::u32_field(ui, "an_k", "每回合抽牌（k）", &mut self.params.k, 1, 10);
+            },
+            |ui| {
+                num_field::u32_field(ui, "an_b", "调度后额外抽（b）", &mut self.params.b, 0, 30);
+            },
+        );
+        // 调度策略三选一（变量说明 π ∈ none / old / new）。
+        let mut st = match self.params.strategy {
+            Strategy::None => 0,
+            Strategy::Old => 1,
+            Strategy::New => 2,
+        };
+        seg(ui, "调度策略", &["不调度", "旧", "新"], &mut st);
+        self.params.strategy = match st {
+            0 => Strategy::None,
+            1 => Strategy::Old,
+            _ => Strategy::New,
+        };
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new("旧 = 目标全留 · 新 = 每种留到 c（当前）")
+                .font(style::label_small())
+                .color(style::DIM),
+        );
+    }
+
+    /// 节 3 目标牌（A6）：每行 缩略图 + 名称·兵种 + y / c 小输入 + ×。
+    /// 点行 = 产品 79「带入」：y 重读卡组张数 + 置主口径目标（重算随 T70）。
+    fn section_targets(&mut self, ui: &mut egui::Ui, deck: Option<&Deck>, media: &mut CardMedia) {
+        if self.targets.is_empty() {
+            ui.label(
+                egui::RichText::new("点选目标牌后出现在这里（y 为卡组内张数）")
+                    .font(style::label())
+                    .color(style::DIM),
+            );
+            return;
+        }
+        let name_w = trow_name_w(ui);
+        let mut i = 0;
+        while i < self.targets.len() {
+            if i > 0 {
+                ui.add_space(TROW_GAP);
+            }
+            let active = self.active_target == Some(i);
+            let mut row = TargetRow::default();
+            {
+                let t = &mut self.targets[i];
+                row.draw(ui, t, active, name_w, media);
+            }
+            if row.clicked_row {
+                // 产品 79：点另一张目标牌 → y 和 c 带入该卡（y = 卡组内张数，
+                // c 保留该卡已填阈值；主口径目标切到该行；重新计算随 T70）。
+                self.active_target = Some(i);
+                if let Some(d) = deck {
+                    let y = u32::from(d.card_count(&self.targets[i].code)).clamp(1, 40);
+                    self.targets[i].y = y;
+                }
+            }
+            if row.remove {
+                self.remove_target(i);
+                return; // 行集已变，下一帧重画
+            }
+            i += 1;
+        }
+    }
+
+    /// 节 4 检索与路线（A7）：启用检索（t_s / j）+ 启用多路线（路线数 +
+    /// 每条路线的各目标 c 配额，硬上限 6）。样机该节只有两行占位假名字段，
+    /// 实际字段按变量说明 §8/§9 与 ComputeParams 重排（偏差留审）。
+    fn section_routes(&mut self, ui: &mut egui::Ui) {
+        let col_w = grid2_col_w(ui);
+        check_row(ui, "启用检索（F35）", &mut self.params.retrieval_enabled);
+        ui.add_space(GRID2_ROW_GAP);
+        grid2_row(
+            ui,
+            col_w,
+            |ui| {
+                num_field::u32_field(ui, "an_ts", "检索回合（t_s）", &mut self.params.ts, 1, 30);
+            },
+            |ui| {
+                // 检索种类 j = 目标下标（无目标时灰字提示）。
+                if self.targets.is_empty() {
+                    ui.label(
+                        egui::RichText::new("先点目标牌")
+                            .font(style::label())
+                            .color(style::DIM),
+                    );
+                } else {
+                    let names: Vec<String> = self.targets.iter().map(|t| t.name.clone()).collect();
+                    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+                    let mut j = self.params.j.min(refs.len() - 1);
+                    seg(ui, "检索种类", &refs, &mut j);
+                    self.params.j = j;
+                }
+            },
+        );
+        ui.add_space(GRID2_ROW_GAP);
+        check_row(ui, "启用多路线（F36）", &mut self.params.routes_enabled);
+        ui.add_space(GRID2_ROW_GAP);
+        // 路线数（1–6，硬上限照引擎）。
+        grid2_row(
+            ui,
+            col_w,
+            |ui| {
+                num_field::u32_field(ui, "an_rn", "路线数", &mut self.routes_n, 1, 6);
+            },
+            |ui| {
+                ui.allocate_exact_size(
+                    egui::Vec2::new(ui.available_width(), CELL_H),
+                    egui::Sense::hover(),
+                );
+            },
+        );
+        self.resync_routes();
+        // 每条路线：路线名 + 各目标 c 配额小输入（样机 `.kz-route` 分组形态）。
+        for (r, route) in self.params.routes.iter_mut().enumerate() {
+            ui.add_space(ROUTE_GAP);
+            ui.label(
+                egui::RichText::new(format!("路线 {}", route_letter(r)))
+                    .font(style::label_strong())
+                    .color(style::INK),
+            );
+            ui.add_space(8.0);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::TOP), |ui| {
+                ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+                for (ti, c) in route.iter_mut().enumerate() {
+                    if ti > 0 {
+                        ui.add_space(10.0);
+                    }
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+                        let name = self
+                            .targets
+                            .get(ti)
+                            .map_or_else(|| format!("目标 {}", ti + 1), |t| t.name.clone());
+                        ui.label(
+                            egui::RichText::new(ellipsize(&name, 8))
+                                .font(style::label_xs())
+                                .color(style::DIM),
+                        );
+                        ui.add_space(2.0);
+                        num_field::u32_input(
+                            ui,
+                            ("an_route_c", r, ti),
+                            c,
+                            0,
+                            99,
+                            TIN_W,
+                            TIN_H,
+                            true,
+                            format!("路线 {} 目标 {} 配额", route_letter(r), ti + 1),
+                        );
+                    });
+                }
+            });
+        }
+    }
+
+    /// 节 5 KPI 概览（A8）：28 条单列（dt 记号+名称 dim 左，数值右对齐 ink，
+    /// min-height 28、hair 底线）。数值随 T70 接入计算，本轮占位 —。
+    fn section_kpis(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(8.0); // `.kz-klist{margin-top:8px}`（题下 12 已含）
+        let w = ui.available_width();
+        for (name, sym) in KPI_ROWS {
+            let (rect, resp) =
+                ui.allocate_exact_size(egui::Vec2::new(w, KPI_ROW_H), egui::Sense::hover());
+            let p = ui.painter();
+            let cy = rect.center().y;
+            let dt = format!("{sym} {name}");
+            p.text(
+                egui::pos2(rect.left(), cy),
+                egui::Align2::LEFT_CENTER,
+                &dt,
+                style::label(),
+                style::DIM,
+            );
+            p.text(
+                egui::pos2(rect.right(), cy),
+                egui::Align2::RIGHT_CENTER,
+                "—",
+                style::label_strong(),
+                style::INK,
+            );
+            // hair 底线（`.kz-klist>div{border-bottom:1px solid var(--hair)}`；
+            // y − 0.5 居物理像素行，1px 不跨行稀释——坑 #47 口径）。
+            p.line_segment(
+                [
+                    egui::pos2(rect.left(), rect.bottom() - 0.5),
+                    egui::pos2(rect.right(), rect.bottom() - 0.5),
+                ],
+                egui::Stroke::new(1.0, style::HAIR),
+            );
+            resp.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, format!("KPI {dt}"))
+            });
+        }
     }
 
     /// 右栏（A11 结构）：图表两列网格，本轮占位方块（T69 换自绘图 A9/A10）。
@@ -284,8 +929,183 @@ impl AnalysisPage {
     }
 }
 
+/// 目标牌行交互结果（点击 / 移除）。
+#[derive(Default)]
+struct TargetRow {
+    clicked_row: bool,
+    remove: bool,
+}
+
+impl TargetRow {
+    /// 绘制一行（样机 `.kz-trow`：高 44、hair 底线、缩略图 30 高、名称 + 兵种
+    /// 灰字、y / c 30×24 居中小输入、× 灰钮；选中行名称加粗 = 主口径目标可见位）。
+    fn draw(
+        &mut self,
+        ui: &mut egui::Ui,
+        t: &mut PanelTarget,
+        active: bool,
+        name_w: f32,
+        media: &mut CardMedia,
+    ) {
+        let w = ui.available_width();
+        let (rect, _) = ui.allocate_exact_size(egui::Vec2::new(w, TROW_H), egui::Sense::hover());
+        let cy = rect.center().y;
+        // 右起定值：×（中心 −18）、c 输入、c 标、y 输入、y 标（间距 10 / 标宽 10）。
+        // × 必须避开滚动条带：scroll_region 浮动条 = 视口右缘内 8px 的
+        // click_and_drag 全高热区（x 615..623），压住其上的控件点击（实测 × 失联）。
+        let x_cx = rect.right() - 18.0;
+        let c_in_left = x_cx - 7.0 - 10.0 - TIN_W;
+        let c_lb_cx = c_in_left - 10.0 - 5.0;
+        let y_in_left = c_lb_cx - 5.0 - 10.0 - TIN_W;
+        let y_lb_cx = y_in_left - 10.0 - 5.0;
+        // 行体点击区 = 左段（缩略图 + 名称；y / c 与 × 各自交互）。走 Button 机制
+        // （空文本 + min_size 定形，同 seg/guide 的已验证点击链路）；整行裸 interact
+        // 在 kittest 里点击不达（节点 bbox 亦非行矩形，中心落进右侧输入框）。
+        let zone =
+            egui::Rect::from_min_max(rect.left_top(), egui::pos2(y_in_left - 10.0, rect.bottom()));
+        let zone_btn = egui::Button::new(egui::RichText::new("").font(style::label()))
+            .frame(false)
+            .corner_radius(0.0)
+            .min_size(egui::Vec2::new(zone.width(), TROW_H));
+        let resp = ui.put(zone, zone_btn);
+        resp.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::accesskit::Role::Button,
+                true,
+                format!("目标牌 {}", t.name),
+            )
+        });
+        if resp.clicked() {
+            self.clicked_row = true;
+        }
+        // 静态绘制先行（painter 借 ui 不可变；输入控件要 &mut ui，作用域隔开）。
+        {
+            let p = ui.painter();
+            // hair 底线（选中 = ink 主口径线）。
+            p.line_segment(
+                [
+                    egui::pos2(rect.left(), rect.bottom() - 0.5),
+                    egui::pos2(rect.right(), rect.bottom() - 0.5),
+                ],
+                egui::Stroke::new(1.0, if active { style::INK } else { style::HAIR }),
+            );
+            // 缩略图（未就绪 = SURFACE2 底；cover 填满裁边 = rows.rs draw_thumb 同式）。
+            let tr = egui::Rect::from_min_size(
+                egui::pos2(rect.left(), cy - THUMB_H * 0.5),
+                egui::Vec2::new(THUMB_W, THUMB_H),
+            );
+            p.rect_filled(tr, 0.0, style::SURFACE2);
+            if let Some(id) = t.card_id.as_deref() {
+                if let Some(tex) = media.grid_texture(id, &t.image_rel) {
+                    let ts = tex.resolution_vec2();
+                    let scale = (THUMB_W / ts.x).max(THUMB_H / ts.y);
+                    let draw = ts * scale;
+                    p.image(
+                        tex.id(),
+                        egui::Rect::from_min_size(tr.center() - draw * 0.5, draw),
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        style::BG,
+                    );
+                }
+            }
+            // 名称（选中行加粗）。
+            let name_g = browse::elided(
+                ui,
+                &t.name,
+                if active {
+                    style::label_strong()
+                } else {
+                    style::label()
+                },
+                style::INK,
+                name_w,
+            );
+            p.galley(
+                egui::pos2(rect.left() + THUMB_W + 10.0, cy - name_g.size().y * 0.5),
+                name_g,
+                style::INK,
+            );
+            p.text(
+                egui::pos2(y_lb_cx, cy),
+                egui::Align2::CENTER_CENTER,
+                "y",
+                style::label(),
+                style::DIM,
+            );
+            p.text(
+                egui::pos2(c_lb_cx, cy),
+                egui::Align2::CENTER_CENTER,
+                "c",
+                style::label(),
+                style::DIM,
+            );
+        }
+        // y / c 输入（放行内预定矩形；点击落输入框不触发行点击——后注册者得之）。
+        let y_in = egui::Rect::from_min_size(
+            egui::pos2(y_in_left, cy - TIN_H * 0.5),
+            egui::Vec2::new(TIN_W, TIN_H),
+        );
+        let c_in = egui::Rect::from_min_size(
+            egui::pos2(c_in_left, cy - TIN_H * 0.5),
+            egui::Vec2::new(TIN_W, TIN_H),
+        );
+        num_field::u32_input_at(
+            ui,
+            ("an_ty", &t.code),
+            y_in,
+            &mut t.y,
+            1,
+            40,
+            TIN_W,
+            TIN_H,
+            true,
+            format!("目标 {} 张数 y", t.name),
+        );
+        num_field::u32_input_at(
+            ui,
+            ("an_tc", &t.code),
+            c_in,
+            &mut t.c,
+            0,
+            99,
+            TIN_W,
+            TIN_H,
+            true,
+            format!("目标 {} 阈值 c", t.name),
+        );
+        // × 移除（样机 `.kz-x`：dim 文本钮）。显式稳定 id 的 interact 区
+        // （auto id 随注册序漂移，kittest 点击偶发丢失）。
+        let xr = egui::Rect::from_center_size(egui::pos2(x_cx, cy), egui::Vec2::splat(14.0));
+        let x_resp = ui.interact(
+            xr,
+            ui.scope_id().with(("an_tx", &t.code)),
+            egui::Sense::click(),
+        );
+        let xh = x_resp.hovered();
+        ui.painter().text(
+            egui::pos2(x_cx, cy),
+            egui::Align2::CENTER_CENTER,
+            "×",
+            style::label(),
+            if xh { style::INK } else { style::DIM },
+        );
+        x_resp.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::accesskit::Role::Button,
+                true,
+                format!("移除目标 {}", t.name),
+            )
+        });
+        if x_resp.clicked() {
+            self.remove = true;
+        }
+        #[cfg(debug_assertions)]
+        if ui.input(|i| i.pointer.latest_pos().is_some_and(|p| xr.contains(p))) {}
+    }
+}
+
 /// 左栏卡组行（A.css `.ar`）：高 34、行距 2、名称（左、单行省略）+ n / 40（右、灰）；
-/// 选中 = 黑底白字（计数 `.dimw`）。点选只切选中，不触发计算（计算随 T68/T71）。
+/// 选中 = 黑底白字（计数 `.dimw`）。点选只切选中，不触发计算（计算随 T70/T71）。
 fn deck_row(ui: &mut egui::Ui, selected: &mut Option<String>, row_w: f32, d: &Deck) {
     let sel = selected.as_deref() == Some(d.id.as_str());
     let (rect, resp) = ui.allocate_exact_size(egui::Vec2::new(row_w, ROW_H), egui::Sense::click());
@@ -331,13 +1151,21 @@ fn deck_row(ui: &mut egui::Ui, selected: &mut Option<String>, row_w: f32, d: &De
 }
 
 /// 中栏分节题行（A.css `.kz-ag h3`：编号 + 标题同行；可折叠 = 产品 3.8）。
-/// 右端小三角为折叠指示（样机 h3 无此标，可折叠交互的最小示意——偏差清单见验收文档）。
-fn section_title(ui: &mut egui::Ui, open: &mut [bool; SECTION_N], i: usize, title: &str) {
+/// 右端小三角为折叠指示（样机 h3 无此标，可折叠交互的最小示意——偏差清单见验收文档）；
+/// `badge` = 右对齐角标（节 3「N 种」，样机 `.kz-badge`，位于三角左侧）。
+fn section_title(
+    ui: &mut egui::Ui,
+    open: &mut [bool; SECTION_N],
+    i: usize,
+    title: &str,
+    badge: Option<&str>,
+) {
     let is_open = open[i];
     let (rect, resp) = ui.allocate_exact_size(
         egui::Vec2::new(ui.available_width(), SECTION_TITLE_H),
         egui::Sense::click(),
     );
+
     let p = ui.painter();
     let cy = rect.center().y;
     let num = (i + 1).to_string();
@@ -357,6 +1185,15 @@ fn section_title(ui: &mut egui::Ui, open: &mut [bool; SECTION_N], i: usize, titl
         style::label_strong(),
         style::INK,
     );
+    // 角标（灰，右对齐，位于三角左侧——`.kz-ag h3 .kz-badge{margin-left:auto}`）。
+    if let Some(b) = badge {
+        let g = p.layout_no_wrap(b.to_owned(), style::label(), style::DIM);
+        p.galley(
+            egui::pos2(rect.right() - 14.0 - g.size().x, cy - g.size().y * 0.5),
+            g,
+            style::DIM,
+        );
+    }
     // 折叠指示小三角（坑 #34：▴/▾ 字形不在思源黑体与 egui 回退链——顶栏 tri_button
     // 先例改 painter 画线，不依赖字形）：展开 = ∨ 下指 / 收起 = ∧ 上指，dim 灰 1.2px。
     let cx = rect.right() - 3.5;
@@ -377,6 +1214,186 @@ fn section_title(ui: &mut egui::Ui, open: &mut [bool; SECTION_N], i: usize, titl
     });
     if resp.clicked() {
         open[i] = !open[i];
+    }
+}
+
+/// A3 引导行（样机 `.kz-guide`：左对齐文本钮「怎么调参数 · 展开」，下距 20px；
+/// 展开后出速览文案，钮文转「收起」）。
+fn guide_row(ui: &mut egui::Ui, open: &mut bool) {
+    let text = if *open {
+        "怎么调参数 · 收起"
+    } else {
+        "怎么调参数 · 展开"
+    };
+    let btn = egui::Button::new(
+        egui::RichText::new(text)
+            .font(style::label())
+            .color(style::INK),
+    )
+    .frame(false)
+    .corner_radius(0.0);
+    if ui.add(btn).clicked() {
+        *open = !*open;
+    }
+    if *open {
+        ui.add_space(8.0);
+        for line in GUIDE_LINES {
+            ui.label(
+                egui::RichText::new(line)
+                    .font(style::label())
+                    .color(style::DIM),
+            );
+            ui.add_space(4.0);
+        }
+    }
+    ui.add_space(GUIDE_GAP);
+}
+
+/// 分段选择（样机 `.kz-seg`：按钮 gap 8、高 26、左右衬 12；选中黑底白字）。
+/// 垂直对齐必须 TOP：本栏滚动内容 ui 高度无界（scroll_region），Center 取
+/// 可用高中点 = inf → NaN 污染其后全部控件坐标（kittest 点击即 NaN 指针）。
+fn seg(ui: &mut egui::Ui, prefix: &str, options: &[&str], sel: &mut usize) {
+    ui.with_layout(egui::Layout::left_to_right(egui::Align::TOP), |ui| {
+        ui.spacing_mut().item_spacing = egui::Vec2::splat(8.0); // `.kz-seg{gap:8px}`
+        for (i, opt) in options.iter().enumerate() {
+            let on = *sel == i;
+            let btn = egui::Button::new(
+                egui::RichText::new(opt.to_owned())
+                    .font(style::label())
+                    .color(if on { style::ON_INK } else { style::INK }),
+            )
+            .fill(if on { style::INK } else { style::BG })
+            .corner_radius(0.0)
+            .min_size(egui::Vec2::new(0.0, 26.0));
+            let resp = ui.add(btn);
+            resp.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::accesskit::Role::Button,
+                    true,
+                    format!("{prefix} {opt}"),
+                )
+            });
+            if resp.clicked() {
+                *sel = i;
+            }
+        }
+    });
+}
+
+/// 勾选行（样机 `.kz-check`：12px 方框 1px ink，选中填黑，右侧标签；整行可点）。
+fn check_row(ui: &mut egui::Ui, label: &str, checked: &mut bool) {
+    let (rect, resp) = ui.allocate_exact_size(
+        egui::Vec2::new(ui.available_width(), 28.0),
+        egui::Sense::click(),
+    );
+
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::accesskit::Role::Button,
+            true,
+            format!("{} {}", if *checked { "已启用" } else { "未启用" }, label),
+        )
+    });
+    if resp.clicked() {
+        *checked = !*checked;
+    }
+    let p = ui.painter();
+    let cy = rect.center().y;
+    let box_r =
+        egui::Rect::from_min_size(egui::pos2(rect.left(), cy - 6.0), egui::Vec2::splat(12.0));
+    p.rect_stroke(
+        box_r,
+        0.0,
+        egui::Stroke::new(1.0, style::INK),
+        egui::StrokeKind::Inside,
+    );
+    if *checked {
+        p.rect_filled(box_r.shrink(1.0), 0.0, style::INK);
+    }
+    p.text(
+        egui::pos2(rect.left() + 20.0, cy),
+        egui::Align2::LEFT_CENTER,
+        label,
+        style::label(),
+        style::INK,
+    );
+}
+
+/// grid2 半列宽（列距 16px）。
+fn grid2_col_w(ui: &egui::Ui) -> f32 {
+    (ui.available_width() - GRID2_COL_GAP) / 2.0
+}
+
+/// grid2 一行两列（A.css `.kz-grid2{gap:10px 16px}`；列宽均分、行距 10）。
+fn grid2_row(
+    ui: &mut egui::Ui,
+    col_w: f32,
+    left: impl FnOnce(&mut egui::Ui),
+    right: impl FnOnce(&mut egui::Ui),
+) {
+    // 格内必须显式 top_down：allocate_ui 继承外层 L2R 布局，格内「标签 + 控件」
+    // 会横排溢出列宽，egui 对溢出内容逐帧扩 max_rect（列宽 / 行位全被撑爆——
+    // 首轮实测行宽 315 → 480 自增长）。
+    ui.with_layout(egui::Layout::left_to_right(egui::Align::TOP), |ui| {
+        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+        ui.allocate_ui_with_layout(
+            egui::Vec2::new(col_w, CELL_H),
+            egui::Layout::top_down(egui::Align::TOP),
+            left,
+        );
+        ui.add_space(GRID2_COL_GAP);
+        ui.allocate_ui_with_layout(
+            egui::Vec2::new(col_w, CELL_H),
+            egui::Layout::top_down(egui::Align::TOP),
+            right,
+        );
+    });
+    ui.add_space(GRID2_ROW_GAP);
+}
+
+/// 只读派生单元格（标签 dim + 值 ink 粗，占位同输入框高——旧库 an-readonly 口径）。
+fn readonly_cell(ui: &mut egui::Ui, label: &str, value: &str) {
+    ui.label(
+        egui::RichText::new(label)
+            .font(style::label())
+            .color(style::DIM),
+    );
+    ui.add_space(4.0);
+    let (rect, _) = ui.allocate_exact_size(
+        egui::Vec2::new(ui.available_width(), 28.0),
+        egui::Sense::hover(),
+    );
+    ui.painter().text(
+        egui::pos2(rect.left() + 4.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        value,
+        style::label_strong(),
+        style::INK,
+    );
+}
+
+/// 目标牌行的名称可用宽（行宽 − 缩略图/组距/y c 组/×，见 TargetRow::draw 定值）。
+fn trow_name_w(ui: &egui::Ui) -> f32 {
+    let fixed = THUMB_W
+        + 10.0 // 名称距
+        + 10.0 + 5.0 + TIN_W + 10.0 + 5.0 // y 标 + y 输入
+        + 10.0 + 5.0 + TIN_W + 10.0 + 5.0 // c 标 + c 输入
+        + 7.0 + 7.0; // ×
+    (ui.available_width() - fixed).max(40.0)
+}
+
+/// 路线名（0 → A … 5 → F；路线硬上限 6）。
+fn route_letter(r: usize) -> char {
+    (b'A' + r as u8) as char
+}
+
+/// 纯文本省略（路线配额列题等；字符数截断 + …）。
+fn ellipsize(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        s.to_owned()
+    } else {
+        let cut: String = s.chars().take(max_chars.saturating_sub(1)).collect();
+        format!("{cut}…")
     }
 }
 
