@@ -63,12 +63,18 @@ mod tests {
     #[test]
     fn hist_two_kinds_convolve() {
         // remaining=[2,2], needs=[1,1]：s=2: C(2,1)²=4；s=3: 2·1+1·2=4；s=4: 1
-        assert_eq!(completion_hist(&[2, 2], &[1, 1]), vec![0.0, 0.0, 4.0, 4.0, 1.0]);
+        assert_eq!(
+            completion_hist(&[2, 2], &[1, 1]),
+            vec![0.0, 0.0, 4.0, 4.0, 1.0]
+        );
     }
 
     #[test]
     fn hist_zip_stops_at_shorter_needs() {
         // Python zip(remaining, needs) 语义：needs 短则只卷前缀
-        assert_eq!(completion_hist(&[4, 2], &[2]), vec![0.0, 0.0, 6.0, 4.0, 1.0]);
+        assert_eq!(
+            completion_hist(&[4, 2], &[2]),
+            vec![0.0, 0.0, 6.0, 4.0, 1.0]
+        );
     }
 }

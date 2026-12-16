@@ -41,9 +41,13 @@ pub use random::{random_buildable_card, random_buildable_sample, Rng};
 /// T18：DIY 卡模型 + 统一「卡片视图」（M9 前只有模型，无数据源）。
 pub use diy::{CardEntry, DiyCard};
 
-/// T63：数据分析引擎基础层——起手/调度分布（F1/F2/F3/F26/F27/F30-E[d]；
-/// 公式对照表见 [`analysis`] 模块头，金样对拍 crates/kz-core/tests/analysis_golden.rs）。
-pub use analysis::{mulligan_distribution, start_distribution, HandDist, Strategy};
+/// T63：数据分析引擎基础层——起手/调度分布（F1/F2/F3/F26/F27/F30-E[d]）；
+/// T64：调度层单趟 DP 与指标（series_dp / metrics / core_for_hand）。
+/// 公式对照表见 [`analysis`] 模块头，金样对拍 crates/kz-core/tests/analysis_golden.rs。
+pub use analysis::{
+    core_for_hand, metrics_from_table, mulligan_distribution, series_dp, start_distribution,
+    DrawOf, HandCore, HandDist, Metrics, Strategy,
+};
 /// T54：测评白板模型与默认标题（对象字段语义 = 旧版 boards.js，决策 #105）。
 pub use board::{next_default_title, Board, BoardData, BoardObject, ShapeKind, COLOR_BLACK};
 /// T25：卡组模型与默认名；T26：设置键表（唯一事实源，kz-app hotkeys 由它生成）。

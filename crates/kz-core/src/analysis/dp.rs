@@ -165,11 +165,8 @@ fn dp_layer(
                             continue;
                         }
                         // w = w0 · C(rem_y, x) · C(rem_y−x, e)：大整数精确后一次转 f64
-                        let w = comb_prod_f64(&[
-                            *w0,
-                            c_rx,
-                            comb(i64::from(rem_y - x), i64::from(e)),
-                        ]);
+                        let w =
+                            comb_prod_f64(&[*w0, c_rx, comb(i64::from(rem_y - x), i64::from(e))]);
                         let ed = &mut new_states[tgt].1;
                         for (e_old, mass) in edist.iter() {
                             ed.add(e_old + e, w * mass);
@@ -191,6 +188,7 @@ fn dp_layer(
 /// `cs_sched` = 多路线的调度保留规则（None 时用 `cs`；T65 routes 用）。
 /// `draw_of` 见 [`DrawOf`]（core_for_hand / routes 同款语义）。
 #[must_use]
+#[allow(clippy::too_many_arguments)] // 参数面照抄 analysis.py series_dp(M, Y, ys, cs, H, strategy, draw_of, max_t, cs_sched)
 pub fn series_dp(
     m: u32,
     y: u32,
@@ -205,14 +203,13 @@ pub fn series_dp(
     let deck_left = m.saturating_sub(h); // Python：M−H，<0 记 0
     let max_e = ys.iter().sum::<u32>().min(deck_left);
     let sched: &[u32] = cs_sched.unwrap_or(cs);
-    let mut states: States = Vec::new();
-    states.push(((0, 0, 0), EDist::single()));
+    let mut states: States = vec![((0, 0, 0), EDist::single())];
     for i in 0..ys.len() {
         states = dp_layer(&states, ys[i], cs[i], sched[i], h, strategy, max_e);
     }
     // ---- 末态读数：全部回合一次产出 ----
     let mut s = vec![0.0; max_t + 1];
-    for t in 1..=max_t {
+    for (t, slot) in s.iter_mut().enumerate().take(max_t + 1).skip(1) {
         let draws_raw = draw_of.at(t as u32);
         if draws_raw < 0 {
             continue;
@@ -261,7 +258,7 @@ pub fn series_dp(
             }
             total += sub / norm;
         }
-        s[t] = clamp01(total);
+        *slot = clamp01(total);
     }
     if max_t >= 1 {
         s[max_t] = 1.0;
@@ -364,7 +361,9 @@ mod tests {
         assert_eq!(f, f2);
     }
 
-    /// 状态总量收缩合同：(L,X,Sx) 满足 L+X+Sx ≤ H——状态数远小于逐向量枚举。
+    /// 状态收缩合同（Python 实际强制的两条）：L+X ≤ H（重抽预算 dd=X 上限）
+    /// 与 L+Sx ≤ H（手牌数 r_u = H−L−Sx ≥ 0）——注意 L+X+Sx 无联合约束
+    /// （Sx 在留牌里、X 在重抽里，不共用手牌槽位）。
     #[test]
     fn dp_states_bounded_by_h() {
         let m = 9;
@@ -379,7 +378,8 @@ mod tests {
             states = dp_layer(&states, ys[i], cs[i], cs[i], h, Strategy::New, max_e);
         }
         for ((l, x, sx), _) in &states {
-            assert!(l + x + sx <= h, "L+X+Sx=({l},{x},{sx}) 超 H={h}");
+            assert!(l + x <= h, "L+X=({l}+{x}) 超 H={h}");
+            assert!(l + sx <= h, "L+Sx=({l}+{sx}) 超 H={h}");
         }
     }
 }
