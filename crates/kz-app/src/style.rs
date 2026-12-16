@@ -139,6 +139,17 @@ pub const MOTION_FOCUS: Motion = Motion {
     open_ease: egui::emath::easing::cubic_out,
     close_ease: egui::emath::easing::cubic_in,
 };
+/// DIY 画布档位缩放过渡（T77 / M-17）：进 320 / 出 200 cubic。任务书拍 320ms
+/// （≤320ms 上限内）；动效规范 M-17 表档位 = 小（180ms）——按任务书落独立 token，
+/// 是否回写规范 M-17 行随验收留需求方审。滚轮缩放 / 拖动平移不走此 token（§4
+/// 直接操作不缓动）。
+#[allow(dead_code)]
+pub const MOTION_CANVAS_ZOOM: Motion = Motion {
+    open_dur: 0.320,
+    close_dur: 0.200,
+    open_ease: egui::emath::easing::cubic_out,
+    close_ease: egui::emath::easing::cubic_in,
+};
 /// 小位移上限（规范 §1：动效只动透明度与 ≤8px 小位移）。
 pub const SHIFT_MAX: f32 = 8.0;
 

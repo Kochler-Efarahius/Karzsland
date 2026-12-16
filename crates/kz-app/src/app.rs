@@ -64,6 +64,21 @@ pub fn home_shots_dir() -> PathBuf {
     }
 }
 
+/// DIY 卡面字体根序（T77）：生产先 `data/diy-assets/fonts-private`（本地原版
+/// Frank / D-DAY / 方正楷体，不入公开仓）后 `data/diy-assets/fonts`（OFL 替代，
+/// 决策 #46）；测试 harness（media_img_dir = Some 哨兵，T95 口径）只用 OFL 目录
+/// ——快照基线与无私字体环境一致。路径由本层装配注入 DiyPage（core/media 零
+/// 平台依赖同纪律）。
+fn diy_font_roots(test: bool) -> Vec<PathBuf> {
+    let data = data_root();
+    let mut roots = Vec::new();
+    if !test {
+        roots.push(data.join("diy-assets/fonts-private"));
+    }
+    roots.push(data.join("diy-assets/fonts"));
+    roots
+}
+
 /// 数据条版本号（T22-③）：counts.json 的 official_version（数据侧维护，更新数据
 /// 自动跟随——不写死日期）；读失败 → 「—」（防御，不因此崩）。
 fn official_version() -> String {
@@ -266,6 +281,9 @@ pub struct App {
     pub board: pages::board::BoardPage,
     /// 数据分析（T67 三栏骨架；T71 起参数面按卡组落库 / 恢复 +「数据分析」入口）。
     pub analysis: pages::analysis::AnalysisPage,
+    /// DIY 编辑器（T77 批次 a：三栏骨架 + Common{单位|指令} + 后台渲染链；页
+    /// 自管状态，保存 / 发号走 store——App.diy 是卡牌库的 DIY 卡缓存，勿混）。
+    pub diy_editor: pages::diy::DiyPage,
     /// 当前挂起的确认动作（T36：删除卡组 / 官方转 DIY 共用 confirm 浮层）。
     pending_confirm: PendingConfirm,
     /// 系统剪贴板（T47 粘贴导入读侧；写侧走 egui `copy_text` 平台出口）。
@@ -424,6 +442,13 @@ pub fn build_app_ctx(
         deck_edit: pages::deck_edit::DeckEditPage::default(),
         board: pages::board::BoardPage::default(),
         analysis: pages::analysis::AnalysisPage::default(),
+        diy_editor: pages::diy::DiyPage::new_with_ctx(
+            ctx.clone(),
+            pages::diy::DiyAssets {
+                card_make_dir: data_root().join("diy-assets/CardMake"),
+                font_roots: diy_font_roots(media_img_dir.is_some()),
+            },
+        ),
         pending_confirm: PendingConfirm::DeleteDeck,
         // SAFETY: 不传显示句柄（Windows 的 arboard 不需要；sw 探针同款，坑 #0 口径）。
         clipboard: unsafe { egui_winit::clipboard::Clipboard::new(None) },
@@ -572,6 +597,39 @@ impl App {
             return; // 用户取消
         };
         self.import_board_images(ctx, paths);
+    }
+
+    /// T77 DIY「选择插画」：rfd 选单文件（T40 边框钮流程复用）→ 读字节 →
+    /// 页内校验解码（8MB + 魔数走 [`kz_core::diy::decode_image`]）→ 置脏排渲染。
+    /// headless（kittest 无窗口句柄）直接吞请求——rfd 同步模态会挂死测试。
+    fn import_diy_art(&mut self, ctx: &egui::Context) {
+        if self.window_hwnd.is_none() {
+            return;
+        }
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("图片", &["png", "jpg", "jpeg", "webp", "gif"])
+            .pick_file()
+        else {
+            return; // 用户取消
+        };
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) => {
+                self.toast.show(
+                    ctx,
+                    widgets::toast::Kind::Error,
+                    format!("图片读取失败：{e}"),
+                );
+                return;
+            }
+        };
+        let name = path
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if let Err(msg) = self.diy_editor.set_art(bytes, name, ctx.time()) {
+            self.toast.show(ctx, widgets::toast::Kind::Warn, msg);
+        }
     }
 
     /// T59 图片导入管线（选文件与系统拖入共用汇合点）：逐文件独立成败（旧版
@@ -1384,6 +1442,19 @@ impl App {
                 );
                 if let Some(p) = self.analysis.requested_page.take() {
                     self.route.switch_to(p, ctx.time());
+                }
+            } else if self.route.current == pages::Page::Diy {
+                // T77 三栏编辑器（批次 a）：页自管状态 / 后台渲染链；用户库进页
+                // （发号 / 保存），国家图标走 media。
+                self.diy_editor
+                    .show(ui, self.store.as_mut(), &mut self.media, &self.icon_dir);
+                // 页内提示（复制码 / 保存结果 / 发号失败）：取走并 toast。
+                if let Some((kind, msg)) = self.diy_editor.notice.take() {
+                    self.toast.show(ctx, kind, msg);
+                }
+                // 「选择插画」：rfd 选文件 → 页内校验解码入栈（T40 流程复用）。
+                if std::mem::take(&mut self.diy_editor.requested_art_pick) {
+                    self.import_diy_art(ctx);
                 }
             } else if self.route.current == pages::Page::Home {
                 // T22-②③：一二三屏+页底（hero M-19 + 轮播 + 今日一卡 + 页底三列）。

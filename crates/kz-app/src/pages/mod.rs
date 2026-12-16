@@ -11,6 +11,7 @@ pub mod deck_join;
 pub mod deck_new;
 pub mod deck_trash;
 pub mod decks;
+pub mod diy;
 pub mod home;
 pub mod pack_io;
 
@@ -87,7 +88,13 @@ impl Page {
     pub fn implemented(self) -> bool {
         matches!(
             self,
-            Self::Home | Self::Cards | Self::Decks | Self::DeckEdit | Self::Board | Self::Analysis
+            Self::Home
+                | Self::Cards
+                | Self::Decks
+                | Self::DeckEdit
+                | Self::Board
+                | Self::Analysis
+                | Self::Diy
         )
     }
 

@@ -41,9 +41,12 @@ kz-store = { path = "../kz-store" }
 # 5MB 大小轮转自写（tracing-appender 只有按时间轮转），见 logging.rs。
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
-# T94 取证钩子专用（dev-shot，默认关）：image 编 PNG（版本基线 #20；png 解码走
-# kz-media::texture_from_bytes——彩蛋图案 #69⑦ 适配，kz-app 不直依赖 image）；
-# raw-window-handle 取自身 HWND。release 依赖图零新增。
+# T77 DIY 编辑器（渲染链在页面侧装配 RenderJob/ArtLayer 位图）：image 0.25 本就在
+# 正式依赖图（kz-media 同版本，feature 统一后零新增 crate / 编译产物）；从 dev-only
+# 转正式 optional + diy-render 默认 feature——kz-media 公开面无 bytes→RgbaImage 入口
+# （CardSource::decode 为 pub(crate)），插画解码 / 位图持有须本层直用。留审项：
+# 白名单未含本文件，此为任务硬需求的最小改动（任务「禁新增依赖」口径 = 不引入
+# 新 crate，此变更不引入）。
 image = { version = "0.25", optional = true }
 raw-window-handle = { version = "0.6", optional = true }
 # T47 出图 / 导出列表保存对话框（M5 T40 选型拍板「rfd +2KB 延到 T47」，2026-12-15
@@ -51,6 +54,9 @@ raw-window-handle = { version = "0.6", optional = true }
 rfd = "0.18"
 
 [features]
+# T77 DIY 编辑器位图能力（默认开——DIY 是 X1 六导航之一，非可选功能）。
+default = ["diy-render"]
+diy-render = ["dep:image"]
 dev-shot = ["dep:image", "dep:raw-window-handle"]
 # T06（决策 #58①）：serve 显式构建才含 HTTP 栈（kz-api→axum/utoipa/tokio），
 # 默认 GUI 产物零增量（决策 #21：默认不监听任何端口）。
