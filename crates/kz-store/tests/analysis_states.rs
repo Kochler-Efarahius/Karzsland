@@ -57,7 +57,7 @@ fn fresh_db_reaches_v4() {
     let dir = temp_dir("an_v4_fresh");
     let store = Store::open(&dir.join("user.db")).unwrap();
 
-    assert_eq!(schema_version(&store), 4);
+    assert_eq!(schema_version(&store), 5);
     let ts = tables(&store);
     assert!(
         ts.iter().any(|t| t == "analysis_states"),
@@ -112,7 +112,7 @@ fn migrate_v3_to_v4() {
     }
 
     let mut store = Store::open(&db_path).unwrap();
-    assert_eq!(schema_version(&store), 4);
+    assert_eq!(schema_version(&store), 5);
     assert!(
         tables(&store).iter().any(|t| t == "analysis_states"),
         "升 v4 后应有 analysis_states"

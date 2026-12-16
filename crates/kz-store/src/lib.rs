@@ -10,6 +10,7 @@ pub mod analysis;
 pub mod boards;
 pub mod db;
 pub mod decks;
+pub mod diy;
 pub mod packs;
 pub mod settings;
 

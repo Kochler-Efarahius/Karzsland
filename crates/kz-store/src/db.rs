@@ -17,7 +17,7 @@ use rusqlite::{Connection, OptionalExtension};
 const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
 /// 最新 schema 版本。新增迁移：加 `v{n}` 函数、在 [`migrate`] 的 match 补分支、把此值 +1。
-const LATEST_VERSION: u32 = 4;
+const LATEST_VERSION: u32 = 5;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -140,6 +140,7 @@ fn migrate(conn: &Connection) -> Result<()> {
             2 => v2_create_trash(&tx)?,
             3 => v3_create_boards(&tx)?,
             4 => v4_create_analysis_states(&tx)?,
+            5 => v5_create_diy(&tx)?,
             _ => unreachable!("迁移函数缺失：v{next}"),
         }
         tx.execute(
@@ -240,6 +241,127 @@ fn v4_create_analysis_states(conn: &Connection) -> Result<()> {
             deck_id     TEXT PRIMARY KEY,
             params_json TEXT NOT NULL,
             updated_at  TEXT NOT NULL
+        );",
+    )?;
+    Ok(())
+}
+
+/// v5：DIY 五表（T73；tech-design §9.2 M9 行）。diy_cards 全字段 snake_case 列
+/// （旧库 diy_cards 同构，列级对齐便于对照排查；决策 #19 的 JSON 整存口径不适用
+/// ——只有版本快照整存 fields_json）。diy_codes = 发号占用表（upsert，双表判重的
+/// 另一半）；diy_versions = 全字段快照（revert 回写、历史不删）；diy_templates =
+/// 模板预设；diy_packs = 导入包历史。软删只置 deleted_at（回收站快照随 T81 接入；
+/// purge 本轮不做，任务书口径）。缩略图不落列——按码派生存盘文件，读侧判存在性。
+fn v5_create_diy(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE diy_cards (
+            id                TEXT PRIMARY KEY,
+            name              TEXT NOT NULL,
+            english_name      TEXT NOT NULL DEFAULT '',
+            template          TEXT NOT NULL DEFAULT 'unit',
+            card_type         TEXT NOT NULL DEFAULT '步兵单位',
+            nation            TEXT NOT NULL DEFAULT '04苏联',
+            cost              INTEGER,
+            action_cost       INTEGER,
+            attack            INTEGER,
+            defense           INTEGER,
+            hq_defense        INTEGER NOT NULL DEFAULT 20,
+            rarity            TEXT NOT NULL DEFAULT '普通',
+            series            TEXT NOT NULL DEFAULT '基础',
+            set_icon          TEXT NOT NULL DEFAULT '基础',
+            text              TEXT NOT NULL DEFAULT '',
+            keywords_json     TEXT NOT NULL DEFAULT '[]',
+            triggers_json     TEXT NOT NULL DEFAULT '[]',
+            effects_json      TEXT NOT NULL DEFAULT '[]',
+            targets_json      TEXT NOT NULL DEFAULT '[]',
+            playable          INTEGER NOT NULL DEFAULT 1,
+            image_rel         TEXT,
+            type_image_rel    TEXT,
+            corner_image_rel  TEXT,
+            flash_color       TEXT NOT NULL DEFAULT '金色',
+            flash_branch      TEXT NOT NULL DEFAULT '陆军',
+            flash_text        TEXT NOT NULL DEFAULT 'white',
+            show_number       INTEGER NOT NULL DEFAULT 1,
+            symbol_height     REAL NOT NULL DEFAULT 0,
+            overall_height    REAL NOT NULL DEFAULT 0,
+            art_scale         REAL NOT NULL DEFAULT 1,
+            art_height        REAL NOT NULL DEFAULT 1,
+            offset_x          REAL NOT NULL DEFAULT 0,
+            offset_y          REAL NOT NULL DEFAULT 0,
+            name_size         REAL NOT NULL DEFAULT 90,
+            name_color_deep   INTEGER NOT NULL DEFAULT 0,
+            name_dday         INTEGER NOT NULL DEFAULT 0,
+            name_latin_offset REAL NOT NULL DEFAULT 0,
+            text_size         REAL NOT NULL DEFAULT 65,
+            text_custom       INTEGER NOT NULL DEFAULT 0,
+            text_offset       REAL NOT NULL DEFAULT 0,
+            text_latin_offset REAL NOT NULL DEFAULT 4,
+            keyword_height    REAL NOT NULL DEFAULT 0,
+            cost_offset       REAL NOT NULL DEFAULT 0,
+            action_offset     REAL NOT NULL DEFAULT 0,
+            stat_offset       REAL NOT NULL DEFAULT 0,
+            show_country      INTEGER NOT NULL DEFAULT 1,
+            country_scale     REAL NOT NULL DEFAULT 1,
+            country_offset_x  REAL NOT NULL DEFAULT 0,
+            country_offset_y  REAL NOT NULL DEFAULT 0,
+            show_category     INTEGER NOT NULL DEFAULT 1,
+            category_scale    REAL NOT NULL DEFAULT 1,
+            category_offset_x REAL NOT NULL DEFAULT 0,
+            category_offset_y REAL NOT NULL DEFAULT 0,
+            set_icon_scale    REAL NOT NULL DEFAULT 1,
+            set_icon_offset_x REAL NOT NULL DEFAULT 0,
+            set_icon_offset_y REAL NOT NULL DEFAULT 0,
+            bar_show          INTEGER NOT NULL DEFAULT 0,
+            bar_rgb           TEXT NOT NULL DEFAULT '0,0,0',
+            show_footer       INTEGER NOT NULL DEFAULT 0,
+            footer_text       TEXT NOT NULL DEFAULT '',
+            footer_size       REAL NOT NULL DEFAULT 60,
+            footer_offset_x   REAL NOT NULL DEFAULT 0,
+            footer_offset_y   REAL NOT NULL DEFAULT 0,
+            layout_version    INTEGER NOT NULL DEFAULT 2,
+            version           INTEGER NOT NULL DEFAULT 1,
+            created_at        TEXT NOT NULL,
+            updated_at        TEXT NOT NULL,
+            deleted_at        TEXT
+        );
+
+        CREATE TABLE diy_codes (
+            code      TEXT PRIMARY KEY,
+            card_id   TEXT NOT NULL,
+            issued_at TEXT NOT NULL,
+            note      TEXT
+        );
+
+        CREATE TABLE diy_versions (
+            id          TEXT PRIMARY KEY,
+            card_id     TEXT NOT NULL,
+            version     INTEGER NOT NULL,
+            fields_json TEXT NOT NULL,
+            created_at  TEXT NOT NULL
+        );
+
+        CREATE INDEX idx_diy_versions_card ON diy_versions(card_id, version);
+
+        CREATE TABLE diy_templates (
+            id         TEXT PRIMARY KEY,
+            kind       TEXT NOT NULL DEFAULT 'corner',
+            name       TEXT NOT NULL,
+            image_rel  TEXT,
+            color_rgb  TEXT,
+            offset_x   REAL NOT NULL DEFAULT 0,
+            offset_y   REAL NOT NULL DEFAULT 0,
+            scale      REAL NOT NULL DEFAULT 1,
+            text       TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE diy_packs (
+            id             TEXT PRIMARY KEY,
+            count          INTEGER NOT NULL,
+            template_count INTEGER NOT NULL DEFAULT 0,
+            created_at     TEXT NOT NULL,
+            note           TEXT
         );",
     )?;
     Ok(())
