@@ -2,6 +2,7 @@
 # docs/05-进度/2026-12/2026-12-11.md 补记二十三～二十九），占满 num-cpus
 # 即与其他测试互斥串行，其余测试照常并行。
 # T67：分析页快照在独立测试二进制（tests/analysis_page.rs），同用 wgpu——并入互斥。
+# T77：DIY 编辑器测试二进制（tests/diy_page.rs）同用 wgpu 快照——并入互斥。
 [[profile.default.overrides]]
-filter = "binary(snapshots) | binary(analysis_page)"
+filter = "binary(snapshots) | binary(analysis_page) | binary(diy_page)"
 threads-required = "num-cpus"

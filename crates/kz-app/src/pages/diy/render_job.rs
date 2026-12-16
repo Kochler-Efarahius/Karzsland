@@ -54,11 +54,14 @@ impl ArtInput {
     }
 }
 
-/// 后台任务：(请求 id, 卡面样式, 插画输入)。全 owned / Arc（Send）。
+/// 后台任务：(请求 id, 卡面样式, 插画输入, 自定义种类图)。全 owned / Arc（Send）。
 pub struct RenderJob {
     pub id: u64,
     pub style: CardStyle,
     pub art: Option<ArtInput>,
+    /// 自定义种类图（type 预设应用 / 载入卡后入栈；kz-media 公开面收 owned
+    /// 位图，每任务一次 memcpy——与插画通道同口径，挂账实机）。
+    pub type_image: Option<Arc<RgbaImage>>,
 }
 
 /// 回包：(请求 id, 结果)。`Err` = 结构性素材缺失 / 解码失败，画布保留旧帧。
@@ -123,13 +126,19 @@ fn worker(
         while let Ok(later) = rx.try_recv() {
             latest = later;
         }
-        let RenderJob { id, mut style, art } = latest;
+        let RenderJob {
+            id,
+            mut style,
+            art,
+            type_image,
+        } = latest;
         style.art = art.map(|a| ArtLayer {
             image: (*a.image).clone(),
             scale: a.scale,
             height: a.height,
             offset: a.offset,
         });
+        style.type_image = type_image.map(|t| (*t).clone());
         let f = fonts.get_or_insert_with(|| {
             let roots: Vec<&std::path::Path> = font_roots.iter().map(|p| p.as_path()).collect();
             DiyFonts::load(&roots)
@@ -144,8 +153,8 @@ fn worker(
 }
 
 /// 工作副本 + 模式 → 渲染样式（字段映射见模块头；插画不在此装配——走
-/// [`RenderJob::art`] 免拷贝通道）。批次 a 只画 Common 两模板，总部 / 闪卡样式
-/// 字段同样装配好（渲染器四模板全支持，模式解锁即用）。
+/// [`RenderJob::art`] 免拷贝通道）。四模式样式全装配（渲染器四模板全支持）。
+/// 自定义种类图走 [`RenderJob::type_image`] 通道（T78 预设应用 / 载入卡）。
 pub fn build_style(card: &DiyCardFull, mode: Mode) -> CardStyle {
     let code = diy_nation_code(card.nation);
     let nat = nation::nation(code);

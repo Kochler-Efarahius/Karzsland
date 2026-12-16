@@ -1,5 +1,6 @@
-//! DIY 编辑器状态（T77 批次 a）：工作副本 [`DiyCardFull`]、模式、视图（缩放 / 平移）、
-//! 渲染记账（请求 id + 在途）、脏标志 + 保存态、卡列表缓存。
+//! DIY 编辑器状态（T77）：工作副本 [`DiyCardFull`]、模式、视图（缩放 / 平移）、
+//! 渲染记账（请求 id + 在途）、脏标志 + 保存态、卡列表 / 版本 / 预设缓存、
+//! 自定义种类图与角标、模板预设编辑器（批次 b）。
 //!
 //! 字段口径对齐旧库 `frontend/js/pages/diy.js` 初始 state 块（T73
 //! [`kz_core::diy::DiyCardFull`] 已按它建默认值）；视图状态（zoom/pan）对齐
@@ -7,26 +8,27 @@
 //! [`kz_core::diy::DiyCardFull::default`] 为准（rarity 默认「普通」为需求方
 //! 2026-12-16 拍板，非旧版「特殊」）。
 //!
-//! 批次 a 交互面：左栏 Common{Unit|Order}、右栏基础；Location / Flash / Preset
-//! 三模式只挂占位钮（批次 b 补左栏）。
+//! 模式语义（旧版 setMode L768-778，批次 b 落）：**单 state 切模板**——切
+//! location / flash 即改 `template` 字段（同一张卡换渲染模板，非四份草稿）；
+//! preset 不动 template；切回 common 恒 unit（旧版判据「当前 template 是否
+//! order」，切过总部 / 闪卡后 template 已是 location / flash）。
 
 use std::sync::Arc;
 
 use egui::Vec2;
 use image::RgbaImage;
-use kz_core::diy::{DiyCardFull, DiyTemplateKind};
+use kz_core::diy::{DiyCardFull, DiyTemplateKind, DiyTemplatePreset};
 
-/// 编辑器模式（旧版 MODES 四枚）。批次 a 只 [`Mode::Common`] 可选，
-/// 其余三枚占位禁用（批次 b 补）。
+/// 编辑器模式（旧版 MODES 四枚，批次 b 全部可选）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
     /// 单位 / 指令（内嵌模板二选一；与旧版 common + template unit/order 同构）。
     Common(DiyTemplateKind),
-    /// 总部（占位）。
+    /// 总部。
     Location,
-    /// 闪卡（占位）。
+    /// 闪卡。
     Flash,
-    /// 模板预设（占位）。
+    /// 模板预设（右栏本地模板库；左栏为预设编辑器）。
     Preset,
 }
 
@@ -46,6 +48,44 @@ impl Mode {
             Self::Flash => "闪卡",
             Self::Preset => "模板预设",
         }
+    }
+}
+
+/// 模式行按钮目标（左栏四枚段钮的上报；common 按钮不带子模板——落点由
+/// [`apply_mode`] 按旧版判据推导）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ModeTarget {
+    Common,
+    Location,
+    Flash,
+    Preset,
+}
+
+/// 模式切换落点（旧版 setMode L768-778 语义）：**单 state 切模板**——非 preset
+/// 目标把 `template` 一并改掉（同一张卡换渲染模板，非多份草稿）；preset 不动
+/// template（切回 common 恢复原 unit / order——「common 内记忆」）。切回 common
+/// 恒 unit：旧版判据是「当前 template 是否 order」，而切过总部 / 闪卡后
+/// template 已是 location / flash，判据必假。返回新 mode（调用方写入 state）。
+pub fn apply_mode(template: &mut DiyTemplateKind, target: ModeTarget) -> Mode {
+    match target {
+        ModeTarget::Common => {
+            let k = if *template == DiyTemplateKind::Order {
+                DiyTemplateKind::Order
+            } else {
+                DiyTemplateKind::Unit
+            };
+            *template = k;
+            Mode::Common(k)
+        }
+        ModeTarget::Location => {
+            *template = DiyTemplateKind::Location;
+            Mode::Location
+        }
+        ModeTarget::Flash => {
+            *template = DiyTemplateKind::Flash;
+            Mode::Flash
+        }
+        ModeTarget::Preset => Mode::Preset,
     }
 }
 
@@ -87,6 +127,111 @@ pub const VIEW_KEEP: f32 = 80.0;
 pub const CANVAS_W: u32 = 1000;
 pub const CANVAS_H: u32 = 1404;
 
+/// 已上传的预设输入图（rfd 选件 → data URL + 解码位图；解码失败仅存 URL——
+/// 保存链 [`kz_core::diy::decode_image`] 会再校验拒收）。
+#[derive(Clone, Debug)]
+pub struct UploadedImg {
+    pub name: String,
+    pub data_url: String,
+    pub rgba: Option<Arc<RgbaImage>>,
+}
+
+impl UploadedImg {
+    pub fn new(name: String, data_url: String, rgba: Option<Arc<RgbaImage>>) -> Self {
+        Self {
+            name,
+            data_url,
+            rgba,
+        }
+    }
+}
+
+/// 预设输入图槽位（左栏上传钮 → rfd 回填目标）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PresetSlot {
+    /// 01 国标底色图。
+    Bar,
+    /// 02 种类图（type 型必备）。
+    Type,
+    /// 03 词条图。
+    Keyword,
+    /// 04 角标图（corner 型必备）。
+    Corner,
+}
+
+/// 总部模板芯片（样机 location.png 01 节五枚 + 自定义）：国名 / 国家 / 英文名
+/// 占位（芯片点击 = 套国家 + 英文名预填；字体键随国家派生，T76 渲染口径）。
+/// 前缀以 kz-media nation.rs NATIONS 表为准（任务书笔误伦敦=02英国、阿登=01德国
+/// 已核对修正）。
+pub const LOC_CHIPS: [(&str, kz_core::Nation, &str); 5] = [
+    ("莫斯科", kz_core::Nation::SovietUnion, "MOSCOW"),
+    ("华盛顿", kz_core::Nation::UnitedStates, "WASHINGTON"),
+    ("伦敦", kz_core::Nation::UnitedKingdom, "LONDON"),
+    ("阿登", kz_core::Nation::Germany, "ARDENNES"),
+    ("仰光", kz_core::Nation::Japan, "RANGOON"),
+];
+
+/// 模板预设编辑器（Preset 模式左栏输入集；T78 任务书 4 节结构——与旧版
+/// presetKind 单选不同，本版四节并列，保存时在命名浮层选类型，偏差留审）。
+#[derive(Debug, Default)]
+pub struct PresetEditor {
+    /// 01 国标底色图（bar 型可选图；旧版 bar 只有 RGB）。
+    pub bar_img: Option<UploadedImg>,
+    /// 02 种类图（type 型必备）。
+    pub type_img: Option<UploadedImg>,
+    /// 03 词条图（keyword 型可选图；应用链不消费 keyword 图——旧版同口径）。
+    pub kw_img: Option<UploadedImg>,
+    /// 04 角标图（corner 型必备）。
+    pub corner_img: Option<UploadedImg>,
+    /// 02 种类 H / V / 缩放（应用 type 预设时写 categoryOffsetX/Y/Scale）。
+    pub type_h: f64,
+    pub type_v: f64,
+    pub type_scale: f64,
+    /// 04 角标 H / V / 缩放（应用 corner 预设时写 setIconOffsetX/Y/Scale）。
+    pub corner_h: f64,
+    pub corner_v: f64,
+    pub corner_scale: f64,
+    /// 03 词条名（≤80；keyword 型必备，应用时追加词条去重）。
+    pub kw_text: String,
+    /// 03 英文 / 缩写（≤40；模型无列，会话态——偏差留审）。
+    pub kw_abbr: String,
+}
+
+impl PresetEditor {
+    /// 缩放默认 1（旧版 presetScale 初值口径）。
+    fn new() -> Self {
+        Self {
+            type_scale: 1.0,
+            corner_scale: 1.0,
+            ..Self::default()
+        }
+    }
+
+    /// 回填上传图（rfd 选件；app.rs 读字节后调）。解码失败 rgba = None 仍收
+    /// （保存链 decode_image 再校验）。
+    pub fn set_img(&mut self, slot: PresetSlot, img: UploadedImg) {
+        match slot {
+            PresetSlot::Bar => self.bar_img = Some(img),
+            PresetSlot::Type => self.type_img = Some(img),
+            PresetSlot::Keyword => self.kw_img = Some(img),
+            PresetSlot::Corner => self.corner_img = Some(img),
+        }
+    }
+
+    /// 取槽位图（保存校验用）。
+    pub fn img(&self, slot: PresetSlot) -> Option<&UploadedImg> {
+        match slot {
+            PresetSlot::Bar => self.bar_img.as_ref(),
+            PresetSlot::Type => self.type_img.as_ref(),
+            PresetSlot::Keyword => self.kw_img.as_ref(),
+            PresetSlot::Corner => self.corner_img.as_ref(),
+        }
+    }
+}
+
+/// 总部芯片选中态（0 = 自定义；1..=5 = [`LOC_CHIPS`] 序）。
+pub type LocChipSel = usize;
+
 /// 编辑器纯数据状态（App 挂 [`super::DiyPage`]，本结构在其内）。
 pub struct DiyEditorState {
     /// 工作副本（保存 = 整卡进 store；字段即左栏各控件的绑定目标）。
@@ -121,10 +266,29 @@ pub struct DiyEditorState {
     /// 插画 base64 data URL（保存时原样进 [`kz_store::Store::diy_image_put`]；
     /// 校验入口 [`kz_core::diy::decode_image`] 与落库共用同一串）。
     pub art_data_url: Option<String>,
-    /// DIY 卡列表缓存（右栏 DIY 库节计数用；行 UI 与载入 T78 接）。
+    /// DIY 卡列表缓存（右栏 DIY 库行；载入 / 删除 / 新卡 T78 接）。
     pub cards_cache: Vec<DiyCardFull>,
     /// 保存请求挂起（等最新帧到位；`DiyPage::poll` 消费）。
     pub save_requested: bool,
+    /// 版本历史缓存（右栏版本列表；保存 / 回滚 / 载入 / 新卡后刷新）。
+    pub versions: Vec<kz_store::diy::DiyVersionEntry>,
+    /// 自定义种类图位图（渲染输入；type 预设应用 / 载入卡时入栈）。
+    pub type_image: Option<Arc<RgbaImage>>,
+    /// 自定义种类图 data URL（保存时进 diy_side_image_put(Type)）。
+    pub type_image_data_url: Option<String>,
+    /// 自定义种类图文件名（灰字回显）。
+    pub type_image_name: String,
+    /// 自定义角标 data URL（保存时进 diy_side_image_put(Corner)；kz-media 渲染
+    /// 器无自定义角标入口——图落盘不画，偏差留审）。
+    pub corner_image_data_url: Option<String>,
+    /// 自定义角标文件名（灰字回显）。
+    pub corner_image_name: String,
+    /// 模板预设列表缓存（右栏本地模板库；保存 / 删除 / 导入后刷新）。
+    pub presets: Vec<DiyTemplatePreset>,
+    /// 预设编辑器（Preset 模式左栏输入集）。
+    pub preset: PresetEditor,
+    /// 总部芯片选中态（0 = 自定义）。
+    pub loc_chip: LocChipSel,
 }
 
 impl Default for DiyEditorState {
@@ -158,6 +322,15 @@ impl Default for DiyEditorState {
             art_data_url: None,
             cards_cache: Vec::new(),
             save_requested: false,
+            versions: Vec::new(),
+            type_image: None,
+            type_image_data_url: None,
+            type_image_name: String::new(),
+            corner_image_data_url: None,
+            corner_image_name: String::new(),
+            presets: Vec::new(),
+            preset: PresetEditor::new(),
+            loc_chip: 0,
         }
     }
 }
@@ -189,6 +362,16 @@ impl DiyEditorState {
             SaveState::Saved => "本地保存",
         };
         format!("DIY · 导入码 {code} · {tail}")
+    }
+
+    /// 模板字段 → DIY 库行标签（旧版 renderLibrary i 位：总部 / 闪卡 / 指令 / 单位）。
+    pub fn template_label(t: DiyTemplateKind) -> &'static str {
+        match t {
+            DiyTemplateKind::Location => "总部",
+            DiyTemplateKind::Flash => "闪卡",
+            DiyTemplateKind::Order => "指令",
+            DiyTemplateKind::Unit => "单位",
+        }
     }
 }
 
@@ -223,5 +406,53 @@ mod tests {
         assert_eq!(Mode::default().label(), "单位 · 指令");
         assert_eq!(Mode::Location.label(), "总部");
         assert_eq!(Mode::Preset.label(), "模板预设");
+    }
+
+    /// 旧版 setMode L768-778：单 state 切模板；preset 不动 template；回 common
+    /// 恒 unit（判据「当前 template 是否 order」，切过总部 / 闪卡后必假）。
+    #[test]
+    fn apply_mode_matches_legacy_set_mode() {
+        let mut t = DiyTemplateKind::Unit;
+        let m = apply_mode(&mut t, ModeTarget::Location);
+        assert_eq!(m, Mode::Location);
+        assert_eq!(t, DiyTemplateKind::Location, "切总部即改 template");
+        let m = apply_mode(&mut t, ModeTarget::Common);
+        assert_eq!(t, DiyTemplateKind::Unit, "从总部回 common 恒单位");
+        assert_eq!(m, Mode::Common(DiyTemplateKind::Unit));
+        // 指令 → 总部 → 指令：common 按钮回指令（template=location 判据假 →
+        // unit——与旧版一致；指令记忆仅 preset 往返保留）。
+        let mut t = DiyTemplateKind::Order;
+        apply_mode(&mut t, ModeTarget::Location);
+        let m = apply_mode(&mut t, ModeTarget::Common);
+        assert_eq!(t, DiyTemplateKind::Unit);
+        assert_eq!(m, Mode::Common(DiyTemplateKind::Unit));
+        // preset 往返：template 不动（common unit/order 记忆）。
+        let mut t = DiyTemplateKind::Order;
+        let m = apply_mode(&mut t, ModeTarget::Preset);
+        assert_eq!(m, Mode::Preset);
+        assert_eq!(t, DiyTemplateKind::Order, "preset 不改 template");
+        let m = apply_mode(&mut t, ModeTarget::Common);
+        assert_eq!(m, Mode::Common(DiyTemplateKind::Order), "切预设回指令恢复");
+        apply_mode(&mut t, ModeTarget::Flash);
+        assert_eq!(t, DiyTemplateKind::Flash);
+    }
+
+    #[test]
+    fn template_labels_match_library() {
+        use DiyTemplateKind::{Flash, Location, Order, Unit};
+        assert_eq!(DiyEditorState::template_label(Location), "总部");
+        assert_eq!(DiyEditorState::template_label(Flash), "闪卡");
+        assert_eq!(DiyEditorState::template_label(Order), "指令");
+        assert_eq!(DiyEditorState::template_label(Unit), "单位");
+    }
+
+    #[test]
+    fn loc_chips_nations_match_nation_table() {
+        // 芯片国家前缀以 kz-media nation.rs NATIONS 表为准（任务书笔误已核对）。
+        assert_eq!(kz_core::diy::diy_nation_code(LOC_CHIPS[0].1), "04苏联");
+        assert_eq!(kz_core::diy::diy_nation_code(LOC_CHIPS[1].1), "05美国");
+        assert_eq!(kz_core::diy::diy_nation_code(LOC_CHIPS[2].1), "02英国");
+        assert_eq!(kz_core::diy::diy_nation_code(LOC_CHIPS[3].1), "01德国");
+        assert_eq!(kz_core::diy::diy_nation_code(LOC_CHIPS[4].1), "03日本");
     }
 }

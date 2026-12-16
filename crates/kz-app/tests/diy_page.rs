@@ -73,6 +73,12 @@ fn with_app<R>(h: &Harness<'static, HeldApp>, f: impl FnOnce(&App) -> R) -> R {
     f(g.as_ref().expect("app"))
 }
 
+/// 可变状态直驱（坑 #21：编辑工作副本不经键盘输入）。
+fn with_app_mut<R>(h: &Harness<'static, HeldApp>, f: impl FnOnce(&mut App) -> R) -> R {
+    let mut g = h.state().lock().unwrap();
+    f(g.as_mut().expect("app"))
+}
+
 /// 左栏滚动（自绘 scroll_region：悬停消费 smooth_scroll_delta，当帧钳制）。
 /// `down_px` = 向下滚的像素量。
 fn scroll_left_col(h: &mut Harness<'static, HeldApp>, down_px: f32) {
@@ -181,16 +187,31 @@ fn diy_mode_switch_triggers_render() {
     // 兵种候选过滤为指令 / 反制（updateTypeOptions 联动）。
     let card_type = with_app(&h, |a| a.diy_editor.st.card.card_type.clone());
     assert_eq!(card_type, "指令", "指令模式候选首项");
-    // 总部 / 闪卡 / 模板预设禁用（批次 b）：点击不换模式。
+    // 总部可点（批次 b）：单 state 切模板（setMode 语义）。
     h.get_by_label("总部").click();
     h.run();
     with_app(&h, |a| {
         assert!(
             matches!(
                 a.diy_editor.st.mode,
-                kz_app::pages::diy::state::Mode::Common(_)
+                kz_app::pages::diy::state::Mode::Location
             ),
-            "总部占位禁用，模式不应变化"
+            "总部模式应切换"
+        );
+        assert_eq!(
+            a.diy_editor.st.card.template.as_str(),
+            "location",
+            "切总部即改 template"
+        );
+    });
+    // 回单位 / 指令：从总部回 common 恒单位（旧版判据「template 是否 order」）。
+    h.get_by_label("单位 / 指令").click();
+    h.run();
+    with_app(&h, |a| {
+        assert_eq!(
+            a.diy_editor.st.card.template.as_str(),
+            "unit",
+            "从总部回 common 恒单位"
         );
     });
 }
@@ -344,7 +365,7 @@ fn diy_art_pick_requested() {
     assert!(!picked, "请求应被 app.rs 取走（rfd 空跑）");
 }
 
-/// 禁用态：导出 PNG / 打包 DIY zip / 三枚占位模式钮 a11y 标记 disabled（T79/T78）。
+/// 禁用态：导出 PNG / 打包 DIY zip / 导入 / 导出预设 a11y 标记 disabled（T79）。
 #[test]
 fn diy_disabled_placeholders() {
     let mut h = diy_harness();
@@ -361,9 +382,16 @@ fn diy_disabled_placeholders() {
             .is_disabled(),
         "打包 zip 应为 T79 占位禁用"
     );
+    // 模板预设页导入 / 导出预设（T79 zip 通道）。
+    h.get_by_label("模板预设").click();
+    h.run();
     assert!(
-        h.get_by_label("总部").accesskit_node().is_disabled(),
-        "总部模式批次 b 占位禁用"
+        h.get_by_label("导入预设").accesskit_node().is_disabled(),
+        "导入预设应为 T79 占位禁用"
+    );
+    assert!(
+        h.get_by_label("导出预设").accesskit_node().is_disabled(),
+        "导出预设应为 T79 占位禁用"
     );
 }
 
@@ -385,4 +413,389 @@ fn click_at(h: &mut Harness<'static, HeldApp>, pos: egui::Pos2) {
         modifiers: egui::Modifiers::NONE,
     });
     h.run_steps(1);
+}
+
+// ============================================================================
+// 批次 b（T77b / T78）：三模式快照 + 版本历史 / DIY 库 / 模板预设真库链
+// ============================================================================
+
+/// 临时库目录守卫（analysis_page.rs TempDb 同款）。
+struct TempDb(PathBuf);
+
+impl Drop for TempDb {
+    fn drop(&mut self) {
+        let dead = self.0.with_file_name(format!(
+            "{}-dead",
+            self.0.file_name().unwrap_or_default().to_string_lossy()
+        ));
+        if std::fs::rename(&self.0, &dead).is_ok() {
+            let _ = std::fs::remove_dir_all(dead);
+        } else {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
+/// 带临时用户库的 DIY harness（步长 1/60——防抖 / 保存链走真实时间推进）。
+fn diy_store_harness(tag: &str) -> (Harness<'static, HeldApp>, Arc<TempDb>) {
+    let temp = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir = temp.join(format!("kz-app-diy-{}-{tag}-{nanos}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("建临时目录");
+    let guard = Arc::new(TempDb(dir));
+    let store = kz_store::Store::open(&guard.0.join("user.db")).expect("打开临时用户库");
+    let holder: HeldApp = Default::default();
+    let setup_holder = holder.clone();
+    let h = Harness::builder()
+        .with_size(egui::vec2(1440.0, 794.0))
+        .with_step_dt(1.0 / 60.0)
+        .with_max_steps(1024)
+        .with_context_setup(move |ctx| {
+            let app = build_app_ctx(
+                ctx,
+                load_official().expect("官方数据加载失败"),
+                false,
+                Some(PathBuf::from(".kittest-no-media")),
+                AppState::default(),
+                Some(store),
+            );
+            *setup_holder.lock().unwrap() = Some(app);
+        })
+        .build_ui_state(
+            move |ui, app: &mut HeldApp| {
+                app.lock()
+                    .unwrap()
+                    .as_mut()
+                    .expect("with_context_setup 未构造 App")
+                    .ui(ui);
+            },
+            holder,
+        );
+    goto_diy(&h);
+    (h, guard)
+}
+
+/// 右栏滚动（自绘 scroll_region：悬停消费 smooth_scroll_delta，当帧钳制）。
+fn scroll_right_col(h: &mut Harness<'static, HeldApp>, down_px: f32) {
+    h.hover_at(egui::Pos2::new(1250.0, 400.0));
+    h.run_steps(1);
+    wheel(h, -down_px, 1);
+    h.run();
+}
+
+/// 等保存链落库完成（Saved 且渲染静默）。
+fn wait_saved(h: &mut Harness<'static, HeldApp>) {
+    wait_settled(h);
+    for _ in 0..200 {
+        h.run();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let saved = with_app(h, |a| {
+            a.diy_editor.st.save == kz_app::pages::diy::state::SaveState::Saved
+                && !a.diy_editor.st.render_pending()
+                && a.diy_editor.persisted
+        });
+        if saved {
+            return;
+        }
+    }
+    panic!("保存未在限定时间（10s）内落库");
+}
+
+/// 总部模式快照（T77b）：五国芯片 + 自定义 / 英文名 / 总部血量 / 启用遮罩；
+/// 渲染真跑（总部模板 1000×1404）。
+#[test]
+fn diy_location_mode_snapshot() {
+    let mut h = diy_harness();
+    wait_render(&mut h);
+    h.get_by_label("总部").click();
+    wait_settled(&mut h);
+    h.run();
+    h.snapshot_options("diy_location_mode", &opts());
+    for label in [
+        "英文名 输入",
+        "数值 总部血量 加",
+        "莫斯科",
+        "华盛顿",
+        "伦敦",
+        "阿登",
+        "仰光",
+        "自定义",
+    ] {
+        h.get_by_label(label);
+    }
+    // 芯片点击 = 套国家 + 英文名占位（setMode 单 state 语义照旧版）。
+    h.get_by_label("莫斯科").click();
+    wait_settled(&mut h);
+    with_app(&h, |a| {
+        let st = &a.diy_editor.st;
+        assert_eq!(
+            st.card.nation,
+            kz_core::Nation::SovietUnion,
+            "莫斯科芯片 = 04苏联"
+        );
+        assert_eq!(st.card.english_name, "MOSCOW", "英文名占位预填");
+        assert_eq!(st.loc_chip, 1);
+    });
+    let tex_size = with_app(&h, |a| {
+        a.diy_editor
+            .texture_handle()
+            .map(|t| t.resolution())
+            .expect("总部渲染应已上传纹理")
+    });
+    assert_eq!(tex_size, [1000, 1404]);
+}
+
+/// 闪卡模式快照（T77b）：6 色圆点 + 分支段钮 + 字色段钮；色点选中 → flash_color。
+#[test]
+fn diy_flash_mode_snapshot() {
+    let mut h = diy_harness();
+    wait_render(&mut h);
+    h.get_by_label("闪卡").click();
+    wait_settled(&mut h);
+    // 点红色圆点（a11y 名 = 闪卡颜色 红色）。
+    h.get_by_label("闪卡颜色 红色").click();
+    wait_settled(&mut h);
+    h.run();
+    h.snapshot_options("diy_flash_mode", &opts());
+    for label in [
+        "闪卡颜色 金色",
+        "闪卡颜色 红色",
+        "闪卡颜色 黑色",
+        "闪卡颜色 青色",
+        "白字",
+        "黑字",
+        "陆军",
+        "空军",
+        "指令",
+    ] {
+        h.get_by_label(label);
+    }
+    with_app(&h, |a| {
+        assert_eq!(
+            a.diy_editor.st.card.flash_color,
+            kz_core::diy::FlashColor::Red
+        );
+        assert_eq!(a.diy_editor.st.card.template.as_str(), "flash");
+    });
+}
+
+/// 模板预设模式快照（T78）：左栏四节 + 右栏本地模板库（空态）。
+#[test]
+fn diy_preset_mode_snapshot() {
+    let mut h = diy_harness();
+    wait_render(&mut h);
+    h.get_by_label("模板预设").click();
+    h.run();
+    h.snapshot_options("diy_preset_mode", &opts());
+    for label in [
+        "上传底色图",
+        "上传种类图标",
+        "上传词条图标",
+        "上传角标",
+        "保存当前模板",
+        "导入预设",
+        "导出预设",
+    ] {
+        h.get_by_label(label);
+    }
+}
+
+/// 保存两次 → 两条版本；回滚 V1 → 画布内容回 V1 + 版本 +1（产品 87）。
+#[test]
+fn diy_save_twice_then_revert() {
+    let (mut h, _guard) = diy_store_harness("revert");
+    wait_render(&mut h);
+    // 保存 #1（默认卡名「新制卡」）→ v1。
+    h.get_by_label("保存到 DIY 库").click();
+    wait_saved(&mut h);
+    let code = with_app(&h, |a| a.diy_editor.st.card.code.clone());
+    assert!(!code.is_empty());
+    // 保存 #2（改名「钢铁前线」）→ v2。
+    with_app_mut(&h, |a| {
+        a.diy_editor.st.card.name = "钢铁前线".to_owned();
+        a.diy_editor.st.mark_dirty(0.0);
+    });
+    wait_settled(&mut h);
+    h.get_by_label("保存到 DIY 库").click();
+    wait_saved(&mut h);
+    with_app(&h, |a| {
+        let vs = &a.diy_editor.st.versions;
+        assert_eq!(vs.len(), 2, "保存两次 = 两条版本");
+        assert_eq!(vs[0].version, 2, "版本降序");
+    });
+    // 回滚 v1（confirm 链）→ 卡名回「新制卡」+ 版本 v3（回滚生成新版本）。
+    h.get_by_label("回滚版本 v1").click();
+    h.run();
+    assert!(
+        with_app(&h, |a| a.diy_editor.confirm_active()),
+        "回滚应有二次确认"
+    );
+    h.get_by_label("回滚").click();
+    wait_settled(&mut h);
+    with_app(&h, |a| {
+        let st = &a.diy_editor.st;
+        assert_eq!(st.card.name, "新制卡", "画布内容应回 v1");
+        assert_eq!(st.card.code, code, "回滚码不变");
+        assert_eq!(st.versions.len(), 3, "回滚生成新版本（历史不删）");
+        assert_eq!(st.versions[0].version, 3);
+    });
+}
+
+/// DIY 库：保存两张 → 列表两行（名称 + 模板标签）；载入全字段回填；删非当前卡；
+/// ＋新卡清空 + 新码。
+#[test]
+fn diy_library_load_delete_newcard() {
+    let (mut h, _guard) = diy_store_harness("lib");
+    wait_render(&mut h);
+    // 卡 1：默认名「新制卡」→ 保存。
+    h.get_by_label("保存到 DIY 库").click();
+    wait_saved(&mut h);
+    let code1 = with_app(&h, |a| a.diy_editor.st.card.code.clone());
+    // ＋新卡 → 改名 + 改国家 → 保存卡 2。
+    h.get_by_label("＋新卡").click();
+    wait_settled(&mut h);
+    with_app_mut(&h, |a| {
+        let st = &mut a.diy_editor.st;
+        assert_eq!(st.card.name, "新制卡", "新卡清空回默认");
+        assert!(st.card.code != code1, "新卡应发新码");
+        st.card.name = "高原雄狮".to_owned();
+        st.mark_dirty(0.0);
+    });
+    wait_settled(&mut h);
+    h.get_by_label("保存到 DIY 库").click();
+    wait_saved(&mut h);
+    let code2 = with_app(&h, |a| a.diy_editor.st.card.code.clone());
+    with_app(&h, |a| {
+        assert_eq!(a.diy_editor.st.cards_cache.len(), 2, "库内两张");
+    });
+    // 载入卡 1（点行；右栏滚到底部露出库列表行）→ 全字段回填 + 码切换。
+    scroll_right_col(&mut h, 900.0);
+    h.get_by_label("载入 新制卡").click();
+    wait_settled(&mut h);
+    with_app(&h, |a| {
+        let st = &a.diy_editor.st;
+        assert_eq!(st.card.code, code1, "载入卡 1");
+        assert_eq!(st.card.name, "新制卡");
+        assert!(a.diy_editor.persisted, "载入卡已持久化");
+    });
+    // 删卡 2「高原雄狮」（行尾「删」→ confirm）→ 软删出列表；当前卡不受影响。
+    h.get_by_label("删 高原雄狮").click();
+    h.run();
+    h.get_by_label("确认").click();
+    wait_settled(&mut h);
+    with_app(&h, |a| {
+        assert_eq!(a.diy_editor.st.cards_cache.len(), 1, "删后剩一张");
+        assert_eq!(a.diy_editor.st.card.code, code1, "删非当前卡不切卡");
+    });
+    // ＋新卡（载入态被打断）→ 默认 + 新码。
+    h.get_by_label("＋新卡").click();
+    wait_settled(&mut h);
+    with_app(&h, |a| {
+        let st = &a.diy_editor.st;
+        assert_eq!(st.card.name, "新制卡");
+        assert!(st.card.code != code1 && st.card.code != code2, "再发新码");
+        assert!(!a.diy_editor.persisted);
+    });
+    // 删当前卡（先载入卡 1，再删）→ 自动 ＋新卡（旧版 deleteCard 口径）。
+    h.get_by_label("载入 新制卡").click();
+    wait_settled(&mut h);
+    scroll_right_col(&mut h, 900.0);
+    h.get_by_label("删 新制卡").click();
+    h.run();
+    h.get_by_label("确认").click();
+    wait_settled(&mut h);
+    with_app(&h, |a| {
+        let st = &a.diy_editor.st;
+        assert!(st.cards_cache.is_empty(), "库里唯一一张已删");
+        assert_eq!(st.card.name, "新制卡", "删当前卡 = 自动新卡（默认态）");
+        assert!(!a.diy_editor.persisted);
+        assert!(st.card.code != code1, "自动补发新码");
+    });
+}
+
+/// 模板预设链（T78）：命名浮层保存国标预设（bar 型取当前 RGB）→ 应用 =
+/// bar_show + RGB；词条预设保存 + 应用 = 追加词条去重；删除预设 confirm。
+#[test]
+fn diy_preset_save_apply_chain() {
+    let (mut h, _guard) = diy_store_harness("preset");
+    wait_render(&mut h);
+    // 当前 RGB 改红（bar 型取「当前 RGB」）。
+    with_app_mut(&h, |a| {
+        a.diy_editor.st.card.layout.bar_rgb = [178, 45, 63];
+    });
+    h.get_by_label("模板预设").click();
+    h.run();
+    // 打开命名浮层 → 输名称 → 确认（默认类型 = 国标底色）。
+    h.get_by_label("保存当前模板").click();
+    h.run();
+    assert!(
+        with_app(&h, |a| a.diy_editor.name_modal_active()),
+        "命名浮层应打开"
+    );
+    h.get_by_label("预设名 输入").click();
+    h.get_by_label("预设名 输入").type_text("赤红底色");
+    h.run();
+    h.get_by_label("保存预设").click();
+    wait_settled(&mut h);
+    with_app(&h, |a| {
+        assert_eq!(a.diy_editor.st.presets.len(), 1, "预设已入库");
+        let p = &a.diy_editor.st.presets[0];
+        assert_eq!(p.name, "赤红底色");
+        assert_eq!(p.color_rgb, Some([178, 45, 63]));
+    });
+    // 应用 bar 预设 → 卡开底色条 + 取色。
+    h.get_by_label("应用 赤红底色").click();
+    wait_settled(&mut h);
+    with_app(&h, |a| {
+        let st = &a.diy_editor.st;
+        assert!(st.card.layout.bar_show, "应用 bar = bar_show");
+        assert_eq!(st.card.layout.bar_rgb, [178, 45, 63], "应用 bar = 取色");
+    });
+    // 词条预设：先填词条名 → 命名浮层切「词条」类型 → 保存 → 应用。
+    with_app_mut(&h, |a| {
+        a.diy_editor.st.preset.kw_text = "坚守".to_owned();
+    });
+    h.get_by_label("保存当前模板").click();
+    h.run();
+    h.get_by_label("预设名 输入").click();
+    h.get_by_label("预设名 输入").type_text("坚守词条");
+    h.run();
+    h.get_by_label("类型 词条").click();
+    h.run();
+    h.get_by_label("保存预设").click();
+    wait_settled(&mut h);
+    h.get_by_label("应用 坚守词条").click();
+    wait_settled(&mut h);
+    with_app(&h, |a| {
+        let kws = &a.diy_editor.st.card.keywords;
+        assert!(kws.iter().any(|k| k == "坚守"), "应用词条 = 追加");
+    });
+    // 再次应用 = 去重（仍 1 条）。
+    h.get_by_label("应用 坚守词条").click();
+    wait_settled(&mut h);
+    with_app(&h, |a| {
+        assert_eq!(
+            a.diy_editor
+                .st
+                .card
+                .keywords
+                .iter()
+                .filter(|k| *k == "坚守")
+                .count(),
+            1,
+            "应用词条去重"
+        );
+    });
+    // 删除国标预设（confirm）→ 列表剩 1。
+    h.get_by_label("删除 赤红底色").click();
+    h.run();
+    h.get_by_label("确认").click();
+    wait_settled(&mut h);
+    with_app(&h, |a| {
+        assert_eq!(a.diy_editor.st.presets.len(), 1);
+        assert_eq!(a.diy_editor.st.presets[0].name, "坚守词条");
+    });
 }

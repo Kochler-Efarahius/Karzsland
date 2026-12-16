@@ -214,7 +214,8 @@ pub fn show(ui: &mut egui::Ui, st: &mut DiyEditorState, texture: Option<&egui::T
 }
 
 /// 齿轮切换（M-17 过渡入口）：记录过渡起点缩放，gen 推进；`drag = None` 断拖。
-fn switch_gear(ctx: &egui::Context, st: &mut DiyEditorState, mode: ZoomMode) {
+/// pub(crate)：载入卡 / ＋新卡的 fit 缩放复用（mod.rs 编排）。
+pub fn switch_gear(ctx: &egui::Context, st: &mut DiyEditorState, mode: ZoomMode) {
     if st.zoom_mode == mode {
         return;
     }

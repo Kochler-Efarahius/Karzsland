@@ -8,7 +8,10 @@
 //! 「ab_glyph 默认」的唯一可行落法——ab_glyph 不自带字体）；一份都没有时文字层
 //! 整层跳过（渲染不报错：编辑器预览不能因字体缺失崩）。
 //!
-//! 5 个国家英文名 woff2 仅总部英文名用（T76），本层不加载、不解码 woff2。
+//! 5 个国家英文名字体仅总部英文名用（T76）：`locationEngNameFonts/{Ger|Eng|Jap|
+//! Sov|Usa}.ttf`（T77b 第 0 步已由 woff2 离线转出 ttf 同目录落位；woff2 容器
+//! ab_glyph 不可解码，本层只认 ttf）。五国键命中原版字体；ttf 缺失（无私有字体
+//! 环境）退思源粗体（偏差 D9 回退链保留）。
 //!
 //! 字号口径：canvas `font = "62px X"` 的 px 是 **em**；ab_glyph `PxScale` 是字高
 //! （ascent−descent），用 T45 `em_scale` 同一换算（em × height_unscaled / upem）。
@@ -39,7 +42,13 @@ pub struct DiyFonts {
     /// 「ab_glyph 默认」：首个成功加载的字体（优先级 cjk_bold > cjk_normal >
     /// roboto > latin_demi > latin_med > dday > kaiti）。
     fallback: Option<FontArc>,
+    /// 总部英文名五国原版字体（T77b：`locationEngNameFonts/{Key}.ttf`；缺失 =
+    /// None → [`DiyFonts::location_eng_font`] 退思源粗体）。
+    eng: [Option<FontArc>; 5],
 }
+
+/// 五国键 → ttf 基名（fonts-private 下 `locationEngNameFonts/` 子目录）。
+const ENG_FONT_FILES: [&str; 5] = ["Ger", "Eng", "Jap", "Sov", "Usa"];
 
 /// 字族 → 候选文件名（按序探测每个根目录；先私有名后 OFL 名）。
 const CANDIDATES: [(&str, &[&str]); 7] = [
@@ -73,6 +82,7 @@ impl DiyFonts {
             dday: None,
             kaiti: None,
             fallback: None,
+            eng: [None, None, None, None, None],
         };
         let load = |root: &Path, file: &str| -> Option<FontArc> {
             let bytes = std::fs::read(root.join(file)).ok()?;
@@ -111,6 +121,16 @@ impl DiyFonts {
             .or(f.latin_med.clone())
             .or(f.dday.clone())
             .or(f.kaiti.clone());
+        // 五国英文名字体：各根下 locationEngNameFonts/{Key}.ttf 逐根探测（T77b
+        // 第 0 步 woff2→ttf 落位后命中原版；缺失退 None）。
+        for (slot, base) in f.eng.iter_mut().zip(ENG_FONT_FILES) {
+            for root in roots {
+                if let Some(font) = load(root, &format!("locationEngNameFonts/{base}.ttf")) {
+                    *slot = Some(font);
+                    break;
+                }
+            }
+        }
         f
     }
 
@@ -165,19 +185,40 @@ impl DiyFonts {
     /// 总部英文名字体（T76，diy-render.js L457 国家映射）：
     /// - 楷体键（法/意/波/芬/澳新/中立 + 映射表未命中）→ 方正楷体 → 思源常规
     ///   （与 [`DiyFonts::footer`] 同链，偏差 D3 同口径）；
-    /// - 五国键（德/英/日/苏/美）→ 原版为 `locationEngNameFonts/*.woff2`，
-    ///   **woff2（brotli 容器）ab_glyph 不可解码且禁新增依赖 → 退思源粗体**
-    ///   （偏差 D9，无条件退化：fonts-private 存有 woff2 也读不了）。
+    /// - 五国键（德/英/日/苏/美）→ `locationEngNameFonts/{Key}.ttf`（T77b
+    ///   woff2→ttf 落位后命中原版）；ttf 缺失退思源粗体（偏差 D9 回退链保留）。
     pub fn location_eng_font(&self, key: EngNameFont) -> Option<&FontArc> {
         match key {
             EngNameFont::Kaiti => self.pick(self.kaiti.as_ref(), self.cjk_normal.as_ref()),
-            // D9：五国 woff2 不可解码 → 思源粗体（任务书指定退化路径）
             EngNameFont::Ger
             | EngNameFont::Eng
             | EngNameFont::Jap
             | EngNameFont::Sov
-            | EngNameFont::Usa => self.pick(self.cjk_bold.as_ref(), None),
+            | EngNameFont::Usa => {
+                let slot = match key {
+                    EngNameFont::Ger => 0,
+                    EngNameFont::Eng => 1,
+                    EngNameFont::Jap => 2,
+                    EngNameFont::Sov => 3,
+                    _ => 4,
+                };
+                self.pick(self.eng[slot].as_ref(), self.cjk_bold.as_ref())
+            }
         }
+    }
+
+    /// 五国键是否命中原版 ttf（缺 ttf = false，回退思源粗体；楷体键恒 false）。
+    /// 测试 / 诊断用。
+    pub fn location_eng_native(&self, key: EngNameFont) -> bool {
+        let slot = match key {
+            EngNameFont::Ger => 0,
+            EngNameFont::Eng => 1,
+            EngNameFont::Jap => 2,
+            EngNameFont::Sov => 3,
+            EngNameFont::Usa => 4,
+            EngNameFont::Kaiti => return false,
+        };
+        self.eng[slot].is_some()
     }
 }
 
@@ -268,8 +309,9 @@ mod tests {
         assert!(f.digits().is_none(), "一份字体都没有 → None（文字层跳过）");
     }
 
-    /// T76：总部英文名字体链——OFL 根下楷体键退思源常规（D3 同口径），
-    /// 五国键退思源粗体（D9：woff2 不可解码）。
+    /// T76：总部英文名字体链——OFL 根下楷体键退思源常规（D3 同口径）；
+    /// 五国键按 ttf 在否分流：fonts-private `locationEngNameFonts/` 有 ttf（T77b
+    /// 第 0 步落位，仅本地）→ 断言命中原版；无（公开仓）→ 退思源粗体（D9 链）。
     #[test]
     fn location_eng_font_falls_back_per_key() {
         let f = DiyFonts::load(&[ofl_root().as_path()]);
@@ -278,22 +320,38 @@ mod tests {
             .expect("楷体退思源常规");
         let normal = f.cjk_normal().expect("OFL 思源常规在");
         assert_eq!(kaiti.height_unscaled(), normal.height_unscaled());
-        let five = f
-            .location_eng_font(EngNameFont::Ger)
-            .expect("五国退思源粗体");
-        let bold = f.cjk_bold().expect("OFL 思源粗体在");
-        assert_eq!(
-            five.height_unscaled(),
-            bold.height_unscaled(),
-            "D9：退思源粗体"
-        );
         for key in [
+            EngNameFont::Ger,
             EngNameFont::Eng,
             EngNameFont::Jap,
             EngNameFont::Sov,
             EngNameFont::Usa,
         ] {
             assert!(f.location_eng_font(key).is_some());
+            assert!(!f.location_eng_native(key), "仅 OFL 根不应命中原版 ttf");
+        }
+        // 本地私有字体在（五国 ttf 已落位）→ 双根加载命中原版。
+        let private = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../data/diy-assets/fonts-private");
+        if private.join("locationEngNameFonts").exists() {
+            let fp = DiyFonts::load(&[private.as_path(), ofl_root().as_path()]);
+            for key in [
+                EngNameFont::Ger,
+                EngNameFont::Eng,
+                EngNameFont::Jap,
+                EngNameFont::Sov,
+                EngNameFont::Usa,
+            ] {
+                assert!(
+                    fp.location_eng_native(key),
+                    "fonts-private 五国 ttf 应命中:{key:?}"
+                );
+                assert!(fp.location_eng_font(key).is_some());
+            }
+            assert!(
+                !fp.location_eng_native(EngNameFont::Kaiti),
+                "楷体键不走五国槽位"
+            );
         }
     }
 

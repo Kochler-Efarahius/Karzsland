@@ -632,6 +632,36 @@ impl App {
         }
     }
 
+    /// T78 DIY 预设输入图上传（Preset 模式左栏四个上传钮共用 rfd 通道）：
+    /// 读字节 → 页内按槽位回填（校验在保存链）。headless 同 [`Self::import_diy_art`] 吞请求。
+    fn import_diy_preset_img(&mut self, ctx: &egui::Context, slot: pages::diy::state::PresetSlot) {
+        if self.window_hwnd.is_none() {
+            return;
+        }
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("图片", &["png", "jpg", "jpeg", "webp"])
+            .pick_file()
+        else {
+            return; // 用户取消
+        };
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) => {
+                self.toast.show(
+                    ctx,
+                    widgets::toast::Kind::Error,
+                    format!("图片读取失败：{e}"),
+                );
+                return;
+            }
+        };
+        let name = path
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.diy_editor.set_preset_img(slot, bytes, name);
+    }
+
     /// T59 图片导入管线（选文件与系统拖入共用汇合点）：逐文件独立成败（旧版
     /// importFiles 循环逐个 try 同款）。
     fn import_board_images(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
@@ -1080,6 +1110,14 @@ impl App {
     fn hotkeys(&mut self, ctx: &egui::Context) {
         if !self.top_bar.search_open {
             match widgets::hotkeys::poll(ctx, &self.hotkeys) {
+                // T77b：DIY 页 Ctrl+S = 保存（旧版 onKey L1079-1082 口径）——
+                // 全局 FocusSearch（同为 Ctrl+S）在本页让位给保存链。
+                Some(widgets::hotkeys::Action::FocusSearch)
+                    if self.route.current == pages::Page::Diy =>
+                {
+                    self.diy_editor
+                        .request_save_public(ctx, self.store.as_mut());
+                }
                 Some(widgets::hotkeys::Action::FocusSearch) => self.top_bar.focus_search = true,
                 Some(widgets::hotkeys::Action::OpenSettings) => {
                     self.route.switch_to(pages::Page::Settings, ctx.time());
@@ -1455,6 +1493,10 @@ impl App {
                 // 「选择插画」：rfd 选文件 → 页内校验解码入栈（T40 流程复用）。
                 if std::mem::take(&mut self.diy_editor.requested_art_pick) {
                     self.import_diy_art(ctx);
+                }
+                // T78 预设输入图上传：rfd 选文件 → 页内回填对应槽位。
+                if let Some(slot) = self.diy_editor.requested_preset_pick.take() {
+                    self.import_diy_preset_img(ctx, slot);
                 }
             } else if self.route.current == pages::Page::Home {
                 // T22-②③：一二三屏+页底（hero M-19 + 轮播 + 今日一卡 + 页底三列）。
