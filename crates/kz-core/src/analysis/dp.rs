@@ -293,8 +293,7 @@ mod tests {
     /// maxE=2（与移植注释里的逐项推导一致，含插入序）。
     #[test]
     fn dp_layer_hand_computed() {
-        let mut states: States = Vec::new();
-        states.push(((0, 0, 0), EDist::single()));
+        let states: States = vec![((0, 0, 0), EDist::single())];
         let out = dp_layer(&states, 2, 1, 1, 2, Strategy::New, 2);
         // 插入序 = 首次触碰序：(0,0,0) 在 l=0,x=0 触碰、(0,1,0) 在 x=1、
         // (0,2,0) 在 x=2；l=1 饱和 extras 先 (0,C(2,1)) 后 (1,C(2,2))
@@ -372,8 +371,7 @@ mod tests {
         let h = 4u32;
         let deck_left = m - h;
         let max_e = ys.iter().sum::<u32>().min(deck_left);
-        let mut states: States = Vec::new();
-        states.push(((0, 0, 0), EDist::single()));
+        let mut states: States = vec![((0, 0, 0), EDist::single())];
         for i in 0..ys.len() {
             states = dp_layer(&states, ys[i], cs[i], cs[i], h, Strategy::New, max_e);
         }

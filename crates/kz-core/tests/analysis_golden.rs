@@ -36,11 +36,20 @@ const GOLDEN_PATH: &str = concat!(
     "/tests/fixtures/analysis_golden.json"
 );
 
+/// 用例行类型（收口批消 clippy type_complexity 警告的别名，结构原样）。
+type GoldenCase = (
+    &'static str,
+    &'static [u32],
+    &'static [u32],
+    Strategy,
+    Option<u32>,
+);
+
 /// 用例表（与旧库 `tests/test_analysis_golden.py` 的 CASES 一致）：
 /// (金样键, 牌组各卡张数, 各目标原始阈值, 调度策略, M 参数覆盖)。
 /// 旧实现 compute 的预处理照抄：目标 = 牌组前 raw_cs.len() 种；c 钳到 [1, y]；
 /// M 默认 = Σ牌组张数 + 1（validation.totalWithHq），且 M = max(M, Y)。
-const CASES: &[(&str, &[u32], &[u32], Strategy, Option<u32>)] = &[
+const CASES: &[GoldenCase] = &[
     ("n1_y4_c2", &[4], &[2], Strategy::New, None),
     ("n2_k2b1", &[3, 2], &[1, 2], Strategy::New, None),
     ("n3_q95_t6_old", &[4, 3, 1], &[2, 1, 1], Strategy::Old, None),
@@ -240,11 +249,14 @@ fn golden_start_and_mulligan_fields_match() {
     println!("T63 金样对拍：{} 例、{assertions} 条断言全绿", CASES.len());
 }
 
+/// T64 段用例行类型（收口批消 clippy type_complexity 警告的别名，结构原样）。
+type T64Case = (usize, u32, u32, f64, u32, Option<u32>);
+
 /// T64 段逐例引擎参数（与旧库 `run_case` 的 params/extra 一致）：
 /// (CASES 下标, k, b, q, tstar, C_ref)。t1/t2 恒为默认 2/5；C_ref 仅 routes 例
 /// 非 None = max(1, min(Σroute))（compute 路线段规则；只作 core_for_hand 入参，
 /// 路线容斥本体是 T65）；retrieval 例不影响本链路（检索段属 T65）。
-const T64_CASES: &[(usize, u32, u32, f64, u32, Option<u32>)] = &[
+const T64_CASES: &[T64Case] = &[
     (0, 1, 0, 0.9, 4, None),     // n1_y4_c2
     (1, 2, 1, 0.9, 4, None),     // n2_k2b1
     (2, 1, 0, 0.95, 6, None),    // n3_q95_t6_old

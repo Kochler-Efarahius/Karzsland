@@ -2106,9 +2106,8 @@ fn analysis_state_roundtrip() {
     );
     assert_eq!(status, StatusCode::OK, "{saved2}");
     assert_eq!(saved2["state"]["params"]["tstar"], 9);
-    assert_eq!(
+    assert!(
         saved2["state"]["params"]["q"].is_null(),
-        true,
         "未给的键不落档（GUI 读侧 serde 缺省补齐）"
     );
     assert!(
