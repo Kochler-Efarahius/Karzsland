@@ -188,6 +188,13 @@ pub fn mixed_width(text: &str, size: f32, latin: Option<&FontArc>, cjk: Option<&
     w
 }
 
+/// 单字族逐字测宽（无 kerning；T76 总部 HP 的逐字符 measureText 口径——
+/// canvas 对 HP 是逐字符 `measureText` 求和，与混排不同：全部字符同字体）。
+pub fn single_font_width(text: &str, size: f32, font: Option<&FontArc>) -> f32 {
+    let Some(f) = font else { return 0.0 };
+    text.chars().map(|ch| adv_of(f, size, ch)).sum()
+}
+
 /// 逐字混排绘制（L104-114 drawMixed）：基线按各字形字体度量浮动；拉丁基线可
 /// 下移 `latin_dy`。返回结束 x。
 // 参数表与 canvas drawMixed 一一对应（canvas/字体/双字族/基线/偏移），打包成
@@ -407,10 +414,35 @@ pub fn draw_text_block(
     fonts: &DiyFonts,
     color: [u8; 3],
 ) {
+    draw_text_block_leading(
+        canvas,
+        text,
+        y_first,
+        size,
+        custom,
+        latin_dy,
+        fonts,
+        color,
+        size + TEXT_LINE_GAP,
+    );
+}
+
+/// 固定行距变体（T76：总部 L491 / 闪卡 L583 均 `lineH: 70` 恒定，不随字号）。
+#[allow(clippy::too_many_arguments)]
+pub fn draw_text_block_leading(
+    canvas: &mut Canvas,
+    text: &str,
+    y_first: f32,
+    size: f32,
+    custom: bool,
+    latin_dy: f32,
+    fonts: &DiyFonts,
+    color: [u8; 3],
+    line_h: f32,
+) {
     if text.is_empty() {
         return;
     }
-    let line_h = size + TEXT_LINE_GAP;
     let lines = wrap_markup(text, size, custom, fonts);
     let last = lines.len().saturating_sub(1);
     for (i, chars) in lines.iter().enumerate() {

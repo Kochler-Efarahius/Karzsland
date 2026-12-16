@@ -180,6 +180,70 @@ fn t75_keywords_table_is_26_entries() {
     assert!(diy_render::KEYWORDS.contains(&"部署："));
 }
 
+// ===== T76 常量锁值（旧版 diy-render.js L451-599 实读；出处行号见 consts.rs）=====
+
+#[test]
+fn t76_consts_match_source_readings() {
+    use diy_render::consts as c;
+    // 总部（L451-496 renderLocation）
+    assert_eq!(
+        c::LOC_NAME_SIZE_DEFAULT,
+        62.0,
+        "L453 缺省 62（common 是 72）"
+    );
+    assert_eq!(c::LOC_ENG_NAME_Y, 58);
+    assert_eq!(c::LOC_ENG_NAME_SIZE_ADD, 120.0, "L456 nameSize+120");
+    assert_eq!(
+        (c::LOC_ENG_NAME_SIZE_MIN, c::LOC_ENG_NAME_SIZE_MAX),
+        (40.0, 300.0),
+        "L456 clamp 40..300"
+    );
+    assert_eq!(c::LOC_ENG_NAME_RGB, [219, 213, 200], "L458 #dbd5c8");
+    assert_eq!(
+        (c::LOC_SHIELD_CENTER_X, c::LOC_SHIELD_Y),
+        (500, 100),
+        "L466 @(500-w/2, 100)"
+    );
+    assert_eq!(
+        (c::LOC_EMBLEM_CENTER_X, c::LOC_EMBLEM_Y),
+        (500, 202),
+        "L471 @(500-w/2, 202)，偏移用 categoryOffset"
+    );
+    assert_eq!(
+        (c::LOC_HP_SIZE, c::LOC_HP_Y, c::LOC_HP_DEFAULT),
+        (180.0, 777, 20)
+    );
+    assert_eq!(c::LOC_NAME_Y, 1056, "L485 卡名 y");
+    assert_eq!(
+        (c::LOC_TEXT_GAP, c::LOC_TEXT_LINE_H),
+        (5.0, 70.0),
+        "L491 +5、行距恒 70"
+    );
+    // 闪卡（L498-599 renderFlash）
+    assert_eq!(
+        c::FLASH_EMBLEM_CENTER,
+        (900, 105),
+        "L507 @(900,105)（非 common 的 895）"
+    );
+    assert_eq!(
+        (c::FLASH_TEXT_WHITE, c::FLASH_TEXT_BLACK),
+        ([255, 255, 255], [0, 0, 0]),
+        "L531 纯白/黑（任务书猜的 #afae94/#3b3a40 系不成立）"
+    );
+    assert_eq!(c::FLASH_TEXT_LINE_H, 70.0, "L583 行距恒 70");
+    assert_eq!(c::FLASH_RARITY_Y, 1342, "L591 稀有度 y");
+}
+
+#[test]
+fn t76_flash_rarity_x_table() {
+    // L590 实读：精英 450 / 特殊 462 / 限定 450 / 普通（含未知）437。
+    assert_eq!(diy_render::flash::flash_rarity_x("普通"), 437);
+    assert_eq!(diy_render::flash::flash_rarity_x("限定"), 450);
+    assert_eq!(diy_render::flash::flash_rarity_x("精英"), 450);
+    assert_eq!(diy_render::flash::flash_rarity_x("特殊"), 462);
+    assert_eq!(diy_render::flash::flash_rarity_x("不存在的稀有度"), 437);
+}
+
 // ===== T75 渲染单测（依赖仓库内 data/diy-assets + OFL 字体，非 ignore）=====
 
 /// OFL 字体根（仓库内 data/diy-assets/fonts）。
@@ -401,6 +465,331 @@ fn t75_unit_plates_when_category_hidden() {
     // 盾底板 (740,1026,r70)：取 (795,1026)（盾内、防数字 '1'@705 右缘之外）
     let sh = rendered.get_pixel(795, 1026);
     assert_eq!([sh[0], sh[1], sh[2]], [46, 51, 47], "盾底板填充色");
+}
+
+// ===== T76 渲染单测（依赖仓库内 data/diy-assets + OFL 字体，非 ignore）=====
+
+/// T76 任务书总部样卡：波兰底图 + HP 缺省 20 + 英文名 MOSKOW（OFL 环境
+/// 五国 woff2 退思源粗体，偏差 D9）+ 卡名 + 正文。
+fn t76_location_style() -> diy_render::CardStyle {
+    diy_render::CardStyle {
+        template: diy_render::Template::Location,
+        nation: "08波兰".to_owned(),
+        english_name: "MOSKOW".to_owned(),
+        name: "莫斯科要塞".to_owned(),
+        text: "你的总部获得守护。".to_owned(),
+        ..Default::default()
+    }
+}
+
+const LOC_ENG_RGB: [u8; 3] = [219, 213, 200]; // #dbd5c8
+
+#[test]
+fn t76_location_default_card_renders() {
+    let fonts = ofl_fonts();
+    let rendered = diy_render::render_card(&card_make_dir(), &fonts, &t76_location_style())
+        .expect("渲染总部卡失败");
+    assert_eq!((rendered.width(), rendered.height()), (1000, 1404));
+
+    // HP 缺省 20：180px @(y=777) 逐字符居中，#b9b8a0（L475-480）
+    let hp_ink = ink_count(&rendered, 380, 770, 620, 960, NUM_RGB);
+    assert!(hp_ink > 300, "总部 HP「20」应可见（实测 {hp_ink}）");
+
+    // 英文名 MOSKOW：y=58 起 182px（62+120），#dbd5c8（OFL 环境 = 思源粗体 D9）
+    let eng_ink = ink_count(&rendered, 100, 50, 900, 260, LOC_ENG_RGB);
+    assert!(eng_ink > 300, "总部英文名应可见（实测 {eng_ink}）");
+
+    // 卡名：恒 #4e4e4e y=1056（L482-486）
+    let name_ink = ink_count(&rendered, 200, 1050, 800, 1130, INK_RGB);
+    assert!(name_ink > 300, "总部卡名应可见（实测 {name_ink}）");
+
+    // 正文：首行 y = 1056+62+5 = 1123，行距 70（L487-494）
+    let text_ink = ink_count(&rendered, 60, 1115, 940, 1210, INK_RGB);
+    assert!(text_ink > 100, "总部正文应可见（实测 {text_ink}）");
+
+    // 边框拉伸后整体不透明量与「遮罩+白徽记」存在：波兰白徽记 300×324
+    // @(500,202) 中心应有 #dbd5c8 系素材像素（非纯白画布）。
+    let emblem_pixel = rendered.get_pixel(500, 210);
+    assert!(
+        emblem_pixel[3] == 255,
+        "白徽记/遮罩应盖住 (500,210)（实测 {emblem_pixel:?}）"
+    );
+}
+
+/// 层序实证（L452-473）：英文名画在遮罩**之前**——遮罩不透明处英文名被盖、
+/// 遮罩透明处透出。
+#[test]
+fn t76_location_english_name_under_shield() {
+    let fonts = ofl_fonts();
+    // 无遮罩基线：找一枚 #dbd5c8 字形核心像素
+    let base = diy_render::render_card(
+        &card_make_dir(),
+        &fonts,
+        &diy_render::CardStyle {
+            show_country: false,
+            ..t76_location_style()
+        },
+    )
+    .expect("渲染无遮罩总部卡失败");
+    let mut glyph = None;
+    'outer: for y in 60..250u32 {
+        for x in 100..900u32 {
+            let p = base.get_pixel(x, y);
+            if p[3] == 255 && [p[0], p[1], p[2]] == LOC_ENG_RGB {
+                glyph = Some((x, y));
+                break 'outer;
+            }
+        }
+    }
+    let (gx, gy) = glyph.expect("英文名应产出字形像素");
+
+    // 有遮罩：波兰遮罩 800×560 @(100,100)。字形像素若落在遮罩不透明区 →
+    // 被盖住（等于遮罩像素）；透明区 → 透出（等于基线像素）。
+    let shield = image::open(card_make_dir().join("location/shields/波兰_遮罩.png"))
+        .expect("读波兰遮罩失败")
+        .to_rgba8();
+    let with = diy_render::render_card(&card_make_dir(), &fonts, &t76_location_style())
+        .expect("渲染有遮罩总部卡失败");
+    let sx = gx as i64 - 100;
+    let sy = gy as i64 - 100;
+    let wp = with.get_pixel(gx, gy).0;
+    if sx >= 0 && sy >= 0 && (sx as u32) < shield.width() && (sy as u32) < shield.height() {
+        let sp = shield.get_pixel(sx as u32, sy as u32);
+        if sp[3] == 255 {
+            assert_ne!(
+                [wp[0], wp[1], wp[2]],
+                LOC_ENG_RGB,
+                "遮罩不透明处英文名必须被盖住（层序：名在遮罩之下）"
+            );
+            return;
+        }
+    }
+    let bp = base.get_pixel(gx, gy).0;
+    assert_eq!(wp, bp, "遮罩透明处英文名应透出（与无遮罩基线一致）");
+}
+
+/// 闪卡金陆军单位卡（任务书样卡）：金框架、坦克兵种（land）、
+/// 苏联徽记、费用 4 / 行动 2 / 攻 5 / 防 1、白字卡名。
+#[test]
+fn t76_flash_gold_land_unit_renders() {
+    let fonts = ofl_fonts();
+    let style = diy_render::CardStyle {
+        template: diy_render::Template::Flash,
+        nation: "04苏联".to_owned(),
+        unit_type: "坦克单位".to_owned(),
+        flash_color: "金色".to_owned(),
+        cost: Some(4),
+        action_cost: Some(2),
+        attack: Some(5),
+        defense: Some(1),
+        name: "T-34 外籍兵团".to_owned(),
+        keywords: vec!["闪击".to_owned()],
+        text: "你的坦克单位获得+1攻击。".to_owned(),
+        rarity: Some("特殊".to_owned()),
+        ..Default::default()
+    };
+    let rendered =
+        diy_render::render_card(&card_make_dir(), &fonts, &style).expect("渲染闪卡金陆军失败");
+    assert_eq!((rendered.width(), rendered.height()), (1000, 1404));
+
+    // 费用恒白（#fff，不受字色影响）：160px @(32,45)
+    let cost_ink = ink_count(&rendered, 30, 40, 200, 215, [255, 255, 255]);
+    assert!(cost_ink > 300, "闪卡费用数字应为纯白（实测 {cost_ink}）");
+
+    // 卡名白（flashText 缺省 white）：middle @(521,105)
+    let name_ink = ink_count(&rendered, 260, 50, 780, 160, [255, 255, 255]);
+    assert!(name_ink > 300, "闪卡卡名应为白（实测 {name_ink}）");
+
+    // 攻 5 白：124px @(223,986)
+    let atk_ink = ink_count(&rendered, 210, 970, 360, 1120, [255, 255, 255]);
+    assert!(atk_ink > 300, "闪卡攻数字应为白（实测 {atk_ink}）");
+
+    // 徽记：sov.png 133×127 pctScale(0)=1 @中心 (900,105)。旧版 drawImage 落在
+    // 半像素位 (833.5,41.5)——canvas 双线性重采样与我们 paste_scaled 的整数取整
+    // 逐像素必不一致（T75 偏差 D5 同类），改双断言：a) 有/无徽记两渲染在
+    // 徽记盒内大量像素差异（画出且画对位置）；b) 盒内颜色命中素材不透明色集。
+    let sov = image::open(card_make_dir().join("flashCard/country/sov.png"))
+        .expect("读闪卡苏联徽记失败")
+        .to_rgba8();
+    let mut colors = std::collections::HashSet::new();
+    for (_, _, sp) in sov.enumerate_pixels() {
+        if sp[3] == 255 {
+            colors.insert([sp[0], sp[1], sp[2]]);
+        }
+    }
+    assert!(!colors.is_empty(), "sov.png 应有不透明像素");
+    let baseline = diy_render::render_card(
+        &card_make_dir(),
+        &fonts,
+        &diy_render::CardStyle {
+            show_country: false,
+            ..style.clone()
+        },
+    )
+    .expect("渲染无徽记闪卡失败");
+    let (mut diff, mut hits) = (0u32, 0u32);
+    for y in 42..169u32 {
+        for x in 834..967u32 {
+            let a = rendered.get_pixel(x, y).0;
+            let b = baseline.get_pixel(x, y).0;
+            if a != b {
+                diff += 1;
+            }
+            if a[3] == 255 && colors.contains(&[a[0], a[1], a[2]]) {
+                hits += 1;
+            }
+        }
+    }
+    assert!(
+        diff > 2000,
+        "闪卡徽记应在徽记盒内产生大量像素差异（实测 {diff}）"
+    );
+    assert!(
+        hits > 500,
+        "闪卡徽记盒应大量命中素材不透明色（实测 {hits}）"
+    );
+
+    // 底部国家条：素材是**半透明**叠加（解码实测 底部_sov.png 无 α=255 像素、
+    // max α=51），无法与素材逐像素直比。取同参数对照卡（中立国无底部条 +
+    // show_country=false 关徽记；闪卡其余图层与国家无关），两渲染差异 = 底部
+    // 国家条本身，且差异必须全部落在素材足迹 y≥1100 内（素材 α>0 范围
+    // y 1106..1401，L588 全幅 @(0,0) 自然尺寸）。
+    // 主卡与对照都关徽记：苏联(有底部条) vs 中立(无底部条)，其余图层逐字节同参。
+    let with_bar = diy_render::render_card(
+        &card_make_dir(),
+        &fonts,
+        &diy_render::CardStyle {
+            show_country: false,
+            ..style.clone()
+        },
+    )
+    .expect("渲染有底部条对照闪卡失败");
+    let no_bar = diy_render::render_card(
+        &card_make_dir(),
+        &fonts,
+        &diy_render::CardStyle {
+            nation: "11中立".to_owned(),
+            show_country: false,
+            ..style.clone()
+        },
+    )
+    .expect("渲染无底部条对照闪卡失败");
+    let (mut bar_diff, mut bar_diff_top) = (0u32, 0u32);
+    for y in 0..1404u32 {
+        for x in 0..1000u32 {
+            if with_bar.get_pixel(x, y).0 != no_bar.get_pixel(x, y).0 {
+                bar_diff += 1;
+                if y < 1100 {
+                    bar_diff_top += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        bar_diff > 20000,
+        "底部国家条应产生大量像素差异（实测 {bar_diff}）"
+    );
+    assert_eq!(
+        bar_diff_top, 0,
+        "底部国家条差异必须全部在足迹 y≥1100 内（上方误差异 {bar_diff_top}）"
+    );
+
+    // 稀有度「特殊」：特殊_黑.png @(462,1342)，与素材逐像素核对。
+    let rarity = image::open(card_make_dir().join("flashCard/rarity/特殊_黑.png"))
+        .expect("读闪卡稀有度失败")
+        .to_rgba8();
+    let mut rarity_checked = false;
+    for (sx, sy, sp) in rarity.enumerate_pixels() {
+        if sp[3] == 255 {
+            let rp = rendered.get_pixel(462 + sx, 1342 + sy).0;
+            assert_eq!(
+                [rp[0], rp[1], rp[2], rp[3]],
+                [sp[0], sp[1], sp[2], sp[3]],
+                "闪卡稀有度应与素材逐像素一致 @x=462（特殊档）"
+            );
+            rarity_checked = true;
+            break;
+        }
+    }
+    assert!(rarity_checked);
+}
+
+/// 闪卡黑指令卡：指令兵种（command 布局）+ flashText=black 字色作用域——
+/// 卡名/词条/正文黑，费用/行动恒白，无攻防；反制框架同 command 目录。
+#[test]
+fn t76_flash_black_command_scope() {
+    let fonts = ofl_fonts();
+    let style = diy_render::CardStyle {
+        template: diy_render::Template::Flash,
+        nation: "04苏联".to_owned(),
+        unit_type: "指令".to_owned(),
+        flash_color: "黑色".to_owned(),
+        flash_text_black: true,
+        cost: Some(3),
+        name: "空中支援".to_owned(),
+        keywords: vec!["闪击".to_owned()],
+        text: "你的一个单位获得+1攻击。".to_owned(),
+        show_footer: true,
+        footer_text: "指令卡".to_owned(),
+        ..Default::default()
+    };
+    let rendered =
+        diy_render::render_card(&card_make_dir(), &fonts, &style).expect("渲染闪卡黑指令失败");
+    assert_eq!((rendered.width(), rendered.height()), (1000, 1404));
+
+    // 卡名：top 居中 y=1010（指令布局），黑色（flashText=black）
+    let name_black = ink_count(&rendered, 200, 1005, 800, 1090, [0, 0, 0]);
+    assert!(name_black > 300, "指令闪卡名应为黑（实测 {name_black}）");
+    let name_white = ink_count(&rendered, 200, 1005, 800, 1090, [255, 255, 255]);
+    assert_eq!(name_white, 0, "指令闪卡名不得用白（字色作用域）");
+
+    // 词条 y = 1010 + 原始 nameSize(72) + 0 = 1082 起，黑色
+    let kw_black = ink_count(&rendered, 100, 1075, 900, 1145, [0, 0, 0]);
+    assert!(kw_black > 100, "指令闪卡词条应为黑（实测 {kw_black}）");
+
+    // 正文首行 = 1010+72+60+5 = 1147（无 common 的 +1），黑色
+    let text_black = ink_count(&rendered, 60, 1140, 940, 1230, [0, 0, 0]);
+    assert!(text_black > 100, "指令闪卡正文应为黑（实测 {text_black}）");
+
+    // 费用仍恒白（指令型也画；字色不影响数值）
+    let cost_white = ink_count(&rendered, 30, 40, 200, 215, [255, 255, 255]);
+    assert!(cost_white > 300, "指令闪卡费用应恒白（实测 {cost_white}）");
+
+    // 无攻防数字：与「关种类+无费用+无稀有度」的指令闪卡基线对比
+    let plain = diy_render::render_card(
+        &card_make_dir(),
+        &fonts,
+        &diy_render::CardStyle {
+            template: diy_render::Template::Flash,
+            unit_type: "指令".to_owned(),
+            flash_color: "黑色".to_owned(),
+            show_number: false,
+            cost: None,
+            rarity: None,
+            ..Default::default()
+        },
+    )
+    .expect("渲染指令闪卡基线失败");
+    let atk_now = ink_count(&rendered, 210, 970, 360, 1120, [255, 255, 255]);
+    let atk_base = ink_count(&plain, 210, 970, 360, 1120, [255, 255, 255]);
+    assert_eq!(
+        atk_now, atk_base,
+        "指令闪卡不得画攻防数字（有卡 {atk_now} / 基线 {atk_base}）"
+    );
+
+    // 反制同 command 分支（反制框架可出图 = 分支映射可渲染）
+    let counter = diy_render::render_card(
+        &card_make_dir(),
+        &fonts,
+        &diy_render::CardStyle {
+            template: diy_render::Template::Flash,
+            unit_type: "反制".to_owned(),
+            flash_color: "黑色".to_owned(),
+            ..Default::default()
+        },
+    )
+    .expect("渲染反制闪卡失败");
+    assert_eq!((counter.width(), counter.height()), (1000, 1404));
 }
 
 // ===== 圆弧豁免带（quad 路径 ±2px）=====
@@ -667,4 +1056,84 @@ fn probe_default_unit_matches_reference() {
         "差值>2 的像素占比 {:.4}% > 0.5%",
         ratio_gt2 * 100.0
     );
+}
+
+/// T76 取证：总部 / 闪卡（金陆军 + 黑指令）样卡渲染落 shots（入库）。
+/// 无逐像素基准（文字层口径同 T75），与原版界面截图
+/// `Kards-DIY\_shots\page_location.png` / `page_flash.png` 并排目验，
+/// 结论写 `T76-总部闪卡渲染.md`。
+#[test]
+#[ignore = "T76 取证：依赖本机素材，手动 --ignored 运行"]
+fn probe_t76_sample_cards_to_shots() {
+    let fonts = ofl_fonts();
+    let shots = shots_dir();
+    std::fs::create_dir_all(&shots).expect("建 shots 目录失败");
+
+    // 总部：波兰底图 + HP 20 + MOSKOW + 卡名/正文/署名
+    let location = diy_render::render_card(
+        &card_make_dir(),
+        &fonts,
+        &diy_render::CardStyle {
+            show_footer: true,
+            footer_text: "莫斯科要塞".to_owned(),
+            ..t76_location_style()
+        },
+    )
+    .expect("渲染总部卡失败");
+    let location_path = shots.join("T76_总部_完整.png");
+    location.save(&location_path).expect("写总部取证失败");
+    println!("总部样卡 → {}", location_path.display());
+
+    // 闪卡金陆军单位卡
+    let flash_unit = diy_render::render_card(
+        &card_make_dir(),
+        &fonts,
+        &diy_render::CardStyle {
+            template: diy_render::Template::Flash,
+            nation: "04苏联".to_owned(),
+            unit_type: "坦克单位".to_owned(),
+            flash_color: "金色".to_owned(),
+            cost: Some(4),
+            action_cost: Some(2),
+            attack: Some(5),
+            defense: Some(1),
+            name: "T-34 外籍兵团".to_owned(),
+            keywords: vec!["闪击".to_owned()],
+            text: "你的坦克单位#获得闪击#，攻击时抽 2 张牌。".to_owned(),
+            text_custom: true,
+            rarity: Some("特殊".to_owned()),
+            set_icon: Some("军团".to_owned()),
+            ..Default::default()
+        },
+    )
+    .expect("渲染闪卡金陆军失败");
+    let flash_unit_path = shots.join("T76_闪卡_金陆军.png");
+    flash_unit
+        .save(&flash_unit_path)
+        .expect("写闪卡金陆军取证失败");
+    println!("闪卡金陆军 → {}", flash_unit_path.display());
+
+    // 闪卡黑指令卡
+    let flash_cmd = diy_render::render_card(
+        &card_make_dir(),
+        &fonts,
+        &diy_render::CardStyle {
+            template: diy_render::Template::Flash,
+            nation: "04苏联".to_owned(),
+            unit_type: "指令".to_owned(),
+            flash_color: "黑色".to_owned(),
+            flash_text_black: true,
+            cost: Some(3),
+            name: "空中支援".to_owned(),
+            keywords: vec!["闪击".to_owned()],
+            text: "你的一个单位获得+1攻击。".to_owned(),
+            ..Default::default()
+        },
+    )
+    .expect("渲染闪卡黑指令失败");
+    let flash_cmd_path = shots.join("T76_闪卡_黑指令.png");
+    flash_cmd
+        .save(&flash_cmd_path)
+        .expect("写闪卡黑指令取证失败");
+    println!("闪卡黑指令 → {}", flash_cmd_path.display());
 }

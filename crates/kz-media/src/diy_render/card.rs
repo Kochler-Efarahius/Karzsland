@@ -1,8 +1,10 @@
-//! DIY 单位 / 指令卡完整渲染（T75）：旧库 `frontend/js/pages/diy-render.js`
-//! `renderCommon`（L326-449）的 Rust 复刻——单位（t=1）/ 指令（t=0）双分支 +
-//! 文字层。总部（location）与闪卡（flash）属 T76，不在本层。
+//! DIY 卡面渲染入口与单位 / 指令分支（T75/T76）：旧库
+//! `frontend/js/pages/diy-render.js` `renderCard`（L305-324）四模板分派 +
+//! `renderCommon`（L326-449）的 Rust 复刻。总部（location）与闪卡（flash）
+//! 在 [`location`] / [`flash`] 模块（T76）；国家名映射在 [`nation`]（T76 收口
+//! T75 偏差 D8）。
 //!
-//! 分支矩阵（任务书对照）：
+//! common 分支矩阵（任务书对照）：
 //!
 //! | 项 | 单位 t=1 | 指令 t=0 |
 //! |---|---|---|
@@ -10,7 +12,7 @@
 //! | 国标条 | (192,25) | (844,49)（L335）；无条时右上徽记 @(895,105) |
 //! | 国标底色条 | barShow 开才画（画在横幅**之后**，L342-345） | 不画 |
 //! | 卡号底图 | K_0_9 @(131,56) / K_10 @(144,68)（L352-353） | 同左 |
-//! | 种类底板 | 合图整张 660×179 @(163,937)；关闭→三块几何底板 | 中格 90×90 @(455,909)；反制→反制指令.png |
+//! | 种类底板 | 合图整张 660×179 @(163,937)；关闭→三块几何底板 | 中格 90×90 @(455,909)；反制传「反制指令」 |
 //! | 行动费/攻/防 | 画（L392-403 坐标） | 全不画 |
 //! | 卡名 | middle @(521,105) 深/浅色 | top 居中 y=1010，恒 #4e4e4e |
 //! | 词条/正文 y | 1114+kw_height 起 | 1010+name_size+kw_height 起 |
@@ -20,6 +22,7 @@
 
 use std::path::Path;
 
+use ab_glyph::FontArc;
 use image::{ImageError, RgbaImage};
 
 use super::composite::Canvas;
@@ -38,14 +41,16 @@ use super::consts::{
     TEXT_ORDER_BASE_Y, TEXT_SIZE_DEFAULT, TEXT_SIZE_MAX, TEXT_SIZE_MIN, TEXT_UNIT_NO_KW_Y,
     TEXT_UNIT_WITH_KW_Y, TYPE_CUSTOM_BOX, TYPE_CUSTOM_CENTER,
 };
+use super::flash;
 use super::fonts::{Baseline, DiyFonts};
+use super::location;
 use super::plates;
 use super::text;
 use super::{CANVAS_H, CANVAS_W};
 
 // ===== 输入模型 =====
 
-/// 卡面模板（T75 只含单位 / 指令；总部、闪卡 T76）。
+/// 卡面模板（T76 起全量：单位 / 指令 / 总部 / 闪卡）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Template {
     /// 单位（t=1）。
@@ -53,6 +58,10 @@ pub enum Template {
     Unit,
     /// 指令（t=0）。
     Order,
+    /// 总部（location，T76；renderLocation L451-496）。
+    Location,
+    /// 闪卡（flash，T76；renderFlash L498-599；指令型复用 order 布局）。
+    Flash,
 }
 
 /// 插画层输入（drawArt 非占位分支，L256-269）。
@@ -70,8 +79,12 @@ pub struct ArtLayer {
 /// 卡面样式输入（字段名对齐旧版 state；缺省值见 [`CardStyle::default`]）。
 #[derive(Clone, Debug)]
 pub struct CardStyle {
-    /// 单位 / 指令。
+    /// 单位 / 指令 / 总部 / 闪卡。
     pub template: Template,
+    /// 国家代码（diy.js NATIONS.code，如 "01德国"…"11中立"；未命中退德国）。
+    /// 总部遮罩/白徽记素材名、闪卡短名、总部英文名字体都由 [`super::nation`]
+    /// 本层映射（T76 收口 D8）。
+    pub nation: String,
     /// 国标条素材名（不含目录/扩展名）：单位默认「美国陆军」，指令用「美国」；
     /// 中立 / 澳新等映射由调用方定（kz-core/app 职责）。
     pub bar_stem: String,
@@ -157,6 +170,20 @@ pub struct CardStyle {
     pub art: Option<ArtLayer>,
     /// 自定义种类图（typeImage/typeCustom：盖在种类底板中心）。
     pub type_image: Option<RgbaImage>,
+    /// 兵种（diy.js TYPES 全集；闪卡框架分支/种类素材由它推导——旧版
+    /// flash_branch 字段仅存档不参与渲染，frameAsset L112-124）。
+    pub unit_type: String,
+    /// 闪卡框架色（金色/红色/绿色/蓝色/黑色/青色；缺省金色）。
+    pub flash_color: String,
+    /// 闪卡字色黑（flashText==="black"）：只作用卡名/词条/正文/署名；
+    /// 费用/行动/攻/防恒白（diy-render.js L531-533）。
+    pub flash_text_black: bool,
+    /// 总部英文名（空串不画；L455）。
+    pub english_name: String,
+    /// 总部 HP（None=20，L475 `num(s.hqDefense, 20)`）。
+    pub hq_defense: Option<u32>,
+    /// 国家缩放（countryScale：总部遮罩/白徽记系数，clamp 0.2..3；None=1）。
+    pub country_scale: Option<f32>,
 }
 
 impl Default for CardStyle {
@@ -164,6 +191,7 @@ impl Default for CardStyle {
     fn default() -> Self {
         Self {
             template: Template::Unit,
+            nation: "04苏联".to_owned(),
             bar_stem: "美国陆军".to_owned(),
             emblem_stem: "美国".to_owned(),
             category_stem: "步兵".to_owned(),
@@ -206,18 +234,24 @@ impl Default for CardStyle {
             country_offset: (0.0, 0.0),
             art: None,
             type_image: None,
+            unit_type: "步兵单位".to_owned(),
+            flash_color: "金色".to_owned(),
+            flash_text_black: false,
+            english_name: String::new(),
+            hq_defense: None,
+            country_scale: None,
         }
     }
 }
 
 // ===== 工具 =====
 
-fn clamp_f(v: f32, lo: f32, hi: f32) -> f32 {
+pub(crate) fn clamp_f(v: f32, lo: f32, hi: f32) -> f32 {
     v.max(lo).min(hi)
 }
 
 /// 符号高度系数（L78 pctScale：`clamp(1 + v/100, 0.05, 3)`）。
-fn pct_scale(v: f32) -> f32 {
+pub(crate) fn pct_scale(v: f32) -> f32 {
     clamp_f(1.0 + v / 100.0, SYMBOL_SCALE_MIN, SYMBOL_SCALE_MAX)
 }
 
@@ -231,52 +265,76 @@ pub(crate) fn load_png(dir: &Path, rel: &str) -> Result<RgbaImage, ImageError> {
 
 // ===== 渲染 =====
 
-/// 渲染单位 / 指令卡。
+/// 渲染一张 DIY 卡面（T76 起四模板全量）。
 ///
 /// `card_make_dir` = `data/diy-assets/CardMake/`（含 frame / country /
-/// cardNumber / category / rarity / playerCustomization 子目录）。结构性素材
-/// （边框/种类/卡号底图/国标条）缺失或解码失败原样上抛；可选装饰（稀有度 /
-/// 角标 / 徽记）缺失时静默跳过（编辑器预览不因装饰素材缺失崩，见验收文档）。
+/// cardNumber / category / rarity / playerCustomization / location /
+/// flashCard 子目录）。结构性素材（边框/种类/卡号底图/国标条）缺失或解码
+/// 失败原样上抛；可选装饰（稀有度 / 角标 / 徽记 / 总部遮罩与白徽记 /
+/// 闪卡底部国家条与稀有度）缺失时静默跳过（编辑器预览不因装饰素材缺失崩，
+/// 与旧版 `loadImg` null → 跳过同语义，见验收文档）。
 pub fn render_card(
     card_make_dir: &Path,
     fonts: &DiyFonts,
     style: &CardStyle,
 ) -> Result<RgbaImage, ImageError> {
-    let unit = style.template == Template::Unit;
     let mut canvas = Canvas::new(CANVAS_W, CANVAS_H);
-
-    // L256-269 drawArt：插画中心 (500,600)，aw=w·asc、ah=h·ahs·asc。
-    if let Some(art) = &style.art {
-        let asc = clamp_f(
-            if art.scale.is_finite() {
-                art.scale
-            } else {
-                1.0
-            },
-            ART_SCALE_MIN,
-            ART_SCALE_MAX,
-        );
-        let ahs = clamp_f(
-            if art.height.is_finite() {
-                art.height
-            } else {
-                1.0
-            },
-            ART_SCALE_MIN,
-            ART_SCALE_MAX,
-        );
-        let aw = art.image.width() as f32 * asc;
-        let ah = art.image.height() as f32 * ahs * asc;
-        canvas.paste_scaled(
-            &art.image,
-            ART_CENTER.0 as f32 - aw / 2.0 + art.offset.0,
-            ART_CENTER.1 as f32 - ah / 2.0 + art.offset.1,
-            aw,
-            ah,
-        );
+    draw_art(&mut canvas, style);
+    match style.template {
+        Template::Location => location::render(&mut canvas, card_make_dir, fonts, style)?,
+        Template::Flash => flash::render(&mut canvas, card_make_dir, fonts, style)?,
+        Template::Unit | Template::Order => {
+            render_common(&mut canvas, card_make_dir, fonts, style)?
+        }
     }
+    // 圆角裁剪 + 直通 alpha 导出（T74 同款收尾）。
+    canvas.apply_rounded_corners(super::consts::CORNER_RADIUS);
+    Ok(canvas.to_rgba8())
+}
 
-    // L330 卡框：全幅（单位边框 / 指令边框）。
+/// L256-269 drawArt：插画中心 (500,600)，aw=w·asc、ah=h·ahs·asc（三模板共用）。
+fn draw_art(canvas: &mut Canvas, style: &CardStyle) {
+    let Some(art) = &style.art else { return };
+    let asc = clamp_f(
+        if art.scale.is_finite() {
+            art.scale
+        } else {
+            1.0
+        },
+        ART_SCALE_MIN,
+        ART_SCALE_MAX,
+    );
+    let ahs = clamp_f(
+        if art.height.is_finite() {
+            art.height
+        } else {
+            1.0
+        },
+        ART_SCALE_MIN,
+        ART_SCALE_MAX,
+    );
+    let aw = art.image.width() as f32 * asc;
+    let ah = art.image.height() as f32 * ahs * asc;
+    canvas.paste_scaled(
+        &art.image,
+        ART_CENTER.0 as f32 - aw / 2.0 + art.offset.0,
+        ART_CENTER.1 as f32 - ah / 2.0 + art.offset.1,
+        aw,
+        ah,
+    );
+}
+
+/// 单位 / 指令分支主体（T75 renderCommon L326-449，逐行对照不变；插画与
+/// 圆角收尾由 [`render_card`] 统一）。
+fn render_common(
+    canvas: &mut Canvas,
+    card_make_dir: &Path,
+    fonts: &DiyFonts,
+    style: &CardStyle,
+) -> Result<(), ImageError> {
+    let unit = style.template == Template::Unit;
+
+    // L330 卡框：全幅（单位边框 / 指令边框；素材 1000×1404 = 画布等尺寸）。
     let frame = load_png(
         card_make_dir,
         if unit {
@@ -332,134 +390,36 @@ pub fn render_card(
         canvas.paste(&kimg, pos.0, pos.1);
     }
 
-    // L356-375 种类底板。
+    // L356-375 种类底板（common 走 category/ 目录；闪卡共用同款布局逻辑，
+    // 见 [`draw_category_base`]，素材目录不同）。
     let category = load_png(
         card_make_dir,
         &format!("category/{}.png", style.category_stem),
     )?;
-    if unit {
-        if style.show_category {
-            canvas.paste(
-                &category,
-                super::consts::CATEGORY_X,
-                super::consts::CATEGORY_Y,
-            );
-            if let Some(timg) = &style.type_image {
-                let sc = clamp_f(
-                    style.category_scale(),
-                    CATEGORY_SCALE_MIN,
-                    CATEGORY_SCALE_MAX,
-                );
-                let w = TYPE_CUSTOM_BOX * sc;
-                canvas.paste_scaled(
-                    timg,
-                    TYPE_CUSTOM_CENTER.0 as f32 - w / 2.0 + style.category_offset.0,
-                    TYPE_CUSTOM_CENTER.1 as f32 - w / 2.0 + style.category_offset.1,
-                    w,
-                    w,
-                );
-            }
-        } else {
-            // 关掉「种类」只藏图标，底板仍要在，避免攻/防数字悬空（L367-372）。
-            plates::draw_plates(&mut canvas);
-        }
-    } else if style.show_category {
-        // 指令：中格 90×90 @(455,909)（素材本身即中格）。
-        canvas.paste(&category, ORDER_CATEGORY_POS.0, ORDER_CATEGORY_POS.1);
-    }
+    draw_category_base(canvas, &category, style, unit);
 
-    // L377-389 费用数字（Roboto，#b9b8a0，top；空费用不画）。
+    // L377-389 费用数字（Roboto，#b9b8a0，top；空费用不画——闪卡无此闸且恒白）。
     if has_cost {
-        let digits = fonts.digits();
-        let color = NUM_RGB;
-        if cost < 10 {
-            text::draw_string(
-                &mut canvas,
-                digits,
-                COST_SMALL_SIZE,
-                &cost.to_string(),
-                COST_SMALL_POS.0 as f32,
-                COST_SMALL_POS.1 as f32 + style.cost_offset,
-                Baseline::Top,
-                color,
-            );
-        } else {
-            let tens = cost / 10;
-            let units = cost % 10;
-            text::draw_string(
-                &mut canvas,
-                digits,
-                COST_BIG_SIZE,
-                &tens.to_string(),
-                COST_BIG_TENS_POS.0 as f32,
-                COST_BIG_TENS_POS.1 as f32 + style.cost_offset,
-                Baseline::Top,
-                color,
-            );
-            text::draw_string(
-                &mut canvas,
-                digits,
-                COST_BIG_SIZE,
-                &units.to_string(),
-                COST_BIG_UNITS_POS.0 as f32,
-                COST_BIG_UNITS_POS.1 as f32 + style.cost_offset,
-                Baseline::Top,
-                color,
-            );
-        }
+        draw_cost_digits(canvas, fonts.digits(), cost, style.cost_offset, NUM_RGB);
     }
 
     // L391-403 行动 / 攻 / 防：仅单位且 attack 非空；def 缺省按 0（num() 语义）。
     if unit && style.attack.is_some() {
-        let act = style.action_cost.unwrap_or(0);
-        let atk = style.attack.unwrap_or(0);
-        let def = style.defense.unwrap_or(0);
-        let digits = fonts.digits();
-        let color = NUM_RGB;
-        let (act_size, act_x, act_y) = if cost < 10 {
-            (ACT_SMALL_SIZE, ACT_SMALL_POS.0, ACT_SMALL_POS.1)
-        } else {
-            (ACT_BIG_SIZE, ACT_BIG_POS.0, ACT_BIG_POS.1)
-        };
-        text::draw_string(
-            &mut canvas,
-            digits,
-            act_size,
-            &act.to_string(),
-            act_x as f32,
-            act_y as f32 + style.action_offset,
-            Baseline::Top,
-            color,
+        draw_action_number(
+            canvas,
+            fonts.digits(),
+            cost,
+            style.action_cost.unwrap_or(0),
+            style.action_offset,
+            NUM_RGB,
         );
-        let (atk_size, atk_x, atk_y) = if atk < 10 {
-            (ATK_SMALL_SIZE, ATK_SMALL_POS.0, ATK_SMALL_POS.1)
-        } else {
-            (ATK_BIG_SIZE, ATK_BIG_POS.0, ATK_BIG_POS.1)
-        };
-        text::draw_string(
-            &mut canvas,
-            digits,
-            atk_size,
-            &atk.to_string(),
-            atk_x as f32,
-            atk_y as f32 + style.stat_offset,
-            Baseline::Top,
-            color,
-        );
-        let (def_size, def_x, def_y) = if def < 10 {
-            (DEF_SMALL_SIZE, DEF_SMALL_POS.0, DEF_SMALL_POS.1)
-        } else {
-            (DEF_BIG_SIZE, DEF_BIG_POS.0, DEF_BIG_POS.1)
-        };
-        text::draw_string(
-            &mut canvas,
-            digits,
-            def_size,
-            &def.to_string(),
-            def_x as f32,
-            def_y as f32 + style.stat_offset,
-            Baseline::Top,
-            color,
+        draw_atk_def(
+            canvas,
+            fonts.digits(),
+            style.attack.unwrap_or(0),
+            style.defense.unwrap_or(0),
+            style.stat_offset,
+            NUM_RGB,
         );
     }
 
@@ -484,7 +444,7 @@ pub fn render_card(
         if unit {
             let x = NAME_UNIT_POS.0 as f32 - w / 2.0;
             text::draw_mixed(
-                &mut canvas,
+                canvas,
                 &style.name,
                 x,
                 NAME_UNIT_POS.1 as f32,
@@ -498,7 +458,7 @@ pub fn render_card(
         } else {
             let x = (CANVAS_W as f32 - w) / 2.0;
             text::draw_mixed(
-                &mut canvas,
+                canvas,
                 &style.name,
                 x,
                 NAME_ORDER_Y as f32,
@@ -520,7 +480,7 @@ pub fn render_card(
         } else {
             KW_ORDER_BASE_Y as f32 + name_size + style.keyword_height
         };
-        text::draw_keywords_line(&mut canvas, &style.keywords, kw_y, fonts, TEXT_INK_RGB);
+        text::draw_keywords_line(canvas, &style.keywords, kw_y, fonts, TEXT_INK_RGB);
     }
 
     // L428-438 正文：首行 y 双分支（+1 +textOffset +overallHeight）；行距 size+10。
@@ -544,7 +504,7 @@ pub fn render_card(
         let latin_dy =
             style.text_latin_offset.unwrap_or(TEXT_LATIN_OFFSET_DEFAULT) + style.symbol_height;
         text::draw_text_block(
-            &mut canvas,
+            canvas,
             &style.text,
             first,
             text_size,
@@ -564,60 +524,255 @@ pub fn render_card(
     }
 
     // L442-446 套装角标：未知套装退「基础」；素材缺失静默跳过。
-    if let Some(set) = &style.set_icon {
-        let base_w = consts::set_icon_base_w(set);
-        let file = if consts::SET_ICON_BASE_W.iter().any(|(n, _)| n == set) {
-            set.as_str()
-        } else {
-            SET_ICON_FALLBACK
-        };
-        if let Ok(corner) = load_png(
-            card_make_dir,
-            &format!("playerCustomization/cornerIcon/{file}.png"),
-        ) {
-            let sc = clamp_f(
-                style.set_icon_scale.unwrap_or(SET_ICON_SCALE_DEFAULT),
-                SET_ICON_SCALE_MIN,
-                SET_ICON_SCALE_MAX,
-            );
-            let w = base_w as f32 * sc;
-            let h = w * corner.height() as f32 / corner.width() as f32;
-            canvas.paste_scaled(
-                &corner,
-                CORNER_CENTER.0 as f32 - w / 2.0 + style.set_icon_offset.0,
-                CORNER_CENTER.1 as f32 - h / 2.0 + style.set_icon_offset.1,
-                w,
-                h,
-            );
-        }
-    }
+    draw_set_icon(canvas, card_make_dir, style);
 
-    // L601-612 署名（FangZhengKaiTi → OFL 思源）：x=65+ox、y=1320+oy，逐字无 kerning。
-    if style.show_footer && !style.footer_text.is_empty() {
-        let size = clamp_f(
-            style.footer_size.unwrap_or(FOOTER_SIZE_DEFAULT),
-            FOOTER_SIZE_MIN,
-            FOOTER_SIZE_MAX,
-        );
-        let kai = fonts.footer();
-        // draw_mixed 以同一字体处理拉丁与非拉丁 → 等价于逐字 fillText。
-        text::draw_mixed(
-            &mut canvas,
-            &style.footer_text,
-            FOOTER_POS.0 as f32 + style.footer_offset.0,
-            FOOTER_POS.1 as f32 + style.footer_offset.1,
-            size,
+    // L448 署名（FangZhengKaiTi → OFL 思源）：x=65+ox、y=1320+oy，恒 #4e4e4e。
+    draw_footer(canvas, fonts, style, TEXT_INK_RGB);
+
+    Ok(())
+}
+
+// ===== 三模板共享绘制助手（T76 从 renderCommon 抽出；行为逐字节不变）=====
+
+/// L347-354 卡号底图：cost<10 → K_0_9 @(131,56)；≥10 → K_10 @(144,68)。
+/// 空费用按 0 判分支（底图照画）。
+pub(crate) fn draw_number_base(
+    canvas: &mut Canvas,
+    card_make_dir: &Path,
+    cost: u32,
+    show: bool,
+) -> Result<(), ImageError> {
+    if !show {
+        return Ok(());
+    }
+    let (num_file, pos) = if cost < 10 {
+        ("cardNumber/K_0_9.png", K_SMALL_POS)
+    } else {
+        ("cardNumber/K_10.png", K_BIG_POS)
+    };
+    let kimg = load_png(card_make_dir, num_file)?;
+    canvas.paste(&kimg, pos.0, pos.1);
+    Ok(())
+}
+
+/// L377-389 费用数字（Roboto，#b9b8a0，top；<10 单位 160px，≥10 十位+个位 109px）。
+pub(crate) fn draw_cost_digits(
+    canvas: &mut Canvas,
+    digits: Option<&FontArc>,
+    cost: u32,
+    dy: f32,
+    color: [u8; 3],
+) {
+    if cost < 10 {
+        text::draw_string(
+            canvas,
+            digits,
+            COST_SMALL_SIZE,
+            &cost.to_string(),
+            COST_SMALL_POS.0 as f32,
+            COST_SMALL_POS.1 as f32 + dy,
             Baseline::Top,
-            0.0,
-            kai,
-            kai,
-            TEXT_INK_RGB,
+            color,
+        );
+    } else {
+        text::draw_string(
+            canvas,
+            digits,
+            COST_BIG_SIZE,
+            &(cost / 10).to_string(),
+            COST_BIG_TENS_POS.0 as f32,
+            COST_BIG_TENS_POS.1 as f32 + dy,
+            Baseline::Top,
+            color,
+        );
+        text::draw_string(
+            canvas,
+            digits,
+            COST_BIG_SIZE,
+            &(cost % 10).to_string(),
+            COST_BIG_UNITS_POS.0 as f32,
+            COST_BIG_UNITS_POS.1 as f32 + dy,
+            Baseline::Top,
+            color,
         );
     }
+}
 
-    // 圆角裁剪 + 直通 alpha 导出（T74 同款收尾）。
-    canvas.apply_rounded_corners(super::consts::CORNER_RADIUS);
-    Ok(canvas.to_rgba8())
+/// L392-398 行动费（<10 65px @(128,111)；≥10 40px @(144,109)）。
+pub(crate) fn draw_action_number(
+    canvas: &mut Canvas,
+    digits: Option<&FontArc>,
+    cost: u32,
+    act: u32,
+    dy: f32,
+    color: [u8; 3],
+) {
+    let (size, x, y) = if cost < 10 {
+        (ACT_SMALL_SIZE, ACT_SMALL_POS.0, ACT_SMALL_POS.1)
+    } else {
+        (ACT_BIG_SIZE, ACT_BIG_POS.0, ACT_BIG_POS.1)
+    };
+    text::draw_string(
+        canvas,
+        digits,
+        size,
+        &act.to_string(),
+        x as f32,
+        y as f32 + dy,
+        Baseline::Top,
+        color,
+    );
+}
+
+/// L399-402 攻/防（<10 124px @(223,986)/(705,986)；≥10 84px @(208,1001)/(690,1001)）。
+pub(crate) fn draw_atk_def(
+    canvas: &mut Canvas,
+    digits: Option<&FontArc>,
+    atk: u32,
+    def: u32,
+    dy: f32,
+    color: [u8; 3],
+) {
+    let (atk_size, atk_x, atk_y) = if atk < 10 {
+        (ATK_SMALL_SIZE, ATK_SMALL_POS.0, ATK_SMALL_POS.1)
+    } else {
+        (ATK_BIG_SIZE, ATK_BIG_POS.0, ATK_BIG_POS.1)
+    };
+    text::draw_string(
+        canvas,
+        digits,
+        atk_size,
+        &atk.to_string(),
+        atk_x as f32,
+        atk_y as f32 + dy,
+        Baseline::Top,
+        color,
+    );
+    let (def_size, def_x, def_y) = if def < 10 {
+        (DEF_SMALL_SIZE, DEF_SMALL_POS.0, DEF_SMALL_POS.1)
+    } else {
+        (DEF_BIG_SIZE, DEF_BIG_POS.0, DEF_BIG_POS.1)
+    };
+    text::draw_string(
+        canvas,
+        digits,
+        def_size,
+        &def.to_string(),
+        def_x as f32,
+        def_y as f32 + dy,
+        Baseline::Top,
+        color,
+    );
+}
+
+/// L356-375 种类底板（单位整张 660×179 @(163,937) + 自定义种类图 / 关闭→三块
+/// 底板；指令中格 90×90 @(455,909)）。common 与闪卡共用同款布局逻辑
+/// （L512-527 与 L359-375 逐字相同），素材由调用方各自加载。
+pub(crate) fn draw_category_base(
+    canvas: &mut Canvas,
+    category: &RgbaImage,
+    style: &CardStyle,
+    unit: bool,
+) {
+    if unit {
+        if style.show_category {
+            canvas.paste(
+                category,
+                super::consts::CATEGORY_X,
+                super::consts::CATEGORY_Y,
+            );
+            draw_custom_type_image(canvas, style);
+        } else {
+            // 关掉「种类」只藏图标，底板仍要在，避免攻/防数字悬空（L367-372）。
+            plates::draw_plates(canvas);
+        }
+    } else if style.show_category {
+        // 指令：中格 90×90 @(455,909)（素材本身即中格）。
+        canvas.paste(category, ORDER_CATEGORY_POS.0, ORDER_CATEGORY_POS.1);
+    }
+}
+
+/// L362-366/L515-519 自定义种类图（typeCustom）120×sc 盒 @(500,1030)。
+fn draw_custom_type_image(canvas: &mut Canvas, style: &CardStyle) {
+    let Some(timg) = &style.type_image else {
+        return;
+    };
+    let sc = clamp_f(
+        style.category_scale(),
+        CATEGORY_SCALE_MIN,
+        CATEGORY_SCALE_MAX,
+    );
+    let w = TYPE_CUSTOM_BOX * sc;
+    canvas.paste_scaled(
+        timg,
+        TYPE_CUSTOM_CENTER.0 as f32 - w / 2.0 + style.category_offset.0,
+        TYPE_CUSTOM_CENTER.1 as f32 - w / 2.0 + style.category_offset.1,
+        w,
+        w,
+    );
+}
+
+/// L442-446/L593-597 套装角标 @(950,1360)：未知套装退「基础」；素材缺失静默跳过。
+pub(crate) fn draw_set_icon(canvas: &mut Canvas, card_make_dir: &Path, style: &CardStyle) {
+    let Some(set) = &style.set_icon else { return };
+    let base_w = consts::set_icon_base_w(set);
+    let file = if consts::SET_ICON_BASE_W.iter().any(|(n, _)| n == set) {
+        set.as_str()
+    } else {
+        SET_ICON_FALLBACK
+    };
+    let Ok(corner) = load_png(
+        card_make_dir,
+        &format!("playerCustomization/cornerIcon/{file}.png"),
+    ) else {
+        return;
+    };
+    let sc = clamp_f(
+        style.set_icon_scale.unwrap_or(SET_ICON_SCALE_DEFAULT),
+        SET_ICON_SCALE_MIN,
+        SET_ICON_SCALE_MAX,
+    );
+    let w = base_w as f32 * sc;
+    let h = w * corner.height() as f32 / corner.width() as f32;
+    canvas.paste_scaled(
+        &corner,
+        CORNER_CENTER.0 as f32 - w / 2.0 + style.set_icon_offset.0,
+        CORNER_CENTER.1 as f32 - h / 2.0 + style.set_icon_offset.1,
+        w,
+        h,
+    );
+}
+
+/// L601-612 署名（FangZhengKaiTi → OFL 思源）：x=65+ox、y=1320+oy，逐字无
+/// kerning。common/总部恒 #4e4e4e（L448/L495），闪卡随字色（L598）。
+pub(crate) fn draw_footer(
+    canvas: &mut Canvas,
+    fonts: &DiyFonts,
+    style: &CardStyle,
+    color: [u8; 3],
+) {
+    if !style.show_footer || style.footer_text.is_empty() {
+        return;
+    }
+    let size = clamp_f(
+        style.footer_size.unwrap_or(FOOTER_SIZE_DEFAULT),
+        FOOTER_SIZE_MIN,
+        FOOTER_SIZE_MAX,
+    );
+    let kai = fonts.footer();
+    // draw_mixed 以同一字体处理拉丁与非拉丁 → 等价于逐字 fillText。
+    text::draw_mixed(
+        canvas,
+        &style.footer_text,
+        FOOTER_POS.0 as f32 + style.footer_offset.0,
+        FOOTER_POS.1 as f32 + style.footer_offset.1,
+        size,
+        Baseline::Top,
+        0.0,
+        kai,
+        kai,
+        color,
+    );
 }
 
 impl CardStyle {

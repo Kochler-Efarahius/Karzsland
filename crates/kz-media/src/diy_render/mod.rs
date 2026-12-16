@@ -15,6 +15,10 @@
 //! - [`consts`]：坐标常量（T74 样张实测 + 旧版 JS 实读）；
 //! - [`composite`]：预乘 over 合成、blend_solid、paste_scaled、圆角 mask。
 //!
+//! T76 补齐总部（[`location`]，renderLocation L451-496）与闪卡
+//! （[`flash`]，renderFlash L498-599；指令型复用 order 布局）；国家名 →
+//! 素材/字体映射收口在 [`nation`]（T75 偏差 D8 落点）。
+//!
 //! 管线铁律：所有图层（PNG 贴图 / 实色 / 文字 / 缩放）都进 [`composite::Canvas`]
 //! 的同一条 8-bit 预乘链（premul=round(c·a/255)→over=round(dp·(255−sa)/255)
 //! →unpremul=round(p·255/a)）；tiny-skia 仅用于圆角 mask。
@@ -22,12 +26,15 @@
 //! 出处缩写：§6.1 = `D:\桌面\破解实验室\Kards-DIY\docs\diykard-apk-analysis.md`
 //! §6.1 图层表（12 层）；样张实测修正见
 //! `docs/07-验收/M9-DIY编辑器_diy/T74-可行性.md`；T75 文字层口径见同目录
-//! `T75-单位指令渲染.md`。
+//! `T75-单位指令渲染.md`；T76 总部/闪卡口径见同目录 `T76-总部闪卡渲染.md`。
 
 pub mod card;
 pub mod composite;
 pub mod consts;
+pub mod flash;
 pub mod fonts;
+pub mod location;
+pub mod nation;
 pub mod plates;
 pub mod text;
 pub mod unit_card;
@@ -39,10 +46,17 @@ pub use consts::{
     CARD_NUM_X, CARD_NUM_Y, CATEGORY_X, CATEGORY_Y, CORNER_RADIUS, COST_BIG_SIZE,
     COST_BIG_TENS_POS, COST_BIG_UNITS_POS, COST_SMALL_POS, COST_SMALL_SIZE, COUNTRY_BAR_RECT,
     COUNTRY_BAR_RGB, COUNTRY_X, COUNTRY_Y, DEF_BIG_POS, DEF_BIG_SIZE, DEF_SMALL_POS,
-    DEF_SMALL_SIZE, K_BIG_POS, K_SMALL_POS, NAME_LATIN_OFFSET_DEFAULT, NAME_ORDER_Y,
-    NAME_SIZE_DEFAULT, NAME_UNIT_POS, ORDER_BAR_POS, ORDER_CATEGORY_POS, RARITY_CENTER_X, RARITY_Y,
-    SET_ICON_BASE_W, SET_ICON_SCALE_DEFAULT, TEXT_LATIN_OFFSET_DEFAULT, TEXT_WRAP_MAX,
+    DEF_SMALL_SIZE, FLASH_EMBLEM_CENTER, FLASH_RARITY_X_DEFAULT, FLASH_RARITY_X_ELITE,
+    FLASH_RARITY_X_LIMITED, FLASH_RARITY_X_SPECIAL, FLASH_RARITY_Y, FLASH_TEXT_BLACK,
+    FLASH_TEXT_LINE_H, FLASH_TEXT_WHITE, K_BIG_POS, K_SMALL_POS, LOC_EMBLEM_CENTER_X, LOC_EMBLEM_Y,
+    LOC_ENG_NAME_RGB, LOC_ENG_NAME_SIZE_ADD, LOC_ENG_NAME_SIZE_MAX, LOC_ENG_NAME_SIZE_MIN,
+    LOC_ENG_NAME_Y, LOC_HP_CENTER_X, LOC_HP_DEFAULT, LOC_HP_SIZE, LOC_HP_Y, LOC_NAME_SIZE_DEFAULT,
+    LOC_NAME_Y, LOC_SHIELD_CENTER_X, LOC_SHIELD_Y, LOC_TEXT_GAP, LOC_TEXT_LINE_H,
+    NAME_LATIN_OFFSET_DEFAULT, NAME_ORDER_Y, NAME_SIZE_DEFAULT, NAME_UNIT_POS, ORDER_BAR_POS,
+    ORDER_CATEGORY_POS, RARITY_CENTER_X, RARITY_Y, SET_ICON_BASE_W, SET_ICON_SCALE_DEFAULT,
+    TEXT_LATIN_OFFSET_DEFAULT, TEXT_WRAP_MAX,
 };
-pub use fonts::{Baseline, DiyFonts};
+pub use fonts::{Baseline, DiyFonts, EngNameFont};
+pub use nation::{flash_branch, nation, FlashBranch, Nation, NATIONS};
 pub use text::{has_cjk, is_ascii_latin, KEYWORDS};
 pub use unit_card::render_default_unit_card;

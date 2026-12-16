@@ -161,6 +161,42 @@ impl DiyFonts {
     pub fn footer(&self) -> Option<&FontArc> {
         self.pick(self.kaiti.as_ref(), self.cjk_normal.as_ref())
     }
+
+    /// 总部英文名字体（T76，diy-render.js L457 国家映射）：
+    /// - 楷体键（法/意/波/芬/澳新/中立 + 映射表未命中）→ 方正楷体 → 思源常规
+    ///   （与 [`DiyFonts::footer`] 同链，偏差 D3 同口径）；
+    /// - 五国键（德/英/日/苏/美）→ 原版为 `locationEngNameFonts/*.woff2`，
+    ///   **woff2（brotli 容器）ab_glyph 不可解码且禁新增依赖 → 退思源粗体**
+    ///   （偏差 D9，无条件退化：fonts-private 存有 woff2 也读不了）。
+    pub fn location_eng_font(&self, key: EngNameFont) -> Option<&FontArc> {
+        match key {
+            EngNameFont::Kaiti => self.pick(self.kaiti.as_ref(), self.cjk_normal.as_ref()),
+            // D9：五国 woff2 不可解码 → 思源粗体（任务书指定退化路径）
+            EngNameFont::Ger
+            | EngNameFont::Eng
+            | EngNameFont::Jap
+            | EngNameFont::Sov
+            | EngNameFont::Usa => self.pick(self.cjk_bold.as_ref(), None),
+        }
+    }
+}
+
+/// 总部英文名的五国展示字体 + 楷体兜底（diy-render.js L457 映射表；
+/// woff2 仅指名字体文件，解码退化见 [`DiyFonts::location_eng_font`]）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EngNameFont {
+    /// 01德国 → Ger.woff2。
+    Ger,
+    /// 02英国 → Eng.woff2。
+    Eng,
+    /// 03日本 → Jap.woff2。
+    Jap,
+    /// 04苏联 → Sov.woff2。
+    Sov,
+    /// 05美国 → Usa.woff2。
+    Usa,
+    /// 其余国家 → FangZhengKaiTi（OFL 环境退思源常规）。
+    Kaiti,
 }
 
 /// em 字号 → ab_glyph `PxScale`（T45 `em_scale` 同口径：PxScale 是字高，
@@ -230,6 +266,35 @@ mod tests {
         assert!(f.cjk_bold.is_none());
         assert!(f.fallback.is_none());
         assert!(f.digits().is_none(), "一份字体都没有 → None（文字层跳过）");
+    }
+
+    /// T76：总部英文名字体链——OFL 根下楷体键退思源常规（D3 同口径），
+    /// 五国键退思源粗体（D9：woff2 不可解码）。
+    #[test]
+    fn location_eng_font_falls_back_per_key() {
+        let f = DiyFonts::load(&[ofl_root().as_path()]);
+        let kaiti = f
+            .location_eng_font(EngNameFont::Kaiti)
+            .expect("楷体退思源常规");
+        let normal = f.cjk_normal().expect("OFL 思源常规在");
+        assert_eq!(kaiti.height_unscaled(), normal.height_unscaled());
+        let five = f
+            .location_eng_font(EngNameFont::Ger)
+            .expect("五国退思源粗体");
+        let bold = f.cjk_bold().expect("OFL 思源粗体在");
+        assert_eq!(
+            five.height_unscaled(),
+            bold.height_unscaled(),
+            "D9：退思源粗体"
+        );
+        for key in [
+            EngNameFont::Eng,
+            EngNameFont::Jap,
+            EngNameFont::Sov,
+            EngNameFont::Usa,
+        ] {
+            assert!(f.location_eng_font(key).is_some());
+        }
     }
 
     #[test]

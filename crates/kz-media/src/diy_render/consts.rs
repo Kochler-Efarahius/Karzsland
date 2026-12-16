@@ -256,6 +256,66 @@ pub fn set_icon_base_w(set: &str) -> i64 {
         .unwrap_or(SET_ICON_BASE_W[0].1)
 }
 
+// --- 总部模板（T76；旧库 diy-render.js L451-496 renderLocation 逐行实读）---
+
+/// 总部卡名字号缺省（L453：`clamp(num(s.nameSize, 62), 20, 200)`——与 common 的
+/// 72 不同，上下限共用 NAME_SIZE_MIN/MAX）。
+pub const LOC_NAME_SIZE_DEFAULT: f32 = 62.0;
+/// 总部英文名 y（L461：y=58，textBaseline=top；画在遮罩/徽记/边框之前）。
+pub const LOC_ENG_NAME_Y: i64 = 58;
+/// 总部英文名字号增量（L456：`clamp(nameSize + 120, 40, 300)`）。
+pub const LOC_ENG_NAME_SIZE_ADD: f32 = 120.0;
+/// 总部英文名字号下限（同上）。
+pub const LOC_ENG_NAME_SIZE_MIN: f32 = 40.0;
+/// 总部英文名字号上限（同上）。
+pub const LOC_ENG_NAME_SIZE_MAX: f32 = 300.0;
+/// 总部英文名色（L458：`#dbd5c8`）。
+pub const LOC_ENG_NAME_RGB: [u8; 3] = [219, 213, 200];
+/// 总部遮罩中心 x（L466：`500 - w*s/2 + countryOffsetX`）。
+pub const LOC_SHIELD_CENTER_X: i64 = 500;
+/// 总部遮罩 y（L466：`100 + countryOffsetY`，左上）。
+pub const LOC_SHIELD_Y: i64 = 100;
+/// 总部白徽记中心 x（L471：`500 - w*s/2 + categoryOffsetX`——偏移用
+/// **categoryOffset**，旧版特殊行为照抄）。
+pub const LOC_EMBLEM_CENTER_X: i64 = 500;
+/// 总部白徽记 y（L471：`202 + categoryOffsetY`）。
+pub const LOC_EMBLEM_Y: i64 = 202;
+/// 总部 HP 字号（L476：180px Roboto-Black，逐字符测宽居中）。
+pub const LOC_HP_SIZE: f32 = 180.0;
+/// 总部 HP 居中 x（L479：`500 - Σ/2`）。
+pub const LOC_HP_CENTER_X: i64 = 500;
+/// 总部 HP y（L480：y=777，textBaseline=top）。
+pub const LOC_HP_Y: i64 = 777;
+/// 总部 HP 缺省（L475：`num(s.hqDefense, 20)`——字段缺省 20）。
+pub const LOC_HP_DEFAULT: u32 = 20;
+/// 总部卡名 y（L485：y=1056，textBaseline=top，恒 #4e4e4e）。
+pub const LOC_NAME_Y: i64 = 1056;
+/// 总部正文基（L491：`1056 + nameSize + 5 + textOffset + overallHeight`）。
+pub const LOC_TEXT_GAP: f32 = 5.0;
+/// 总部正文行距（L491：`lineH: 70` 恒定，非 size+10）。
+pub const LOC_TEXT_LINE_H: f32 = 70.0;
+
+// --- 闪卡模板（T76；旧库 diy-render.js L498-599 renderFlash 逐行实读）---
+
+/// 闪卡徽记中心（L507：`900 - w*s/2, 105 - h*s/2`；仅 symbolHeight 系数、无偏移）。
+pub const FLASH_EMBLEM_CENTER: (i64, i64) = (900, 105);
+/// 闪卡字色白（L531：`rgb(255,255,255)`；只作用卡名/词条/正文/署名）。
+pub const FLASH_TEXT_WHITE: [u8; 3] = [255, 255, 255];
+/// 闪卡字色黑（L531：`rgb(0,0,0)`；同上；费用/行动/攻/防恒白）。
+pub const FLASH_TEXT_BLACK: [u8; 3] = [0, 0, 0];
+/// 闪卡正文行距（L583：`lineH: 70` 恒定）。
+pub const FLASH_TEXT_LINE_H: f32 = 70.0;
+/// 闪卡稀有度 y（L591：y=1342；素材 `flashCard/rarity/{r}_黑.png`）。
+pub const FLASH_RARITY_Y: i64 = 1342;
+/// 闪卡稀有度 x：精英（L590）。
+pub const FLASH_RARITY_X_ELITE: i64 = 450;
+/// 闪卡稀有度 x：特殊（L590）。
+pub const FLASH_RARITY_X_SPECIAL: i64 = 462;
+/// 闪卡稀有度 x：限定（L590）。
+pub const FLASH_RARITY_X_LIMITED: i64 = 450;
+/// 闪卡稀有度 x：普通/未知（L590 兜底分支）。
+pub const FLASH_RARITY_X_DEFAULT: i64 = 437;
+
 // --- 插画（L256-269 drawArt 非占位分支）---
 
 /// 插画中心（L267：中心 (500,600)，非画布几何中心）。
