@@ -220,13 +220,14 @@ fn crud_and_sort_order() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// 全新库直建 v3：版本号 = 3，boards / board_assets 两表按 §9.2 全量列存在。
+/// 全新库直建最新版（T54 引入时 = v3；T71 起 v4 是最新，此处只关心 boards /
+/// board_assets 两表按 §9.2 全量列存在）。
 #[test]
 fn fresh_db_reaches_v3() {
     let dir = temp_dir("board_v3_fresh");
     let store = Store::open(&dir.join("user.db")).unwrap();
 
-    assert_eq!(schema_version(&store), 3);
+    assert!(schema_version(&store) >= 3);
     let ts = tables(&store);
     assert!(ts.iter().any(|t| t == "boards"), "缺表 boards");
     assert!(ts.iter().any(|t| t == "board_assets"), "缺表 board_assets");
@@ -287,9 +288,9 @@ fn migrate_v2_to_v3() {
         .unwrap();
     }
 
-    // 打开即升 v3：新表在、版本号对、旧卡组数据无损
+    // 打开即升过 v3（现停最新版）：新表在、旧卡组数据无损
     let mut store = Store::open(&db_path).unwrap();
-    assert_eq!(schema_version(&store), 3);
+    assert!(schema_version(&store) >= 3);
     let ts = tables(&store);
     assert!(ts.iter().any(|t| t == "boards") && ts.iter().any(|t| t == "board_assets"));
     let deck_name: String = store

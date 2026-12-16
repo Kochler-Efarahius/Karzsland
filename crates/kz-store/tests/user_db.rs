@@ -27,7 +27,8 @@ fn open_migrate_write_reopen() {
     // 建库 + 迁移
     {
         let mut store = Store::open(&path).unwrap();
-        assert_eq!(schema_version(&store), 3); // T54 迁移 v3：+boards、board_assets 表
+        // 最新版（T54 v3 建 boards 两表；T71 v4 起 +analysis_states）
+        assert_eq!(schema_version(&store), 4);
         assert_eq!(journal_mode(&store), "wal");
 
         // 写入：decks 一行（NOT NULL 列全给）+ settings 一键
@@ -52,7 +53,7 @@ fn open_migrate_write_reopen() {
     // 关闭后重开：迁移幂等，写入仍在
     {
         let store = Store::open(&path).unwrap();
-        assert_eq!(schema_version(&store), 3); // T54 迁移 v3：+boards、board_assets 表
+        assert_eq!(schema_version(&store), 4); // 重开迁移幂等，停在最新版
         let deck_name: String = store
             .conn()
             .query_row("SELECT name FROM decks WHERE id = 'deck01'", [], |r| {
@@ -172,7 +173,7 @@ fn write_tx_commits_on_success() {
 fn open_creates_missing_dirs() {
     let path = temp_db_path("mkdirs").join("deep").join("user.db");
     let store = Store::open(&path).unwrap();
-    assert_eq!(schema_version(&store), 3); // T54 迁移 v3：+boards、board_assets 表
+    assert_eq!(schema_version(&store), 4); // 最新版（T71 v4 起）
     std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap()).ok();
 }
 

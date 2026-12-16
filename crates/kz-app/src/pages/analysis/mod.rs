@@ -36,14 +36,19 @@ use crate::widgets::{browse, num_field};
 
 mod charts;
 mod params;
+mod persist;
 
 pub use params::{PanelParams, PanelTarget, KPI_ROWS};
+pub(crate) use persist::SavedState;
 
 /// 图表网格间距（A.css `.kz-kpis` gap:24px）。
 const GRID_GAP: f32 = 24.0;
 /// A9 状态行高（一行 12.5px）与下距（A.css `.aw-st{margin-bottom:16px}`）。
 const STATUS_H: f32 = 18.0;
 const STATUS_GAP: f32 = 16.0;
+/// 参数落库防抖（T71，产品 81）：与编辑器 / 白板自动保存同款 800ms——持续改动
+/// 期间不落库，停手 0.8s 后写 `analysis_states`。
+const SAVE_DEBOUNCE: f64 = 0.8;
 
 /// 计算结果（后台通道；`Err` = 引擎拒算（如无目标牌），图表落占位文案）。
 type ComputeResult = Result<kz_core::analysis::ComputeOutput, kz_core::analysis::AnalysisError>;
@@ -229,19 +234,18 @@ impl ChartInputs {
     }
 }
 
-/// 数据分析页状态：选中 / 折叠 / 参数均为页级内存态（参数落库随 T71）。
+/// 数据分析页状态：选中 / 折叠 / 参数为页内存态；参数面按卡组落库（T71，产品 81）。
 pub struct AnalysisPage {
     /// 左栏选中卡组 id。None = 进页自动选首套（样机首行 `on`）；
     /// 指向已删卡组时同样兜底回首套。T71 起由入口带卡组置位。
     pub selected: Option<String>,
     /// 中栏五节折叠态（true = 展开；默认全开 = 样机形态）。
     pub open: [bool; params::SECTION_N],
-    /// 页内跳转请求：空态「从卡组库导入」/ 左栏「选择其他卡组」→ 卡组库
-    /// （任务卡指定：按钮在即可，点击先接跳卡组库；真实带卡组链路 T71）。
+    /// 页内跳转请求：空态「从卡组库导入」/ 左栏「选择其他卡组」→ 卡组库。
     pub requested_page: Option<Page>,
     /// A3 引导行展开态（样机「怎么调参数 · 展开」，默认收起）。
     pub guide_open: bool,
-    /// 面板参数（内存态）。
+    /// 面板参数（内存态；变更 800ms 防抖落库——产品 81）。
     pub params: PanelParams,
     /// 目标牌行（节 3）。
     pub targets: Vec<PanelTarget>,
@@ -249,6 +253,14 @@ pub struct AnalysisPage {
     pub active_target: Option<usize>,
     /// 路线数（1–6；routes 形状随之同步）。
     pub routes_n: u32,
+    /// 「清空导入」门（T71，产品 81 后半 / 82）：置位后整区显示 T67 空态入口
+    /// （即使还有卡组）——回到「没导入」形态；重新从卡组库「数据分析」进 = 清门。
+    /// 会话级内存态（重启后自然回三栏 + 默认播种）。
+    cleared: bool,
+    /// 已保存状态签名（None = 无存档 / 刚播种默认——默认不写库，改了才落）。
+    last_saved_sig: Option<u64>,
+    /// 防抖到点时刻（签名变化时置 now + 0.8s；持续改动后移——白板 touch 同式）。
+    save_due: Option<f64>,
     /// 已按哪套卡组播种（切换卡组时重播）。
     seeded_for: Option<String>,
     /// 左栏列表滚动偏移（[`browse::scroll_region`] 自绘滚动）。
@@ -299,6 +311,9 @@ impl Default for AnalysisPage {
             targets: Vec::new(),
             active_target: None,
             routes_n: 1,
+            cleared: false,
+            last_saved_sig: None,
+            save_due: None,
             seeded_for: None,
             list_scroll: 0.0,
             params_scroll: 0.0,
@@ -327,9 +342,11 @@ impl AnalysisPage {
         decks: &[Deck],
         data: &OfficialData,
         media: &mut CardMedia,
+        mut store: Option<&mut kz_store::Store>,
     ) {
-        // 空态（产品 82）：整区「从卡组库导入」入口，三栏骨架不出。
-        if decks.is_empty() {
+        // 空态（产品 82）：无卡组，或「清空导入」后回到没导入形态——整区
+        // 「从卡组库导入」入口，三栏骨架不出。
+        if decks.is_empty() || self.cleared {
             self.show_empty(ui);
             return;
         }
@@ -342,8 +359,9 @@ impl AnalysisPage {
         if !valid {
             self.selected = Some(first);
         }
-        // 参数播种：选中卡组变化（含首帧）→ 参数缺省 + 目标牌 = 前两码。
-        self.ensure_seeded(decks, data);
+        // 参数播种 / 恢复：选中卡组变化（含首帧与「数据分析」带卡组进）→
+        // 有存档恢复、无存档默认播种 + 目标牌置第一张（产品 75）。
+        self.ensure_seeded(decks, data, store.as_deref());
         // 帧首排空计算回包（后台结果在此上屏；界面帧永不等计算——产品 80）。
         self.poll_compute(ui.ctx());
         // 计算接入（产品 75「点卡即算」/ 79「带入并重新计算」——签名 diff
@@ -354,9 +372,14 @@ impl AnalysisPage {
         let m_default = deck.map_or(60, |d| u32::from(d.total_count()) + 1);
         // routes 随目标数先同步再取签名（滞后一帧会让签名连跳、重复提交）。
         self.resync_routes();
-        self.submit_compute(m_default);
+        let sig = self.compute_sig(m_default);
+        self.submit_compute(sig, m_default);
+        // 参数落库（产品 81）：签名 ≠ 已存档签名 → 800ms 防抖到点写库。
+        if let Some(s) = store.as_deref_mut() {
+            self.flush_save(s, ui.ctx().time(), sig);
+        }
 
-        self.deck_list_panel(ui, decks);
+        self.deck_list_panel(ui, decks, store);
         self.params_panel(ui, deck, media);
         self.charts_panel(ui);
         // 本帧新提交了后台任务（提交发生在帧中，帧首的 poll_paint 追不到）：
@@ -364,6 +387,72 @@ impl AnalysisPage {
         // kittest run() 与 egui 按需重绘同理）。
         if self.is_computing() {
             ui.ctx().request_repaint();
+        }
+    }
+
+    /// 卡组库「数据分析」入口（产品 75，T47 面板按钮接线）：置选中 + 清
+    /// 「清空导入」门——进页帧 [`Self::ensure_seeded`] 载存档（无则播种默认），
+    /// 目标牌置第一张（= 自动点第一张目标牌），签名 diff 自动出 12 张图。
+    pub fn enter_with_deck(&mut self, deck_id: &str) {
+        self.selected = Some(deck_id.to_owned());
+        self.cleared = false;
+        self.zoom = None;
+    }
+
+    /// 「清空导入」（产品 81 后半）：删该卡组的参数行（幂等）+ 页面回空态
+    /// （[`Self::cleared`] 门 = 整区 T67 空态入口）。内存参数面一并复位 +
+    /// 重播种标记清零——重进该卡组（「数据分析」）按已删行重新播种默认；
+    /// 「清空」本身不设墓碑（清空后重开 = 重新默认导入，偏差留审见验收文档）。
+    fn clear_import(&mut self, store: Option<&mut kz_store::Store>) {
+        if let Some(id) = self.selected.clone() {
+            if let Some(store) = store {
+                let _ = store.analysis_state_delete(&id);
+            }
+        }
+        self.cleared = true;
+        self.save_due = None;
+        self.last_saved_sig = None;
+        self.seeded_for = None;
+        self.params = PanelParams::default();
+        self.targets.clear();
+        self.active_target = None;
+        self.routes_n = 1;
+        self.zoom = None;
+    }
+
+    /// 参数落库（产品 81）：签名 ≠ 已存档签名才计时，800ms 防抖到点整行覆盖；
+    /// 写失败重排（离页 / 关窗再 flush 兜底不设——防抖丢失窗口 ≤0.8s，验收文档
+    /// 记偏差）。序列化失败视为不可存（不写、不重排）。
+    fn flush_save(&mut self, store: &mut kz_store::Store, now: f64, sig: u64) {
+        if self.last_saved_sig == Some(sig) {
+            self.save_due = None;
+            return;
+        }
+        if self.save_due.is_none() {
+            self.save_due = Some(now + SAVE_DEBOUNCE);
+            return;
+        }
+        if now < self.save_due.unwrap_or(now) {
+            return;
+        }
+        let Some(deck_id) = self.selected.clone() else {
+            return;
+        };
+        let json = serde_json::to_string(&SavedState::from_panel(
+            &self.params,
+            &self.targets,
+            self.routes_n,
+        ));
+        match json {
+            Ok(json)
+                if store
+                    .analysis_state_put(&deck_id, &json, &kz_store::now_iso())
+                    .is_ok() =>
+            {
+                self.last_saved_sig = Some(sig);
+                self.save_due = None;
+            }
+            _ => self.save_due = Some(now + SAVE_DEBOUNCE), // 写失败重排（下轮再试）
         }
     }
 
@@ -466,11 +555,10 @@ impl AnalysisPage {
         }
     }
 
-    /// 提交重算（签名变化才跑；内存装配 → 工作线程，T69 的同步单点改此处）。
+    /// 提交重算（签名由 [`Self::show`] 统一算好传入——落库防抖用同一份，避免双算）。
     /// 已算 / 在途同签名 / 取消后未改参数 → 不重发。线程懒起一次、通道不可用
     /// 时退化为同步算（保持旧语义，不 panic）。
-    fn submit_compute(&mut self, deck_m_default: u32) {
-        let sig = self.compute_sig(deck_m_default);
+    fn submit_compute(&mut self, sig: u64, deck_m_default: u32) {
         if self.result_sig == sig
             || self.in_flight.is_some_and(|(_, s)| s == sig)
             || self.cancelled_sig == Some(sig)

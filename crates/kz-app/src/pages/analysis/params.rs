@@ -25,7 +25,7 @@ use kz_media::CardMedia;
 use crate::style;
 use crate::widgets::{browse, num_field};
 
-use super::AnalysisPage;
+use super::{persist::SavedTarget, AnalysisPage, SavedState};
 
 /// 左栏宽（A.css `.tool.aw` 270px）。
 pub(super) const AW_L_W: f32 = 270.0;
@@ -202,10 +202,21 @@ pub struct PanelTarget {
 }
 
 impl AnalysisPage {
-    /// 参数播种（内存态）：换选中卡组 → 参数缺省 + 目标牌 = 卡表前两码
-    /// （BTreeMap 升序；样机 2 行形态。真实「点选目标牌」链路 T71，产品 75）。
-    /// y = 卡组内张数（产品 79「y 自动带出」），c 缺省 1。
-    pub(super) fn ensure_seeded(&mut self, decks: &[Deck], data: &OfficialData) {
+    /// 参数播种 / 恢复（T71）：选中卡组变化（含首帧、「数据分析」带卡组进）时——
+    /// - user.db 有存档（`analysis_states`）→ 恢复参数面（目标码不在卡表的
+    ///   stale 行剔除），目标牌置第一张（产品 75「自动点第一张目标牌」的落点之一；
+    ///   无存档入口同样走默认播种置第一张）；
+    /// - 无存档 → 参数缺省 + 目标牌 = 卡表前两码（BTreeMap 升序；样机 2 行形态）。
+    ///   y = 卡组内张数（产品 79「y 自动带出」），c 缺省 1。
+    ///
+    /// 播种 / 恢复完成即记 [`super::AnalysisPage::last_saved_sig`] = 当前签名：
+    /// 默认态不写库（磁盘最小），改了参数防抖后才落（产品 81 最小满足）。
+    pub(super) fn ensure_seeded(
+        &mut self,
+        decks: &[Deck],
+        data: &OfficialData,
+        store: Option<&kz_store::Store>,
+    ) {
         let sel = self.selected.clone();
         if self.seeded_for.as_deref() == sel.as_deref() {
             return;
@@ -213,32 +224,55 @@ impl AnalysisPage {
         let Some(deck) = decks.iter().find(|d| Some(&d.id) == sel.as_ref()) else {
             return;
         };
-        self.params = PanelParams::default();
-        // M 缺省随卡组（totalWithHq 口径 = 卡表张数 + 总部 1 张）。
-        self.params.m = u32::from(deck.total_count()) + 1;
-        self.targets.clear();
-        for (code, &n) in deck.cards.iter().take(2) {
-            let Some(id) = data.by_import_code.get(code) else {
-                continue;
-            };
-            let Some(card) = data.card(id) else {
-                continue;
-            };
-            self.targets.push(PanelTarget {
-                code: code.clone(),
-                card_id: Some(id.clone()),
-                name: card.name.clone(),
-                type_name: card.card_type.clone(),
-                image_rel: card.image_rel.clone(),
-                y: u32::from(n),
-                c: 1,
-            });
+        // 有存档（`analysis_states` 行）→ 恢复；无 → 默认播种。换卡组 / 重开进页
+        // 同一条路（产品 81「每个卡组的参数保存，重开恢复」）。
+        let saved = store.and_then(|s| s.analysis_state_get(&deck.id).ok().flatten());
+        if let Some(state) = saved.as_deref().and_then(SavedState::parse) {
+            // 恢复（产品 81 前半）：写回字段即可——签名 diff 下帧自动后台重算
+            // （T70 交接口径；运行态 in_flight/result 等从不落库）。
+            self.params = state.params.to_panel();
+            self.targets = state
+                .targets
+                .iter()
+                .filter_map(|t| {
+                    // 码不在卡表（卡组改过）= stale 行剔除；y/c 钳回控件域。
+                    (deck.card_count(&t.card_id) > 0)
+                        .then(|| restore_target(t, data))
+                        .flatten()
+                })
+                .collect();
+            self.routes_n = state.routes_n.clamp(1, 6);
+            self.resync_routes();
+        } else {
+            self.params = PanelParams::default();
+            // M 缺省随卡组（totalWithHq 口径 = 卡表张数 + 总部 1 张）。
+            self.params.m = u32::from(deck.total_count()) + 1;
+            self.targets.clear();
+            for (code, &n) in deck.cards.iter().take(2) {
+                let Some(card) = resolve_deck_card(code, data) else {
+                    continue;
+                };
+                self.targets.push(PanelTarget {
+                    code: code.clone(),
+                    card_id: Some(card.id.clone()),
+                    name: card.name.clone(),
+                    type_name: card.card_type.clone(),
+                    image_rel: card.image_rel.clone(),
+                    y: u32::from(n),
+                    c: 1,
+                });
+            }
+            self.active_target = (!self.targets.is_empty()).then_some(0);
+            self.routes_n = 1;
+            // 首条路线配额缺省 = 各目标当前 c（一条「主线」）。
+            self.params.routes = vec![self.targets.iter().map(|t| t.c).collect()];
         }
+        // 目标牌置第一张（产品 75）：主口径 = 首行（默认播种 / 恢复 / 恢复后全被
+        // 剔除三种情形统一）。
         self.active_target = (!self.targets.is_empty()).then_some(0);
-        self.routes_n = 1;
-        // 首条路线配额缺省 = 各目标当前 c（一条「主线」）。
-        self.params.routes = vec![self.targets.iter().map(|t| t.c).collect()];
         self.seeded_for = sel;
+        self.last_saved_sig = Some(self.compute_sig(u32::from(deck.total_count()) + 1));
+        self.save_due = None;
     }
 
     /// 路线形状同步：条数 = [`Self::routes_n`]，每条长度 = 目标种数（缺省补 0）。
@@ -308,8 +342,15 @@ impl AnalysisPage {
         }
     }
 
-    /// 左栏（A1/A2）：卡组列表 + 底部「选择其他卡组」黑底长钮。
-    pub(super) fn deck_list_panel(&mut self, ui: &mut egui::Ui, decks: &[Deck]) {
+    /// 左栏（A1/A2）：卡组列表 + 底部「清空导入」（T71，产品 81）+「选择其他卡组」
+    /// 黑底长钮。样机 10 只有「选择其他卡组」一钮——「清空导入」按产品 81 要求补在
+    /// 其上方（次要描边样式，与主钮区分；偏差见 T71 验收文档）。
+    pub(super) fn deck_list_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        decks: &[Deck],
+        store: Option<&mut kz_store::Store>,
+    ) {
         egui::Panel::left("kz_analysis_decks")
             .exact_size(AW_L_W)
             .resizable(false)
@@ -324,7 +365,8 @@ impl AnalysisPage {
                     })
                     .show(ui, |ui| {
                         // `.aw-list{flex:1}`：列表占满余高，按钮钉底（`.aw-b` margin-top 12）。
-                        let btn_zone = 12.0 + BTN_H;
+                        // 两钮（清空导入 + 选择其他卡组）+ 8px 钮距。
+                        let btn_zone = 12.0 + BTN_H + 8.0 + BTN_H;
                         let mut list_rect = ui.available_rect_before_wrap();
                         list_rect.max.y -= btn_zone;
                         let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
@@ -350,6 +392,23 @@ impl AnalysisPage {
                             egui::Sense::hover(),
                         );
                         ui.add_space(12.0);
+                        // 「清空导入」（T71，产品 81 后半）：删该卡组参数行 + 回空态
+                        // （整区 T67 空态入口；重进 = 「数据分析」重新带卡组）。
+                        let clear_btn = egui::Button::new(
+                            egui::RichText::new("清空导入")
+                                .font(style::label_strong())
+                                .color(style::INK),
+                        )
+                        .fill(style::BG)
+                        .stroke(egui::Stroke::new(1.0, style::HAIR))
+                        .corner_radius(0.0);
+                        if ui
+                            .add_sized([ui.available_width(), BTN_H], clear_btn)
+                            .clicked()
+                        {
+                            self.clear_import(store);
+                        }
+                        ui.add_space(8.0);
                         let btn = egui::Button::new(
                             egui::RichText::new("选择其他卡组")
                                 .font(style::label_strong())
@@ -359,7 +418,8 @@ impl AnalysisPage {
                         .corner_radius(0.0);
                         // A2「黑底长按钮」：通栏宽。
                         if ui.add_sized([ui.available_width(), BTN_H], btn).clicked() {
-                            // 点击先接「跳卡组库」（选其他卡组在库里选；T71 换真实链路）。
+                            // 点击跳卡组库（在那里选卡组再「数据分析」进来——真实
+                            // 带卡组链路 T71 已通）。
                             self.requested_page = Some(crate::pages::Page::Decks);
                         }
                     });
@@ -790,6 +850,28 @@ impl AnalysisPage {
             });
         }
     }
+}
+
+/// 卡表键 → 官方卡（键域 = 卡 id——deck_edit / deckcode / store 加卡全以 id 入表；
+/// 历史数据若以 2 字符卡组码为键则回落 `by_import_code` 解析——T71 修正 T68 的
+/// 单一码域查找，真实卡组此前会静默落零目标）。
+fn resolve_deck_card<'a>(code: &str, data: &'a OfficialData) -> Option<&'a kz_core::Card> {
+    data.card(code)
+        .or_else(|| data.by_import_code.get(code).and_then(|id| data.card(id)))
+}
+
+/// 存档目标行 → 面板行（展示字段按官方数据现解析；码解析不到 = None → 剔除）。
+fn restore_target(t: &SavedTarget, data: &OfficialData) -> Option<PanelTarget> {
+    let card = resolve_deck_card(&t.card_id, data)?;
+    Some(PanelTarget {
+        code: t.card_id.clone(),
+        card_id: Some(card.id.clone()),
+        name: card.name.clone(),
+        type_name: card.card_type.clone(),
+        image_rel: card.image_rel.clone(),
+        y: t.y.clamp(1, 40),
+        c: t.c.clamp(0, 99),
+    })
 }
 
 /// 目标牌行交互结果（点击 / 移除）。

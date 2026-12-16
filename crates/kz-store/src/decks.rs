@@ -144,6 +144,7 @@ impl Store {
     /// 彻底删除（T50 卡组、T61 起含白板）：原表行 + trash 行一起删（调用方先二次
     /// 确认）。白板分支连 board_assets 行一起删，事务提交后整删图片目录
     /// （[`crate::boards::remove_board_images_dir`]，失败仅日志）。
+    /// 卡组分支连带删 analysis_states 行（T71——彻底删除不留孤儿参数行）。
     pub fn trash_purge(&mut self, id: &str) -> Result<()> {
         let kind: String = self
             .conn()
@@ -157,6 +158,7 @@ impl Store {
                 crate::boards::board_trash_purge_in_tx(conn, id)?;
             } else {
                 conn.execute("DELETE FROM decks WHERE id = ?1", params![id])?;
+                crate::Store::analysis_state_delete_in_tx(conn, id)?;
             }
             conn.execute("DELETE FROM trash WHERE id = ?1", params![id])?;
             Ok(())
@@ -190,7 +192,7 @@ impl Store {
     }
 
     /// 全部彻底删除（T50 / #101④；T61 起含白板）：调用方先二次确认。白板的图片
-    /// 目录在事务提交后整删（失败仅日志）。
+    /// 目录在事务提交后整删（失败仅日志）。卡组分支连带删 analysis_states 行（T71）。
     pub fn trash_purge_all(&mut self) -> Result<usize> {
         let entries = self.trash_list()?;
         self.write_tx(|conn| {
@@ -199,6 +201,7 @@ impl Store {
                     crate::boards::board_trash_purge_in_tx(conn, &e.id)?;
                 } else {
                     conn.execute("DELETE FROM decks WHERE id = ?1", params![e.id])?;
+                    crate::Store::analysis_state_delete_in_tx(conn, &e.id)?;
                 }
                 conn.execute("DELETE FROM trash WHERE id = ?1", params![e.id])?;
             }

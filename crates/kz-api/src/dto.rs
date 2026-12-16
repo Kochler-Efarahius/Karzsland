@@ -441,3 +441,153 @@ pub struct BoardAssetDto {
     /// `upload_asset` 去重同口径）。
     pub new_entry: bool,
 }
+
+// ── 第 6 册（T71）：数据分析 compute / cancel / state ─────────────────────
+
+/// 分析参数（第 6 册契约面 = kz-core `ComputeParams` 的可选面；全部可省，
+/// 省略 = 引擎缺省）。`strategy` ∈ `none|old|new`、`primary` ∈ `first|second`
+/// （kz-core 键名）；未知字段 = 400。**与界面存档同一形状**（`analysis_states.
+/// params_json` 的 `params` 段字段名同表——GUI 与 HTTP 写同一份 JSON）。
+/// 序列化跳过 None（state 存档里不出 null 键——界面 `serde(default)` 读侧即
+/// 缺省补齐）。未知字段 = 400（第二册「字段名打错不静默」同纪律）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AnalysisParamsDto {
+    /// 牌组总张数覆盖（缺省 = 卡表张数 + 总部 1）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub m: Option<u32>,
+    /// 先手手牌数（缺省 4）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x_s: Option<u32>,
+    /// 后手手牌数（缺省 5）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub h_s: Option<u32>,
+    /// 每回合抽牌 k（缺省 1）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub k: Option<u32>,
+    /// 调度后额外抽 b（缺省 0）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub b: Option<u32>,
+    /// 分位点 q（缺省 0.9）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub q: Option<f64>,
+    /// 关键回合 t*（缺省 4）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tstar: Option<u32>,
+    /// 回合游标 t（缺省 1）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<u32>,
+    /// 窗口起 t1（缺省 2）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub t1: Option<u32>,
+    /// 窗口止 t2（缺省 5）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub t2: Option<u32>,
+    /// 调度策略：`none` / `old` / `new`（缺省 new）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub strategy: Option<String>,
+    /// 主口径先后手：`first` / `second`（缺省 first；两手恒全算）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub primary: Option<String>,
+    /// 启用检索（缺省 false）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retrieval_enabled: Option<bool>,
+    /// 检索回合 t_s（缺省 3）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ts: Option<u32>,
+    /// 检索种类 j（目标下标，缺省 0）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub j: Option<u32>,
+    /// 启用多路线（缺省 false）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routes_enabled: Option<bool>,
+    /// 路线配额（每条 = 各目标种的 c 向量；硬上限 6 条）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub routes: Option<Vec<Vec<u32>>>,
+}
+
+/// 单个目标卡牌（compute 请求 / state 存档共用形状）。`card_id` = 卡表键
+/// （= `DeckDto.cards[].card_id` 同域，即卡组码）；y / c 可省——缺省 = 卡组内
+/// 张数 / 1（与界面播种同口径；state 存档里落的是补齐后的具体值，不出 null）。
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AnalysisTargetDto {
+    pub card_id: String,
+    /// 卡组内张数 y（缺省 = 卡表张数）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y: Option<u32>,
+    /// 阈值 c（缺省 1；引擎按 [1, y] 钳制并写 warnings）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub c: Option<u32>,
+}
+
+/// POST /analysis/compute 请求体：卡组 + 目标牌 + 可选参数。
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ComputeRequest {
+    /// 卡组 id（必须存在且未删除）。
+    pub deck_id: String,
+    /// 目标卡牌（可为空——引擎返回 `请先点选目标卡牌`，任务落 failed）。
+    pub targets: Vec<AnalysisTargetDto>,
+    /// 引擎参数（省略 = 全缺省）。
+    pub params: Option<AnalysisParamsDto>,
+}
+
+/// 任务受理回体（compute 202 / cancel 200）。
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TaskDto {
+    pub task_id: u64,
+    /// `running`（compute 受理）/ `cancelled` / `done` / `failed`（cancel 回
+    /// 当前实况——已终结的任务不可取消）。
+    pub status: String,
+}
+
+/// GET /analysis/tasks/{task_id} 回体：轮询任务状态；done 时带结果与耗时。
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TaskStatusDto {
+    pub task_id: u64,
+    /// `running` / `done` / `failed` / `cancelled`。
+    pub status: String,
+    /// 算完才有：工作线程计时（毫秒）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elapsed_ms: Option<f64>,
+    /// done 才有：compute 输出（`params` 钳制回显 / `kpi` / `series` 双口径全量 +
+    /// `warnings`；键名见接口契约第 6 册）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Object)]
+    pub result: Option<Value>,
+    /// failed 才有：引擎拒算原因（中文）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// POST /analysis/cancel 请求体。
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CancelRequest {
+    pub task_id: u64,
+}
+
+/// PUT /analysis/state/{deck_id} 请求体 = 界面存档同形（`analysis_states.
+/// params_json` 原样）：params 必填（形状 = [`AnalysisParamsDto`]），targets /
+/// routes_n / version 可省（与界面默认播种等价的最小存档）。version 只收 1。
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PutStateRequest {
+    pub version: Option<u32>,
+    pub params: AnalysisParamsDto,
+    #[serde(default)]
+    pub targets: Vec<AnalysisTargetDto>,
+    /// 路线数（1–6；缺省 1）。
+    pub routes_n: Option<u32>,
+}
+
+/// 分析状态（GET/PUT /analysis/state/{deck_id} 回体）：`state` = 存档 JSON 原样
+/// （契约面不锁内部字段——boards `data` 同口径），`updated_at` = 最后保存时刻。
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AnalysisStateDto {
+    pub deck_id: String,
+    #[schema(value_type = Object)]
+    pub state: Value,
+    pub updated_at: String,
+}

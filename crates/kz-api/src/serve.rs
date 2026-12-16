@@ -23,6 +23,10 @@ use kz_core::{
 
 use crate::error::*;
 use crate::openapi::ApiDoc;
+use crate::routes::analysis::{
+    analysis_cancel, analysis_compute, analysis_state_delete, analysis_state_get,
+    analysis_state_put, analysis_task_status,
+};
 use crate::routes::boards::{
     boards_add_card, boards_create, boards_delete, boards_detail, boards_export, boards_list,
     boards_put_asset, boards_update, BOARD_ASSET_BODY_LIMIT,
@@ -90,6 +94,19 @@ pub fn router(state: ApiState) -> Router {
             post(boards_put_asset).layer(DefaultBodyLimit::max(BOARD_ASSET_BODY_LIMIT)),
         )
         .route("/api/v1/boards/{id}/export", get(boards_export))
+        // 第 6 册（T71）：数据分析——compute（任务 id）/ 轮询 / cancel / state。
+        .route("/api/v1/analysis/compute", post(analysis_compute))
+        .route(
+            "/api/v1/analysis/tasks/{task_id}",
+            get(analysis_task_status),
+        )
+        .route("/api/v1/analysis/cancel", post(analysis_cancel))
+        .route(
+            "/api/v1/analysis/state/{deck_id}",
+            get(analysis_state_get)
+                .put(analysis_state_put)
+                .delete(analysis_state_delete),
+        )
         // SwaggerUi `.url()` 同时注册 /api/v1/openapi.json 与 /swagger-ui 页（勿重复注册）。
         .merge(SwaggerUi::new("/swagger-ui").url("/api/v1/openapi.json", ApiDoc::openapi()))
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024)) // 桩定稿口径
@@ -111,6 +128,7 @@ pub fn load_data(data_dir: &Path) -> Result<ApiState, KzError> {
         store: None,
         backups_dir: None,
         images: None,
+        jobs: Default::default(),
     })
 }
 

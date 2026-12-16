@@ -67,13 +67,14 @@ const FILTER_PAD: f32 = 12.0;
 const FILTER_STROKE: f32 = 1.0;
 
 /// 卡组库页状态（T27）：选中与定位均为内存态；操作面板随 T47。
-/// T47 操作面板动作（面板 8 格 → app.rs 统一判定出口；「分析」置灰不发、
-/// 「封面/克隆」T48 接）。
+/// T47 操作面板动作（面板 8 格 → app.rs 统一判定出口；「封面/克隆」T48 接）。
+/// T71：「分析」接通 = `Analyze`（带卡组进分析页，产品 75）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelAction {
     CopyCode,
     ExportImage,
     Clone,
+    Analyze,
     Cover,
     Edit,
     Highlight,
@@ -1384,8 +1385,8 @@ fn veil_over(
 }
 
 /// T47 操作面板（草图 v3）：被点卡正下方一格（126×178 贴卡宽），4 行 2 列浅灰细线
-/// 分割；顺序 = 复制 / 出图 / 克隆(置灰·T48) / 分析(置灰·M8) / 封面(置灰·T48) /
-/// 编辑 / 高亮 / 删除(红)。M-12 滑动 = 面板从被点卡下缘向下抽出（clip 高 0→178，
+/// 分割；顺序 = 复制 / 出图 / 克隆 / 分析(T71 接通) / 封面 / 编辑 / 高亮 / 删除(红)。
+/// M-12 滑动 = 面板从被点卡下缘向下抽出（clip 高 0→178，
 /// 160ms）；三层 = 面板(顶) > 置灰(中) > 卡组(底)，被点卡始终可见。
 #[allow(clippy::too_many_arguments)]
 fn paint_action_panel(
@@ -1420,13 +1421,13 @@ fn paint_action_panel(
         (Some(PanelAction::CopyCode), "复制"),
         (Some(PanelAction::ExportImage), "出图"),
         (Some(PanelAction::Clone), "克隆"),
-        (None, "分析"),
+        (Some(PanelAction::Analyze), "分析"),
         (Some(PanelAction::Cover), "封面"),
         (Some(PanelAction::Edit), "编辑"),
         (Some(PanelAction::Highlight), "高亮"),
         (Some(PanelAction::Delete), "删除"),
     ];
-    // 接通批次：分析 M8——置灰占位（形态一次成型）；其余 7 钮已接（T47/T48）。
+    // T71：8 钮全接通（「分析」= 带卡组进分析页；此前置灰占位）。
     let enabled = |a: Option<PanelAction>| a.is_some();
     let (w, h) = (rect.width(), rect.height());
     for (gi, (action, label)) in ops.iter().enumerate() {

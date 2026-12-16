@@ -1,5 +1,5 @@
 ---
-最后核对：2026-12-16（第一册 = T06；第二册 = T32；第三册 = T46；第 4 册 = T52；第 5 册 = T61）
+最后核对：2026-12-16（第一册 = T06；第二册 = T32；第三册 = T46；第 4 册 = T52；第 5 册 = T61；第 6 册 = T71）
 状态：✅ 唯一事实来源（接口演进先改本文档再改代码；契约测试 = crates/kz-api/tests/contract.rs）
 ---
 
@@ -528,3 +528,77 @@ zip 导出→导入还原 = 同一测试内闭环断言）。`karzsland serve` �
 第 5 册端点由契约测试直打真 Router + 临时用户库取证（1745 卡语料；软删→恢复→彻底删除
 的图片文件/目录断言在同一测试内闭环）。`karzsland serve` 实跑与第三册同流程，收口批
 （轮 5）实机清单统一补录。
+
+---
+
+# 第 6 册 · 数据分析（T71，2026-12-16）
+
+## 通用约定（在第 5 册之上追加）
+
+| 项 | 约定 |
+|---|---|
+| 与界面同一份逻辑 | state = kz-store `analysis_state_put` / `analysis_state_get_row` / `analysis_state_delete`（GUI 防抖落库 / 恢复 / 「清空导入」同一张表 `analysis_states`，迁移 v4 建表）；compute 引擎 = kz-core `analysis::compute`（GUI 工作线程同一份纯函数，17 金样红线未触碰） |
+| 任务 id + 取消语义 | `POST /analysis/compute` 受理即回 `202 {task_id, status:"running"}`，计算在 `spawn_blocking` 阻塞池跑（第三册卡组图先例；锁内只做查表装配，不持锁算）；**取消 = 标记取消、结果永不采纳**（T70「任务 id 失配丢弃」同语义——纯 CPU 纯函数无法安全硬杀，在途任务跑完自然消亡，回包因状态已取消被丢弃）。已终结的任务取消回其实况（`done` / `failed`），不是错误；未知任务 id = `404` |
+| 任务表 | 进程内（不落库、不跨重启）：id 单调递增从 1 起；容量 64，滚动淘汰最早的**已终结**任务（Running 不淘汰）。GUI 与 serve 是两个进程、两张任务表 |
+| 存档形状 | `analysis_states.params_json` = `{version:1, params:{…}, targets:[{card_id,y,c}], routes_n}`——**GUI 与 HTTP 写同一份 JSON**：`params` 字段名 = `AnalysisParams`（= kz-core `ComputeParams` 可选面，省略 = 引擎缺省；`strategy` ∈ `none/old/new`、`primary` ∈ `first/second`）；`targets[].card_id` = 卡表键（= `DeckDto.cards[].card_id` 同域，即官方卡 id；存档里 y/c 落补齐后的具体值，不出 null）。GUI 读侧 `serde(default)` 补缺省——HTTP 写的最小存档界面能直接恢复 |
+| 校验口径 | `params` 未知键 / 顶层未知字段 / `version` ≠ 1 / `routes_n` ∉ 1–6 / 目标码不在卡表 = `400`（第二册「字段名打错不静默」同纪律）；compute 的空 targets **受理**（引擎 `NoTargets` 落任务 `failed` + 中文原因，与界面空态同链路） |
+| 新增错误 | 无新错误码——全部复用既有（`bad_request` / `not_found` / `store_unavailable` / `unsupported_media_type`） |
+
+## 端点
+
+### POST /api/v1/analysis/compute（发起计算）
+
+请求 `{"deck_id":"…","targets":[{"card_id":"…","y":?,"c":?}…],"params":{…可选…}}`。
+
+| 字段 | 说明 |
+|---|---|
+| `deck_id` | 必填；不存在或已删除 = `404` |
+| `targets` | 每项 `card_id` 必须在卡组卡表里（否则 `400`）；`y` 缺省 = 卡组内张数、`c` 缺省 1（与界面播种同口径；引擎按 [1,y] 钳 c 并写 warnings） |
+| `params` | 可省 = 全缺省；字段见上表存档形状；`m` 缺省 = 卡表张数 + 总部 1（totalWithHq） |
+
+→ `202` + `{"task_id":1,"status":"running"}`。
+
+### GET /api/v1/analysis/tasks/{task_id}（轮询）
+
+→ `200`：
+
+```json
+{"task_id":1,"status":"done","elapsed_ms":12.5,"result":{…}}
+```
+
+| status | 附加字段 |
+|---|---|
+| `running` | —（结果未出） |
+| `done` | `elapsed_ms`（工作线程计时）+ `result`（compute 全量输出，见下） |
+| `failed` | `error`（引擎拒算中文原因，如「请先点选目标卡牌」） |
+| `cancelled` | —（**永无** `result`——取消语义的契约面） |
+
+`result` 键集（旧库 Python 返回 dict 的 snake_case 口径）：`m` / `y` / `targets[{label,y,c}]` / `params`（钳制回显，键同请求）/ `kpi.{first,second}`（22 键：`t_c,z_d,e_d,e_d_completion,sigma,cv,e_zs,e_zphys,eta_d,eta_z,eta_z_star,cb,cb_phys,t_q,cte,s_tstar,r_tstar,window_prob,miss,s_nat,s_cursor,r_cursor`）/ `series.{first,second}.{t,s,f,h,r,l}` / `strategies.{first,second}.{none,old,new}.{e_d,s_tstar}` / `hands.{first,second}[{k,p}]` / `delta.{e_d,s_tstar}` / `margins.{first,second}.{swaps,thin,bottlenecks}` / `retrieval.{enabled,ts,j,series}` / `routes`（未启用 = null）/ `warnings[]` / `elapsed_ms`。
+
+### POST /api/v1/analysis/cancel（取消）
+
+请求 `{"task_id":1}` → `200` + `{"task_id":1,"status":"cancelled"|"done"|"failed"}`（取消后实况）。`404`：任务不存在。
+
+### GET|PUT|DELETE /api/v1/analysis/state/{deck_id}（参数存档）
+
+| 端点 | 行为 |
+|---|---|
+| `GET` | → `200` + `{"deck_id","state":{…存档原样…},"updated_at"}`；无档 / 卡组不存在 = `404` |
+| `PUT` | 请求 `{"version":?1,"params":{…},"targets":[?],"routes_n":?}`（version / targets / routes_n 可省；`params` 必填）→ `200` + 同 GET 形状（targets 补齐具体 y/c、整行覆盖） |
+| `DELETE` | 「清空导入」同语义：删行，`204` 无正文（**幂等**——无行也算成功）；卡组不存在 = `404` |
+
+## 契约测试
+
+`crates/kz-api/tests/contract.rs` 第 6 册 5 例（`cargo nextest run -p kz-api` → **49/49**）：
+
+- 生命周期：compute → 202 running → 轮询 done（m=卡表+总部 / y 缺省卡表张数 / params 回显 / kpi 概率域 / 双手序列同长 / warnings 恒数组 / routes null）→ 重轮询稳定 → 未知任务 404；
+- 输入拒绝：卡组不存在 404、目标不在卡表 400、未知字段 400、strategy 未知值 400、空 targets 受理但任务 failed（引擎中文原因）、非 JSON 415、没接用户库 503、任务表按装配隔离；
+- 取消：12 种 y=3 重输入（T70 探针标定 debug ≈3s 窗口，机器太快自动重试 ≤3 次）→ cancel → cancelled → 跨过自然跑完仍是 cancelled、永无 result；已 done 再 cancel 回实况、结果不动；未知任务 404；
+- state：PUT/GET 回显一致（version/params/targets/routes_n 全字段）、y 缺省补卡表张数、覆盖写跟随、最小存档缺省、四类形状 400、目标不在卡表 400、DELETE 204 幂等、卡组不存在 404；
+- openapi 含第 6 册 4 路径 + 8 新 schema。
+
+## curl 实证（2026-12-16，契约测试直连 Router 同口径）
+
+第 6 册端点由契约测试直打真 Router + 临时用户库取证（1745 卡语料；compute→轮询→done、
+取消→丢弃、state 全链在同一测试内闭环）。`karzsland serve` 实跑与第三册同流程，
+收口批（轮 5）实机清单统一补录。

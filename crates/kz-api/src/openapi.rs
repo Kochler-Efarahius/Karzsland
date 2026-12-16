@@ -4,6 +4,10 @@ use utoipa::OpenApi;
 
 use crate::dto::*;
 use crate::error::{ErrorBody, ErrorDetail};
+use crate::routes::analysis::{
+    __path_analysis_cancel, __path_analysis_compute, __path_analysis_state_delete,
+    __path_analysis_state_get, __path_analysis_state_put, __path_analysis_task_status,
+};
 use crate::routes::boards::{
     __path_boards_add_card, __path_boards_create, __path_boards_delete, __path_boards_detail,
     __path_boards_export, __path_boards_list, __path_boards_put_asset, __path_boards_update,
@@ -39,7 +43,9 @@ use crate::routes::trash::{__path_trash_list, __path_trash_purge, __path_trash_r
         packs_export, packs_import,
         settings_list, settings_get, settings_put,
         boards_list, boards_create, boards_detail, boards_update, boards_delete,
-        boards_add_card, boards_put_asset, boards_export
+        boards_add_card, boards_put_asset, boards_export,
+        analysis_compute, analysis_task_status, analysis_cancel,
+        analysis_state_get, analysis_state_put, analysis_state_delete
     ),
     components(
         schemas(HealthResponse, MetaResponse, CountsSchema, StatsResponse, CardDto,
@@ -51,7 +57,9 @@ use crate::routes::trash::{__path_trash_list, __path_trash_purge, __path_trash_r
                 CoverRequest, TrashEntryDto, TrashListResponse, TrashActionResponse,
                 ImportReportDto, ImportedDeckDto, PackSkippedDto, DeckStatsResponse,
                 BoardDto, BoardListResponse, CreateBoardRequest, PutBoardRequest, PtDto,
-                AddBoardCardRequest, BoardAssetDto)
+                AddBoardCardRequest, BoardAssetDto,
+                AnalysisParamsDto, AnalysisTargetDto, ComputeRequest, TaskDto,
+                TaskStatusDto, CancelRequest, PutStateRequest, AnalysisStateDto)
     ),
     tags(
         (name = "cards", description = "官方卡查询（第一册，只读）"),
@@ -60,7 +68,8 @@ use crate::routes::trash::{__path_trash_list, __path_trash_purge, __path_trash_r
         (name = "export", description = "导入 / 导出：卡组码、文本卡表、卡组图 PNG（第三册）"),
         (name = "trash", description = "回收站：列表 / 恢复 / 彻底删除（第 4 册；T61 起含白板，条目带 kind）"),
         (name = "packs", description = "卡组库压缩包：zip 导出 / 导入（第 4 册）"),
-        (name = "boards", description = "测评白板：列表 / 新建 / 详情 / 全量保存 / 软删 / 加卡 / 图片资产 / 导出（第 5 册）")
+        (name = "boards", description = "测评白板：列表 / 新建 / 详情 / 全量保存 / 软删 / 加卡 / 图片资产 / 导出（第 5 册）"),
+        (name = "analysis", description = "数据分析：compute（任务 id）/ 轮询 / cancel（取消 = 结果丢弃）/ state 读写（第 6 册）")
     )
 )]
 pub(crate) struct ApiDoc;

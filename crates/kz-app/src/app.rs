@@ -264,7 +264,7 @@ pub struct App {
     pub deck_edit: pages::deck_edit::DeckEditPage,
     /// 测评白板（T55；工作副本内存态，离页 flush 落库——不做自动保存，T60 接）。
     pub board: pages::board::BoardPage,
-    /// 数据分析（T67 三栏骨架；选中/折叠内存态，带卡组链路随 T71）。
+    /// 数据分析（T67 三栏骨架；T71 起参数面按卡组落库 / 恢复 +「数据分析」入口）。
     pub analysis: pages::analysis::AnalysisPage,
     /// 当前挂起的确认动作（T36：删除卡组 / 官方转 DIY 共用 confirm 浮层）。
     pending_confirm: PendingConfirm,
@@ -1373,10 +1373,15 @@ impl App {
                 }
             } else if self.route.current == pages::Page::Analysis {
                 // T67 三栏骨架 + T68 参数面板：页自管左栏选中、中栏折叠与参数
-                // 内存态；空态「从卡组库导入」/「选择其他卡组」上报跳卡组库
-                // （取走切页；带卡组进页链路随 T71）。
-                self.analysis
-                    .show(ui, &self.decks, &self.data, &mut self.media);
+                // 内存态；空态「从卡组库导入」/「选择其他卡组」上报跳卡组库。
+                // T71：用户库进页——参数面按卡组落库 / 恢复（产品 81）。
+                self.analysis.show(
+                    ui,
+                    &self.decks,
+                    &self.data,
+                    &mut self.media,
+                    self.store.as_mut(),
+                );
                 if let Some(p) = self.analysis.requested_page.take() {
                     self.route.switch_to(p, ctx.time());
                 }
@@ -1908,6 +1913,12 @@ impl App {
             }
             PanelAction::ExportImage => self.export_deck_image(ctx, id),
             PanelAction::Clone => self.clone_deck(ctx, id),
+            PanelAction::Analyze => {
+                // T71（产品 75）：带卡组进分析页——置选中 + 待载标记（进页帧载
+                // 存档或播种默认，目标牌置第一张），签名 diff 自动出 12 张图。
+                self.analysis.enter_with_deck(id);
+                self.route.switch_to(pages::Page::Analysis, ctx.time());
+            }
             PanelAction::Cover => {
                 // T48 封面浮层（#102：确认后直接覆盖，不二次确认）。
                 if let Some(d) = self.decks.iter().find(|d| d.id == id).cloned() {

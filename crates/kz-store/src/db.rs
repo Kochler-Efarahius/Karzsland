@@ -17,7 +17,7 @@ use rusqlite::{Connection, OptionalExtension};
 const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
 /// 最新 schema 版本。新增迁移：加 `v{n}` 函数、在 [`migrate`] 的 match 补分支、把此值 +1。
-const LATEST_VERSION: u32 = 3;
+const LATEST_VERSION: u32 = 4;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -139,6 +139,7 @@ fn migrate(conn: &Connection) -> Result<()> {
             1 => v1_create_core_tables(&tx)?,
             2 => v2_create_trash(&tx)?,
             3 => v3_create_boards(&tx)?,
+            4 => v4_create_analysis_states(&tx)?,
             _ => unreachable!("迁移函数缺失：v{next}"),
         }
         tx.execute(
@@ -224,6 +225,21 @@ fn v3_create_boards(conn: &Connection) -> Result<()> {
             ext        TEXT NOT NULL,
             byte_len   INTEGER NOT NULL,
             created_at TEXT NOT NULL
+        );",
+    )?;
+    Ok(())
+}
+
+/// v4：数据分析状态表（T71；tech-design §9.2 M8 行全量列）。每卡组一行
+/// （deck_id 主键），params_json = 界面参数面原样 JSON（内部字段 store 不解释，
+/// boards.data_json 同口径）；「清空导入」= 删行。卡组彻底删除（回收站 purge）
+/// 时连带删行（[`crate::decks`] trash 出口），软删/恢复不动它（恢复后参数还在）。
+fn v4_create_analysis_states(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE analysis_states (
+            deck_id     TEXT PRIMARY KEY,
+            params_json TEXT NOT NULL,
+            updated_at  TEXT NOT NULL
         );",
     )?;
     Ok(())

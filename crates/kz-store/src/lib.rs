@@ -1,10 +1,12 @@
 //! kz-store · 存储层
 //!
 //! - 用户库可写：`用户数据_user/user.db`（SQLite；打开路径由调用方注入，平台无关）
-//!   三表从零起步：meta / settings / decks，卡组内容 cards_json 整存整取（决策 #19、#20）
+//!   表随里程碑增量迁移（meta / settings / decks / trash / boards / board_assets /
+//!   analysis_states），聚合内部用 JSON 列整存整取（决策 #19、#20）
 //!   schema 迭代 = meta.schema_version + 顺序迁移函数（见 [`db`]）
 //! - 数据安全基线（决策 #22）：全部写入走事务；启动安全副本 / 坏库自愈在 T26 接入
 
+pub mod analysis;
 pub mod boards;
 pub mod db;
 pub mod decks;

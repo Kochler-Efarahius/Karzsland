@@ -1756,3 +1756,454 @@ fn openapi_contains_fifth_book() {
         );
     }
 }
+
+// ── 第 6 册（T71）：数据分析 compute / cancel / state ──────────────────────
+
+/// 轮询任务直到离开 running（deadline ≈30s；轻输入 debug 毫秒级、重输入秒级）。
+fn poll_task(r: &axum::Router, task_id: u64) -> (StatusCode, Value) {
+    for _ in 0..600 {
+        let (status, body) = send(r, "GET", &format!("/api/v1/analysis/tasks/{task_id}"), None);
+        assert_eq!(status, StatusCode::OK, "{body}");
+        if body["status"] != "running" {
+            return (status, body);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    panic!("任务 {task_id} 30s 内没算完");
+}
+
+/// 建一套苏联/美国卡组并按列表加 n 张可构筑苏联卡，返回 (deck_id, 卡 id 列表)。
+fn deck_with_cards(r: &axum::Router, n: usize) -> (String, Vec<String>) {
+    let deck = create_deck(r, "苏联", "美国");
+    let deck_id = deck["id"].as_str().expect("deck id").to_owned();
+    let list = get_list(r, &format!("?nations=苏联&pools=可构筑&limit={n}"));
+    let ids: Vec<String> = list["items"]
+        .as_array()
+        .expect("列表")
+        .iter()
+        .map(|c| c["id"].as_str().expect("卡 id").to_owned())
+        .take(n)
+        .collect();
+    assert_eq!(ids.len(), n, "语料里苏联可构筑卡应 ≥ {n}");
+    for card_id in &ids {
+        let (status, body) = send(
+            r,
+            "POST",
+            &format!("/api/v1/decks/{deck_id}/cards"),
+            Some(&format!(r#"{{"card_id":"{card_id}"}}"#)),
+        );
+        assert_eq!(status, StatusCode::OK, "{card_id} → {body}");
+    }
+    (deck_id, ids)
+}
+
+#[test]
+fn analysis_compute_task_lifecycle() {
+    let (st, dir) = state_with_store("an_life");
+    let r = router(st);
+    let (deck_id, ids) = deck_with_cards(&r, 2);
+
+    // 受理：202 + running + task_id 单调。
+    let body = format!(
+        r#"{{"deck_id":"{deck_id}","targets":[{{"card_id":"{}"}},{{"card_id":"{}","y":2,"c":2}}]}}"#,
+        ids[0], ids[1]
+    );
+    let (status, task) = send(&r, "POST", "/api/v1/analysis/compute", Some(&body));
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    assert_eq!(task["status"], "running");
+    let task_id = task["task_id"].as_u64().expect("task_id");
+    assert!(task_id >= 1);
+
+    // 轮询 → done：全量契约面（m / targets / params 回显 / kpi / series / warnings）。
+    let (_, done) = poll_task(&r, task_id);
+    assert_eq!(done["status"], "done");
+    let ms = done["elapsed_ms"].as_f64().expect("elapsed_ms");
+    assert!(ms >= 0.0);
+    let result = &done["result"];
+    assert_eq!(
+        result["m"], 3,
+        "m = 卡表 2 张 + 总部 1（totalWithHq 缺省口径）"
+    );
+    assert_eq!(result["y"], 3, "y = 1 + 2（第二目标显式 y=2）");
+    assert!(result["targets"][0]["label"].is_string(), "{result}");
+    assert_eq!(result["targets"][0]["y"], 1, "y 缺省 = 卡表张数");
+    assert_eq!(result["targets"][1]["c"], 2);
+    assert_eq!(result["params"]["tstar"], 4, "参数缺省 = 引擎默认 t*");
+    assert_eq!(result["params"]["primary"], "first");
+    let s_tstar = result["kpi"]["first"]["s_tstar"].as_f64().expect("s_tstar");
+    assert!((0.0..=1.0).contains(&s_tstar), "S_t* 应是概率：{s_tstar}");
+    let s_len = result["series"]["first"]["s"]
+        .as_array()
+        .expect("S 序列")
+        .len();
+    assert!(s_len > 0, "先手 S 序列非空");
+    assert_eq!(
+        result["series"]["second"]["s"]
+            .as_array()
+            .expect("S 序列")
+            .len(),
+        s_len,
+        "两手序列同长（同 z_d 生成）"
+    );
+    assert!(result["warnings"].is_array(), "warnings 契约面恒为数组");
+    assert!(result["hands"]["first"].is_array() && result["margins"]["first"].is_object());
+    assert_eq!(result["retrieval"]["enabled"], false, "未启用检索");
+    assert!(result["routes"].is_null(), "未启用多路线 = null");
+
+    // done 后重轮询稳定（结果驻留任务表）；未知任务 = 404 统一错误体。
+    let (_, again) = send(
+        &r,
+        "GET",
+        &format!("/api/v1/analysis/tasks/{task_id}"),
+        None,
+    );
+    assert_eq!(again["status"], "done");
+    assert_eq!(again["result"], *result);
+    let (status, body) = send(&r, "GET", "/api/v1/analysis/tasks/999", None);
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"]["code"], "not_found");
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn analysis_compute_rejects_bad_input() {
+    let (st, dir) = state_with_store("an_bad");
+    let r = router(st);
+    let (deck_id, ids) = deck_with_cards(&r, 1);
+
+    // 卡组不存在 = 404；目标不在卡表 = 400；未知字段 = 400；strategy 未知值 = 400。
+    let (status, body) = send(
+        &r,
+        "POST",
+        "/api/v1/analysis/compute",
+        Some(r#"{"deck_id":"nope","targets":[]}"#),
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let (status, body) = send(
+        &r,
+        "POST",
+        "/api/v1/analysis/compute",
+        Some(&format!(
+            r#"{{"deck_id":"{deck_id}","targets":[{{"card_id":"not_in_deck"}}]}}"#
+        )),
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("不在卡组"),
+        "{body}"
+    );
+    let (status, body) = send(
+        &r,
+        "POST",
+        "/api/v1/analysis/compute",
+        Some(&format!(
+            r#"{{"deck_id":"{deck_id}","targets":[{{"card_id":"{}"}}],"parm":1}}"#,
+            ids[0]
+        )),
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "未知字段 {body}");
+    let (status, body) = send(
+        &r,
+        "POST",
+        "/api/v1/analysis/compute",
+        Some(&format!(
+            r#"{{"deck_id":"{deck_id}","targets":[{{"card_id":"{}"}}],"params":{{"strategy":"fastest"}}}}"#,
+            ids[0]
+        )),
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "strategy 未知值 {body}");
+
+    // 空目标也受理（任务内失败——引擎 NoTargets 落 failed + 中文原因）。
+    let (status, task) = send(
+        &r,
+        "POST",
+        "/api/v1/analysis/compute",
+        Some(&format!(r#"{{"deck_id":"{deck_id}","targets":[]}}"#)),
+    );
+    assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+    let tid = task["task_id"].as_u64().expect("task_id");
+    let (_, done) = poll_task(&r, tid);
+    assert_eq!(done["status"], "failed");
+    assert!(
+        done["error"].as_str().unwrap().contains("目标"),
+        "失败内文 = 引擎中文原因：{}",
+        done["error"]
+    );
+    assert!(done["result"].is_null());
+
+    // 非 JSON 请求体 = 415；没接用户库 = 503（只读装配）；任务表按装配隔离。
+    let (status, body) = send_ct(
+        &r,
+        "POST",
+        "/api/v1/analysis/compute",
+        Some("text/plain"),
+        "x",
+    );
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{body}");
+    let r2 = router(state());
+    let (status, body) = send(
+        &r2,
+        "POST",
+        "/api/v1/analysis/compute",
+        Some(r#"{"deck_id":"d","targets":[]}"#),
+    );
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["error"]["code"], "store_unavailable");
+    let (status, _) = send(&r2, "GET", "/api/v1/analysis/state/d", None);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let (status, _) = send(&r2, "GET", "/api/v1/analysis/tasks/1", None);
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn analysis_cancel_discards_result() {
+    let (st, dir) = state_with_store("an_cancel");
+    let r = router(st);
+    // 重输入窗口（T70 探针标定：12 种 y=3 debug ≈3s）——提交后立刻取消。
+    let (deck_id, ids) = deck_with_cards(&r, 12);
+    let targets: Vec<String> = ids
+        .iter()
+        .map(|id| format!(r#"{{"card_id":"{id}","y":3}}"#))
+        .collect();
+    let body = format!(
+        r#"{{"deck_id":"{deck_id}","targets":[{}]}}"#,
+        targets.join(",")
+    );
+    // 机器太快（重输入也在取消前算完）时重试：最多 3 次提交+取消。
+    let mut cancelled = false;
+    let mut task_id = 0;
+    for attempt in 0..3 {
+        let (status, task) = send(&r, "POST", "/api/v1/analysis/compute", Some(&body));
+        assert_eq!(status, StatusCode::ACCEPTED, "{task}");
+        task_id = task["task_id"].as_u64().expect("task_id");
+        let (_, c) = send(
+            &r,
+            "POST",
+            "/api/v1/analysis/cancel",
+            Some(&format!(r#"{{"task_id":{task_id}}}"#)),
+        );
+        assert_eq!(c["task_id"], task_id, "{c}");
+        match c["status"].as_str() {
+            Some("cancelled") => {
+                cancelled = true;
+                break;
+            }
+            Some("done") if attempt < 2 => continue, // 太快，再试一次
+            other => panic!("第 {attempt} 次取消回实况 {other:?}"),
+        }
+    }
+    assert!(cancelled, "重输入窗口内取消应命中 cancelled");
+
+    // 取消后结果永不采纳：轮询跨过在途线程自然跑完（≈3s）仍是 cancelled、无 result。
+    let (_, body) = poll_task(&r, task_id);
+    assert_eq!(body["status"], "cancelled");
+    assert!(body["result"].is_null(), "取消的任务不得回结果：{body}");
+    assert!(body["elapsed_ms"].is_null());
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let (_, body) = send(
+        &r,
+        "GET",
+        &format!("/api/v1/analysis/tasks/{task_id}"),
+        None,
+    );
+    assert_eq!(body["status"], "cancelled", "回包不得翻写已取消状态");
+
+    // 已终结任务再取消 = 回当前实况（done），不是错误；结果不受影响。
+    let small = format!(
+        r#"{{"deck_id":"{deck_id}","targets":[{{"card_id":"{}"}}]}}"#,
+        ids[0]
+    );
+    let (_, task) = send(&r, "POST", "/api/v1/analysis/compute", Some(&small));
+    let tid = task["task_id"].as_u64().expect("task_id");
+    let (_, done) = poll_task(&r, tid);
+    assert_eq!(done["status"], "done");
+    let (_, c) = send(
+        &r,
+        "POST",
+        "/api/v1/analysis/cancel",
+        Some(&format!(r#"{{"task_id":{tid}}}"#)),
+    );
+    assert_eq!(c["status"], "done", "已算完的任务取消回实况");
+    let (_, again) = send(&r, "GET", &format!("/api/v1/analysis/tasks/{tid}"), None);
+    assert_eq!(again["status"], "done", "取消不动已 done 的结果");
+    // 未知任务取消 = 404。
+    let (status, _) = send(
+        &r,
+        "POST",
+        "/api/v1/analysis/cancel",
+        Some(r#"{"task_id":424242}"#),
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn analysis_state_roundtrip() {
+    let (st, dir) = state_with_store("an_state");
+    let r = router(st);
+    let (deck_id, ids) = deck_with_cards(&r, 2);
+
+    // 缺档 = 404；卡组不存在 = 404。
+    let (status, body) = send(
+        &r,
+        "GET",
+        &format!("/api/v1/analysis/state/{deck_id}"),
+        None,
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["error"]["code"], "not_found");
+    let (status, _) = send(&r, "GET", "/api/v1/analysis/state/nope", None);
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // PUT（界面存档同形）→ 200 回显；GET 一致；updated_at 有值。
+    let put_body = format!(
+        r#"{{"version":1,
+            "params":{{"tstar":6,"q":0.8,"strategy":"old","primary":"second","retrieval_enabled":true,"ts":3,"j":0}},
+            "targets":[{{"card_id":"{}","y":2,"c":2}},{{"card_id":"{}"}}],
+            "routes_n":2}}"#,
+        ids[0], ids[1]
+    );
+    let (status, saved) = send(
+        &r,
+        "PUT",
+        &format!("/api/v1/analysis/state/{deck_id}"),
+        Some(&put_body),
+    );
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["deck_id"], deck_id.as_str());
+    assert_eq!(saved["state"]["version"], 1);
+    assert_eq!(saved["state"]["params"]["tstar"], 6);
+    assert_eq!(saved["state"]["routes_n"], 2);
+    assert_eq!(saved["state"]["targets"][0]["y"], 2, "显式 y 原样落档");
+    assert!(
+        saved["state"]["targets"][1]["y"].as_u64().is_some(),
+        "y 缺省补卡表张数（落具体值，不出 null）：{}",
+        saved["state"]["targets"][1]
+    );
+    assert!(saved["updated_at"].as_str().is_some_and(|s| !s.is_empty()));
+    let (status, got) = send(
+        &r,
+        "GET",
+        &format!("/api/v1/analysis/state/{deck_id}"),
+        None,
+    );
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(got, saved, "GET 与 PUT 回体一致");
+
+    // 覆盖写：params 换值 → GET 跟随；省略 targets / routes_n = 最小存档缺省。
+    let (status, saved2) = send(
+        &r,
+        "PUT",
+        &format!("/api/v1/analysis/state/{deck_id}"),
+        Some(r#"{"params":{"tstar":9}}"#),
+    );
+    assert_eq!(status, StatusCode::OK, "{saved2}");
+    assert_eq!(saved2["state"]["params"]["tstar"], 9);
+    assert_eq!(
+        saved2["state"]["params"]["q"].is_null(),
+        true,
+        "未给的键不落档（GUI 读侧 serde 缺省补齐）"
+    );
+    assert!(
+        saved2["state"]["targets"]
+            .as_array()
+            .expect("targets")
+            .is_empty(),
+        "省略 targets = 无目标"
+    );
+    assert_eq!(saved2["state"]["routes_n"], 1, "routes_n 缺省 1");
+
+    // 形状校验：version ≠1 / routes_n 越界 / 未知字段 / params 未知键 / 目标不在卡表 = 400。
+    for (what, body) in [
+        ("version", r#"{"version":2,"params":{}}"#),
+        ("routes_n", r#"{"params":{},"routes_n":9}"#),
+        ("未知字段", r#"{"params":{},"extra":1}"#),
+        ("params 未知键", r#"{"params":{"tstarx":4}}"#),
+    ] {
+        let (status, e) = send(
+            &r,
+            "PUT",
+            &format!("/api/v1/analysis/state/{deck_id}"),
+            Some(body),
+        );
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{what} → {e}");
+        assert_eq!(e["error"]["code"], "bad_request", "{what}");
+    }
+    let (status, e) = send(
+        &r,
+        "PUT",
+        &format!("/api/v1/analysis/state/{deck_id}"),
+        Some(r#"{"params":{},"targets":[{"card_id":"ghost"}]}"#),
+    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{e}");
+
+    // 卡组不存在 PUT = 404；DELETE（清空导入同语义）→ 204 → GET 404；再删幂等 204。
+    let (status, _) = send(
+        &r,
+        "PUT",
+        "/api/v1/analysis/state/nope",
+        Some(r#"{"params":{}}"#),
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = send(
+        &r,
+        "DELETE",
+        &format!("/api/v1/analysis/state/{deck_id}"),
+        None,
+    );
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = send(
+        &r,
+        "GET",
+        &format!("/api/v1/analysis/state/{deck_id}"),
+        None,
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = send(
+        &r,
+        "DELETE",
+        &format!("/api/v1/analysis/state/{deck_id}"),
+        None,
+    );
+    assert_eq!(status, StatusCode::NO_CONTENT, "幂等删行");
+    let (status, _) = send(&r, "DELETE", "/api/v1/analysis/state/nope", None);
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn openapi_contains_sixth_book() {
+    let r = router(state());
+    let (_, doc) = get(&r, "/api/v1/openapi.json");
+    for p in [
+        "/api/v1/analysis/compute",
+        "/api/v1/analysis/tasks/{task_id}",
+        "/api/v1/analysis/cancel",
+        "/api/v1/analysis/state/{deck_id}",
+    ] {
+        assert!(doc["paths"].get(p).is_some(), "openapi 缺第 6 册路径 {p}");
+    }
+    for s in [
+        "AnalysisParamsDto",
+        "AnalysisTargetDto",
+        "ComputeRequest",
+        "TaskDto",
+        "TaskStatusDto",
+        "CancelRequest",
+        "PutStateRequest",
+        "AnalysisStateDto",
+    ] {
+        assert!(
+            doc["components"]["schemas"].get(s).is_some(),
+            "缺 schema {s}"
+        );
+    }
+}

@@ -725,3 +725,356 @@ fn analysis_warnings_shown_in_section_inputs() {
         "c 钳制警告应出现在节 1 底部（每目标一行）"
     );
 }
+
+// ===== T71：状态（参数按卡组保存恢复）/ 清空导入 / 卡组库「分析」入口 =====
+
+/// 临时库目录守卫（board_page.rs TempDb 同款：改名再删，删不掉留给 cargo clean）。
+struct TempDb(PathBuf);
+
+impl Drop for TempDb {
+    fn drop(&mut self) {
+        let dead = self.0.with_file_name(format!(
+            "{}-dead",
+            self.0.file_name().unwrap_or_default().to_string_lossy()
+        ));
+        if std::fs::rename(&self.0, &dead).is_ok() {
+            let _ = std::fs::remove_dir_all(dead);
+        } else {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
+/// 清理上轮残留（*-dead 无活连接，跨进程可删——坑 #75 先例）。
+fn sweep_dead(tag: &str) {
+    let temp = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    if let Ok(entries) = std::fs::read_dir(temp) {
+        for entry in entries.flatten() {
+            if let Ok(name) = entry.file_name().into_string() {
+                if name.starts_with("kz-app-analysis-") && name.ends_with("-dead") {
+                    let _ = std::fs::remove_dir_all(temp.join(name));
+                }
+            }
+        }
+    }
+    let _ = tag;
+}
+
+/// 带临时用户库的分析页 harness（步长 1/60——防抖落库走真实时间推进；
+/// 卡组缓存照旧注入内存样例，库里只有 analysis_states 行——与界面「卡组缓存 +
+/// user.db 参数行」的真实分工一致）。返回守卫：跨两个 harness 共库时由测试
+/// 持有（harness drop 后目录才可能被删）。
+fn analysis_store_harness_at(db: &Path, decks: Vec<kz_core::Deck>) -> Harness<'static, HeldApp> {
+    let store = kz_store::Store::open(db).expect("打开临时用户库");
+    let holder: HeldApp = Default::default();
+    let setup_holder = holder.clone();
+    let h = Harness::builder()
+        .with_size(egui::vec2(1440.0, 794.0))
+        .with_step_dt(1.0 / 60.0)
+        .with_max_steps(1024)
+        .with_context_setup(move |ctx| {
+            let mut app = build_app_ctx(
+                ctx,
+                load_official().expect("官方数据加载失败"),
+                false,
+                Some(PathBuf::from(".kittest-no-media")),
+                AppState::default(),
+                Some(store),
+            );
+            app.decks = decks;
+            *setup_holder.lock().unwrap() = Some(app);
+        })
+        .build_ui_state(
+            move |ui, app: &mut HeldApp| {
+                app.lock()
+                    .unwrap()
+                    .as_mut()
+                    .expect("with_context_setup 未构造 App")
+                    .ui(ui);
+            },
+            holder,
+        );
+    goto_analysis(&h);
+    h
+}
+
+/// 新库 harness（`CARGO_TARGET_TMPDIR` + pid + tag + 纳秒防撞）。
+fn analysis_store_harness(
+    tag: &str,
+    decks: Vec<kz_core::Deck>,
+) -> (Harness<'static, HeldApp>, std::sync::Arc<TempDb>) {
+    use std::sync::Arc;
+    sweep_dead(tag);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let db = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "kz-app-analysis-{}-{tag}-{nanos}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&db).expect("建临时目录");
+    let guard = Arc::new(TempDb(db.clone()));
+    let h = analysis_store_harness_at(&db.join("user.db"), decks);
+    (h, guard)
+}
+
+/// 产品 81 前半：改参数 → 800ms 防抖落库（签名 ≠ 已存档才计时）；「重开」（同库
+/// 换新 App 实例）→ 参数恢复。默认态不写库（磁盘最小——改了才落）。
+#[test]
+fn analysis_state_saves_and_restores() {
+    let decks = deck_sample();
+    let (mut h, _guard) = analysis_store_harness("persist", decks.clone());
+    h.run();
+    // 默认播种不写库：此刻还没有任何 analysis_states 行。
+    with_app(&h, |a| {
+        let rows: i64 = a
+            .store
+            .as_ref()
+            .unwrap()
+            .conn()
+            .query_row("SELECT COUNT(*) FROM analysis_states", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0, "默认态不应落库（磁盘最小口径）");
+    });
+    // 改参数（state 直驱 t* 4→6）→ 防抖窗口（0.8s ≈ 48 步）走完 → 落库。
+    with_app_mut(&h, |a| a.analysis.params.tstar = 6);
+    h.run_steps(60);
+    let saved = with_app(&h, |a| {
+        a.store
+            .as_ref()
+            .unwrap()
+            .analysis_state_get("d0")
+            .unwrap()
+            .expect("防抖到点应写 analysis_states")
+    });
+    assert!(saved.contains("\"tstar\":6"), "存档应含新 t*：{saved}");
+    // 「重开」：同库换新 App（新 Store 连接 + 参数面内存态归零）→ 进页恢复。
+    drop(h);
+    let db = _guard.0.join("user.db");
+    let mut h2 = analysis_store_harness_at(&db, decks);
+    h2.run();
+    with_app(&h2, |a| {
+        assert_eq!(
+            a.analysis.params.tstar, 6,
+            "重开进页应恢复存档的 t*（产品 81）"
+        );
+        assert_eq!(
+            a.analysis.active_target,
+            Some(0),
+            "恢复后目标牌置第一张（产品 75 同口径）"
+        );
+        assert!(
+            a.analysis.result.as_ref().is_some_and(|r| r.is_ok()),
+            "恢复 = 写回字段，签名 diff 自动后台重算（T70 交接口径）"
+        );
+    });
+}
+
+/// 产品 81 后半（+82 门）：「清空导入」删该卡组参数行 + 页面回空态（整区
+/// 「从卡组库导入」入口，即使还有卡组）；点入口跳卡组库。
+#[test]
+fn analysis_clear_import_deletes_and_gates() {
+    let (mut h, _guard) = analysis_store_harness("clear", deck_sample());
+    h.run();
+    // 先造一份存档（改参数 + 防抖走完）。
+    with_app_mut(&h, |a| a.analysis.params.tstar = 5);
+    h.run_steps(60);
+    with_app(&h, |a| {
+        assert!(
+            a.store
+                .as_ref()
+                .unwrap()
+                .analysis_state_get("d0")
+                .unwrap()
+                .is_some(),
+            "前置：存档已落"
+        );
+    });
+    // 点「清空导入」：行删 + 空态门。
+    h.get_by_label("清空导入").click();
+    h.run();
+    with_app(&h, |a| {
+        assert!(
+            a.store
+                .as_ref()
+                .unwrap()
+                .analysis_state_get("d0")
+                .unwrap()
+                .is_none(),
+            "清空导入应删该卡组的参数行"
+        );
+        assert_eq!(a.decks.len(), 3, "卡组本身不应被动（只清参数）");
+    });
+    assert!(
+        h.query_by_label_contains("从卡组库导入").is_some(),
+        "清空后应回空态入口（产品 81「回到空态」/82 同款门）"
+    );
+    // 空态入口 → 跳卡组库。
+    h.get_by_label("从卡组库导入").click();
+    h.run();
+    assert_eq!(
+        with_app(&h, |a| a.route.current),
+        Page::Decks,
+        "空态入口应跳卡组库"
+    );
+}
+
+/// 产品 75：卡组库操作面板「分析」→ 分析页左栏选中该卡组 + 自动点第一张
+/// 目标牌（置主口径第一行）+ 右侧出 12 张图（计算回包采纳）。
+#[test]
+fn analysis_panel_entry_brings_deck() {
+    let mut h = analysis_harness(deck_sample());
+    h.run();
+    with_app_mut(&h, |a| {
+        a.route.switch_to(Page::Decks, 1.0);
+        a.decks_page.open_panel("d1", 1.0);
+    });
+    h.run_steps(12); // M-12 面板滑出动画走完
+    h.get_by_label("分析 测试卡组 2").click();
+    h.run(); // settle：切页 + 播种 + 后台计算回包采纳
+    with_app(&h, |a| {
+        assert_eq!(a.route.current, Page::Analysis, "应切进分析页");
+        assert_eq!(
+            a.analysis.selected.as_deref(),
+            Some("d1"),
+            "左栏应选中被点卡组（产品 75）"
+        );
+        assert_eq!(
+            a.analysis.active_target,
+            Some(0),
+            "自动点第一张目标牌（置主口径第一行）"
+        );
+        assert_eq!(a.analysis.targets.len(), 1);
+        assert_eq!(a.analysis.targets[0].code, "7Z");
+        assert_eq!(a.analysis.targets[0].y, 21, "y = 卡组内张数（d1 = 21）");
+        assert!(
+            a.analysis.result.as_ref().is_some_and(|r| r.is_ok()),
+            "右侧应出图（计算回包已采纳）"
+        );
+        assert!(a.analysis.cur.ok && !a.analysis.cur.s.is_empty());
+    });
+}
+
+/// T71 码域修正防复发线：真实卡组的卡表键 = **官方卡 id**（deck_edit / deckcode /
+/// store 加卡同口径）——入口播种必须能解析出目标行（T68 曾只查卡组码域，真实
+/// 卡组会静默落零目标、右侧不出图）。
+#[test]
+fn analysis_entry_real_card_id_deck() {
+    let mut h = analysis_harness(deck_sample());
+    // 官方卡名先带出来（断言材料；苏联可构筑前两张，**按 id 升序**——播种取
+    // deck.cards BTreeMap 序，与 data.cards 语料序不同）。
+    let names: Vec<String> = with_app(&h, |a| {
+        let mut ids: Vec<String> = a
+            .data
+            .cards
+            .iter()
+            .filter(|c| c.nation == kz_core::Nation::SovietUnion && c.buildable())
+            .take(2)
+            .map(|c| c.id.clone())
+            .collect();
+        ids.sort();
+        ids.iter()
+            .filter_map(|id| a.data.card(id).map(|c| c.name.clone()))
+            .collect()
+    });
+    // 换成真实卡 id 键域的卡组（deck_edit / store 加卡同口径）。
+    with_app_mut(&h, |a| {
+        let mut ids: Vec<String> = a
+            .data
+            .cards
+            .iter()
+            .filter(|c| c.nation == kz_core::Nation::SovietUnion && c.buildable())
+            .take(2)
+            .map(|c| c.id.clone())
+            .collect();
+        ids.sort();
+        let mut d = kz_core::Deck {
+            id: "dreal".into(),
+            name: "真实键域卡组".into(),
+            mode: kz_core::MODE_OFFICIAL.into(),
+            main_nation: kz_core::Nation::SovietUnion,
+            ally_nation: kz_core::Nation::UnitedStates,
+            hq_name: None,
+            cards: Default::default(),
+            cover_card_id: None,
+            highlighted: false,
+            main_cap: None,
+            ally_cap: None,
+            ally_gold_allowed: None,
+            created_at: "2026-12-16T00:00:00Z".into(),
+            updated_at: "2026-12-16T00:00:00Z".into(),
+        };
+        for id in &ids {
+            d.add_card(id, 12);
+        }
+        a.decks = vec![d];
+    });
+    // 从卡组库「分析」进该卡组。
+    with_app_mut(&h, |a| {
+        a.route.switch_to(Page::Decks, 1.0);
+        a.decks_page.open_panel("dreal", 1.0);
+    });
+    h.run_steps(12);
+    h.get_by_label("分析 真实键域卡组").click();
+    h.run();
+    with_app(&h, |a| {
+        assert_eq!(a.analysis.selected.as_deref(), Some("dreal"));
+        assert_eq!(
+            a.analysis.targets.len(),
+            2,
+            "卡表前两码都应解析成目标行（卡 id 键域）"
+        );
+        assert!(
+            !names.is_empty() && a.analysis.targets[0].name == names[0],
+            "目标名应解析为官方卡名：{} vs {:?}",
+            a.analysis.targets[0].name,
+            names
+        );
+        assert_eq!(a.analysis.targets[0].y, 12);
+        assert!(
+            a.analysis.result.as_ref().is_some_and(|r| r.is_ok()),
+            "右侧出图（产品 75 的「12 张图」链路）"
+        );
+    });
+}
+
+/// 产品 75 × 81 组合：带卡组进页时优先恢复存档（无存档才播种默认）——存档里
+/// 的参数 / 目标 y·c 原样回来（接口契约第 6 册同形 JSON 的最小形状也能读）。
+#[test]
+fn analysis_entry_restores_saved_params() {
+    let (mut h, _guard) = analysis_store_harness("entry-restore", deck_sample());
+    h.run();
+    // 直接落一份存档（子集字段——serde 缺省补齐，与接口 state PUT 同形）。
+    with_app_mut(&h, |a| {
+        a.store
+            .as_mut()
+            .unwrap()
+            .analysis_state_put(
+                "d1",
+                r#"{"version":1,"params":{"tstar":6,"q":0.8},
+                    "targets":[{"card_id":"7Z","y":21,"c":2}],"routes_n":1}"#,
+                "2026-12-16T00:00:00Z",
+            )
+            .unwrap();
+    });
+    // 从卡组库「分析」进 d1。
+    with_app_mut(&h, |a| {
+        a.route.switch_to(Page::Decks, 1.0);
+        a.decks_page.open_panel("d1", 1.0);
+    });
+    h.run_steps(12);
+    h.get_by_label("分析 测试卡组 2").click();
+    h.run();
+    with_app(&h, |a| {
+        assert_eq!(a.analysis.selected.as_deref(), Some("d1"));
+        assert_eq!(a.analysis.params.tstar, 6, "应恢复存档 t* 而非默认 4");
+        assert!((a.analysis.params.q - 0.8).abs() < 1e-9, "应恢复存档 q");
+        assert_eq!(a.analysis.targets[0].c, 2, "应恢复存档阈值 c");
+        assert_eq!(a.analysis.active_target, Some(0), "目标牌置第一张");
+        assert!(
+            a.analysis.result.as_ref().is_some_and(|r| r.is_ok()),
+            "恢复后签名 diff 自动重算"
+        );
+    });
+}
