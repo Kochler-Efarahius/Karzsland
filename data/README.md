@@ -24,6 +24,16 @@
 - `00_AI速读/cards.diy*.jsonl`（个人 DIY 索引）、`AI_START_HERE.md`、`DO_NOT_EDIT.md`（旧库会话入口，本项目入口见 `docs/current-state.md`）
 - `01_卡牌数据库/DIY/`（个人 DIY 内容）、`卡组/*.txt` 仅保留公开样例「宇 宙 苏.txt」
 
+## `diy-assets/` · DIY 制卡素材（M9/T72，2026-12-16 迁入）
+
+DIY 页专用素材子目录（程序消费路径保持英文，T75 渲染层消费），**例外于「双语命名」约定**——前端
+`diy.js` 以 `ASSET = "/diy-assets/CardMake/"` 硬编码引用，不得改名。来源 = 原版 diy-kard APK 解包
+（`Kards-DIY/_extract/`），CardMake 图片 165 张 + OFL 字体 3（思源黑体 Bold/Normal、Roboto-Black）
++ 占位图 placeholder.jpg，入库合计 169 文件 / 50,741,414 B。逐目录许可、未迁清单、哈希校验
+（179/179 一致）与字体回退链详见 **`diy-assets/README.md`**。注意：
+`diy-assets/fonts-private/`（商业字体 11 件）**不入库**（决策 #46：公开仓用 OFL 替代），
+已由根 `.gitignore` 排除，clone 后需按其 README §3 本地补齐。
+
 ## 更新流程（官方出新卡时）
 
 1. 旧库跑流水线（parse→ingest→…→export）
