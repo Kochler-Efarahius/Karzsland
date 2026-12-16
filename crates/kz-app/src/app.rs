@@ -264,6 +264,8 @@ pub struct App {
     pub deck_edit: pages::deck_edit::DeckEditPage,
     /// 测评白板（T55；工作副本内存态，离页 flush 落库——不做自动保存，T60 接）。
     pub board: pages::board::BoardPage,
+    /// 数据分析（T67 三栏骨架；选中/折叠内存态，带卡组链路随 T71）。
+    pub analysis: pages::analysis::AnalysisPage,
     /// 当前挂起的确认动作（T36：删除卡组 / 官方转 DIY 共用 confirm 浮层）。
     pending_confirm: PendingConfirm,
     /// 系统剪贴板（T47 粘贴导入读侧；写侧走 egui `copy_text` 平台出口）。
@@ -421,6 +423,7 @@ pub fn build_app_ctx(
         board_join: pages::board_join::BoardJoinPage::default(),
         deck_edit: pages::deck_edit::DeckEditPage::default(),
         board: pages::board::BoardPage::default(),
+        analysis: pages::analysis::AnalysisPage::default(),
         pending_confirm: PendingConfirm::DeleteDeck,
         // SAFETY: 不传显示句柄（Windows 的 arboard 不需要；sw 探针同款，坑 #0 口径）。
         clipboard: unsafe { egui_winit::clipboard::Clipboard::new(None) },
@@ -1367,6 +1370,13 @@ impl App {
                 // 渲染在 sw 帧后处理（卡图像素在 sw TexTable，UI pass 内拿不到）。
                 if std::mem::take(&mut self.board.requested_export) {
                     self.export_board_png(ctx);
+                }
+            } else if self.route.current == pages::Page::Analysis {
+                // T67 三栏骨架：页自管左栏选中与中栏折叠；空态「从卡组库导入」/
+                // 「选择其他卡组」上报跳卡组库（取走切页；带卡组进页链路随 T71）。
+                self.analysis.show(ui, &self.decks);
+                if let Some(p) = self.analysis.requested_page.take() {
+                    self.route.switch_to(p, ctx.time());
                 }
             } else if self.route.current == pages::Page::Home {
                 // T22-②③：一二三屏+页底（hero M-19 + 轮播 + 今日一卡 + 页底三列）。
