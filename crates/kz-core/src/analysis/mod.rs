@@ -3,8 +3,8 @@
 //! 纯函数零 IO，逐任务从旧实现移植；T63 移植基础层（组合数、向量枚举、起手
 //! 分布 F1、调度分布 F2/F3/F27 及直接派生 F26/F30-E[d]/hands 排序），T64 移植
 //! 调度层单趟 DP 与指标（直方图 F8/F9、DP 层、series_dp、metrics_from_table、
-//! core_for_hand）。检索（F35）、多路线（F36）、compute 组装与自检为 T65，
-//! **本轮不实现**。
+//! core_for_hand），T65 移植检索（F35）、多路线容斥（F36）与 [`compute`]
+//! 主入口（参数校验 / 组装 / F20 等三项自检）。
 //!
 //! # 公式事实源（仓库外只读资料，不入库）
 //!
@@ -30,19 +30,19 @@
 //! | F13/F14 | E[D] / η_D | `metrics_from_table` | [`metrics::metrics_from_table`] | T64 ✅ |
 //! | F15–F17 | Z_s / E[Z_s] / η_Z | `metrics_from_table` | [`metrics::metrics_from_table`] | T64 ✅ |
 //! | F18/F19 | C_b / 分位回合 t_q | `metrics_from_table` | [`metrics::metrics_from_table`] | T64 ✅ |
-//! | F20 | E[Z_s]=E[D]+H+b+e_p−1 自检 | `compute` 尾部警告 | — | T65 |
+//! | F20 | E[Z_s]=E[D]+H+b+e_p−1 自检 | `compute` 尾部警告 | [`compute`]（warnings） | T65 ✅ |
 //! | F21/F22 | 二阶矩 Var σ CV / 窗口 W | `metrics_from_table` | [`metrics::metrics_from_table`] | T64 ✅ |
 //! | F23/F24 | 风险率 h_t / 条件剩余 R_t^rem | `metrics_from_table` | [`metrics::metrics_from_table`] | T64 ✅ |
 //! | F25 | 尾部条件期望 CTE_q | `metrics_from_table` | [`metrics::metrics_from_table`] | T64 ✅ |
 //! | F26 | S_nat 天胡率 | `compute` 内联 | [`start::natural_rate`] | T63 ✅ |
 //! | F27 | 策略 π 调度分布 A_k^π | `mulligan_distribution(strategy)` | [`start::mulligan_distribution`] | T63 ✅ |
-//! | F28/F29 | swap/thin 边际、瓶颈 B/β | `compute` margins | — | T65 |
-//! | F30 | E[d]；E_Zphys / Cb_phys | `compute` 物理成本段 | [`start::expected_mulligan_draws`] + [`start::expected_kept`] | T63 ✅ E[d]；E_Zphys/Cb_phys 待 T65 |
-//! | F31 | Δ先−后 E_D / S_t* | `compute` delta | — | T65 |
+//! | F28/F29 | swap/thin 边际、瓶颈 B/β | `compute` margins | [`compute`]（[`compute::Margins`]） | T65 ✅ |
+//! | F30 | E[d]；E_Zphys / Cb_phys | `compute` 物理成本段 | [`start::expected_mulligan_draws`] + [`compute`]（[`compute::Kpi`]） | T63/T65 ✅ |
+//! | F31 | Δ先−后 E_D / S_t* | `compute` delta | [`compute`]（[`compute::Delta`]） | T65 ✅ |
 //! | F32/F33 | 可变速度 L(t)/d(t)、Z_D | `core_for_hand` 的 `draw_of` | [`hand::DrawOf`] + [`hand::core_for_hand`] | T64 ✅ |
 //! | F34 | 可变速度达标序列 S_t | `series_dp` | [`dp::series_dp`] | T64 ✅ |
-//! | F35 | 检索 | `retrieval_series` + `_completion_hist` | — | T65（直方图已备） |
-//! | F36 | 多路线并集 S^any | `compute` routes 容斥 | — | T65（`series_dp(cs_sched)` 已备） |
+//! | F35 | 检索 | `retrieval_series` + `_completion_hist` | [`retrieval::retrieval_series`] | T65 ✅ |
+//! | F36 | 多路线并集 S^any | `compute` routes 容斥 | [`compute`]（[`compute::RoutesOut`]） | T65 ✅ |
 //!
 //! 对照表基础件：`C` → [`combo::comb`]、`comb_product` → [`combo::comb_product`]、
 //! `vectors` → [`combo::vectors`]、`clamp01` → [`combo::clamp01`]（T63 ✅）。
@@ -67,28 +67,37 @@
 //!   在 u128 内精确（T63 路径更在 u64 内），溢出仅在越域发生（饱和防御，
 //!   域内行为与 Python 精确一致）。
 //!
-//! # 金样对拍范围（T63 + T64）
+//! # 金样对拍范围（T63 + T64 + T65 = 全字段）
 //!
 //! T63：起手/调度分布直接派生字段——`kpi.{p}.E_d`、`kpi.{p}.S_nat`、
-//! `hands.{p}`（(−p,k) 排序前 30，金样前缀）。
+//! `hands.{p}`（(−p,k) 排序，金样为前缀：旧版 10 例只存前 6 条）。
 //! T64：core_for_hand 链路字段——`series.{p}.{t,L,S,f,h,R}`、
 //! `kpi.{p}.{T_c,Z_D,E_D,sigma,CV,E_Zs,eta_D,eta_Z,eta_Zstar,Cb,t_q,CTE,
 //! S_tstar,R_tstar,window_prob,miss}`、`strategies.{p}.{st}.{E_D,S_tstar}`。
-//! 不锚定（属 compute 组装层，T65）：E_Zphys / Cb_phys（含检索修正）、
-//! S_cursor / R_cursor、delta、margins、retrieval、routes。
+//! T65：整案例 compute 对拍补齐剩余组装层字段——`kpi.{p}.{E_Zphys,Cb_phys,
+//! S_cursor,R_cursor}`、`delta`、`margins`、`retrieval`、`routes_series`
+//! （n4_routes3 / n5_ret_routes 两例）。
 
 pub mod combo;
+pub mod compute;
 pub mod dp;
 pub mod hand;
 pub mod hist;
 pub mod metrics;
+pub mod retrieval;
 pub mod start;
 
 pub use combo::{clamp01, comb, comb_product, vectors};
+pub use compute::{
+    compute, AnalysisError, BottleneckRow, ComputeOutput, ComputeParams, DeckSpec, Delta, HandRow,
+    HandSide, Kpi, Margins, PerHand, ResolvedParams, RetrievalOut, RetrievalSeries, RoutesOut,
+    SeriesOut, Strategies, StrategyPoint, SwapRow, Target, TargetSpec, ThinRow, UnionHand,
+};
 pub use dp::series_dp;
 pub use hand::{core_for_hand, DrawOf, HandCore};
 pub use hist::completion_hist;
 pub use metrics::{metrics_from_table, Metrics};
+pub use retrieval::retrieval_series;
 pub use start::{
     expected_kept, expected_mulligan_draws, mulligan_distribution, natural_rate,
     start_distribution, top_hands, HandDist, Strategy,

@@ -42,11 +42,13 @@ pub use random::{random_buildable_card, random_buildable_sample, Rng};
 pub use diy::{CardEntry, DiyCard};
 
 /// T63：数据分析引擎基础层——起手/调度分布（F1/F2/F3/F26/F27/F30-E[d]）；
-/// T64：调度层单趟 DP 与指标（series_dp / metrics / core_for_hand）。
+/// T64：调度层单趟 DP 与指标（series_dp / metrics / core_for_hand）；
+/// T65：检索（F35）、多路线容斥（F36）与 `compute` 主入口（组装 + 自检）。
 /// 公式对照表见 [`analysis`] 模块头，金样对拍 crates/kz-core/tests/analysis_golden.rs。
 pub use analysis::{
-    core_for_hand, metrics_from_table, mulligan_distribution, series_dp, start_distribution,
-    DrawOf, HandCore, HandDist, Metrics, Strategy,
+    compute, core_for_hand, metrics_from_table, mulligan_distribution, retrieval_series, series_dp,
+    start_distribution, AnalysisError, ComputeOutput, ComputeParams, DeckSpec, DrawOf, HandCore,
+    HandDist, HandSide, Metrics, Strategy,
 };
 /// T54：测评白板模型与默认标题（对象字段语义 = 旧版 boards.js，决策 #105）。
 pub use board::{next_default_title, Board, BoardData, BoardObject, ShapeKind, COLOR_BLACK};

@@ -27,8 +27,8 @@
 use std::fs;
 
 use kz_core::analysis::{
-    core_for_hand, expected_kept, mulligan_distribution, natural_rate, start_distribution,
-    top_hands, Strategy,
+    compute, core_for_hand, expected_kept, mulligan_distribution, natural_rate, start_distribution,
+    top_hands, ComputeParams, DeckSpec, HandSide, Kpi, Strategy, TargetSpec,
 };
 
 const GOLDEN_PATH: &str = concat!(
@@ -460,4 +460,698 @@ fn golden_series_dp_metrics_and_core_match() {
         "T64 金样对拍：{} 例、{assertions} 条断言全绿",
         T64_CASES.len()
     );
+}
+
+// ===================== T65 段：整案例 compute 对拍 =====================
+
+/// T65 段逐例 compute 参数（与旧库 `run_case` 的 params/extra 一致）。
+/// 未写字段 = 旧库默认值（x_s 4 / h_s 5 / t1 2 / t2 5，与 compute 内部缺省
+/// 相同，走 None 路径）；retrieval = (ts, j)；routes 为空切片 = 未启用。
+struct T65Case {
+    /// [`CASES`] 下标。
+    idx: usize,
+    k: u32,
+    b: u32,
+    q: f64,
+    tstar: u32,
+    strategy: Strategy,
+    /// M 覆盖（Python `params["M"]`）。
+    m: Option<u32>,
+    /// 游标回合 t（Python `params["t"]`）。
+    cursor: u32,
+    /// 主口径先后手 p（只影响 params 回显，两手恒全算）。
+    primary: HandSide,
+    /// 检索 (ts, j)；None = 未启用。
+    retrieval: Option<(u32, u32)>,
+    /// 路线表；空 = 未启用。
+    routes: &'static [&'static [u32]],
+}
+
+const T65_CASES: &[T65Case] = &[
+    T65Case {
+        idx: 0,
+        k: 1,
+        b: 0,
+        q: 0.9,
+        tstar: 4,
+        strategy: Strategy::New,
+        m: None,
+        cursor: 1,
+        primary: HandSide::First,
+        retrieval: None,
+        routes: &[],
+    }, // n1_y4_c2
+    T65Case {
+        idx: 1,
+        k: 2,
+        b: 1,
+        q: 0.9,
+        tstar: 4,
+        strategy: Strategy::New,
+        m: None,
+        cursor: 1,
+        primary: HandSide::First,
+        retrieval: None,
+        routes: &[],
+    }, // n2_k2b1
+    T65Case {
+        idx: 2,
+        k: 1,
+        b: 0,
+        q: 0.95,
+        tstar: 6,
+        strategy: Strategy::Old,
+        m: None,
+        cursor: 1,
+        primary: HandSide::First,
+        retrieval: None,
+        routes: &[],
+    }, // n3_q95_t6_old
+    T65Case {
+        idx: 3,
+        k: 1,
+        b: 0,
+        q: 0.9,
+        tstar: 4,
+        strategy: Strategy::None,
+        m: None,
+        cursor: 1,
+        primary: HandSide::First,
+        retrieval: None,
+        routes: &[],
+    }, // n3_none
+    T65Case {
+        idx: 7,
+        k: 1,
+        b: 0,
+        q: 0.9,
+        tstar: 4,
+        strategy: Strategy::New,
+        m: None,
+        cursor: 1,
+        primary: HandSide::First,
+        retrieval: Some((2, 0)),
+        routes: &[],
+    }, // n4_retrieval
+    T65Case {
+        idx: 8,
+        k: 1,
+        b: 0,
+        q: 0.9,
+        tstar: 4,
+        strategy: Strategy::New,
+        m: None,
+        cursor: 1,
+        primary: HandSide::First,
+        retrieval: None,
+        routes: &[&[1, 2, 1, 1], &[2, 1, 1, 0], &[1, 1, 2, 1]],
+    }, // n4_routes3
+    T65Case {
+        idx: 4,
+        k: 1,
+        b: 0,
+        q: 0.9,
+        tstar: 4,
+        strategy: Strategy::New,
+        m: None,
+        cursor: 1,
+        primary: HandSide::First,
+        retrieval: None,
+        routes: &[],
+    }, // n4_c_clamp（raw c=5 → 截断警告）
+    T65Case {
+        idx: 5,
+        k: 1,
+        b: 0,
+        q: 0.9,
+        tstar: 4,
+        strategy: Strategy::New,
+        m: None,
+        cursor: 1,
+        primary: HandSide::First,
+        retrieval: None,
+        routes: &[],
+    }, // n4_c_max
+    T65Case {
+        idx: 6,
+        k: 3,
+        b: 2,
+        q: 0.9,
+        tstar: 4,
+        strategy: Strategy::New,
+        m: None,
+        cursor: 3,
+        primary: HandSide::Second,
+        retrieval: None,
+        routes: &[],
+    }, // n4_k3b2_second（k=3、b=2、t=3、p=second）
+    T65Case {
+        idx: 9,
+        k: 1,
+        b: 0,
+        q: 0.9,
+        tstar: 4,
+        strategy: Strategy::New,
+        m: Some(5),
+        cursor: 1,
+        primary: HandSide::First,
+        retrieval: None,
+        routes: &[],
+    }, // y_gt_m（M=5 → Y 抬升警告）
+    T65Case {
+        idx: 10,
+        k: 1,
+        b: 0,
+        q: 0.9,
+        tstar: 4,
+        strategy: Strategy::New,
+        m: None,
+        cursor: 1,
+        primary: HandSide::First,
+        retrieval: None,
+        routes: &[],
+    }, // n6_y_mix
+    T65Case {
+        idx: 11,
+        k: 1,
+        b: 0,
+        q: 0.9,
+        tstar: 4,
+        strategy: Strategy::New,
+        m: None,
+        cursor: 1,
+        primary: HandSide::First,
+        retrieval: None,
+        routes: &[],
+    }, // n6_c2_mix
+    T65Case {
+        idx: 12,
+        k: 2,
+        b: 0,
+        q: 0.9,
+        tstar: 4,
+        strategy: Strategy::New,
+        m: None,
+        cursor: 1,
+        primary: HandSide::First,
+        retrieval: None,
+        routes: &[],
+    }, // n7_k2_y123
+    T65Case {
+        idx: 13,
+        k: 1,
+        b: 0,
+        q: 0.9,
+        tstar: 4,
+        strategy: Strategy::New,
+        m: None,
+        cursor: 1,
+        primary: HandSide::First,
+        retrieval: Some((2, 0)),
+        routes: &[&[1, 1, 1, 1, 1], &[1, 1, 1, 0, 0]],
+    }, // n5_ret_routes
+    T65Case {
+        idx: 14,
+        k: 1,
+        b: 0,
+        q: 0.9,
+        tstar: 4,
+        strategy: Strategy::Old,
+        m: None,
+        cursor: 3,
+        primary: HandSide::Second,
+        retrieval: None,
+        routes: &[],
+    }, // n6_old_second
+    T65Case {
+        idx: 15,
+        k: 1,
+        b: 0,
+        q: 0.9,
+        tstar: 4,
+        strategy: Strategy::New,
+        m: None,
+        cursor: 1,
+        primary: HandSide::First,
+        retrieval: None,
+        routes: &[],
+    }, // n8_y2
+    T65Case {
+        idx: 16,
+        k: 1,
+        b: 0,
+        q: 0.9,
+        tstar: 4,
+        strategy: Strategy::New,
+        m: Some(6),
+        cursor: 1,
+        primary: HandSide::First,
+        retrieval: Some((3, 0)),
+        routes: &[],
+    }, // n2_ret_d0clamp（M=6 → 首手 deck_left=2 钳制语义）
+];
+
+/// kpi 浮点键 → 字段（整数键 T_c/Z_D/t_q 走精确比较，不在此表）。
+fn kpi_float(kpi: &Kpi, key: &str) -> f64 {
+    match key {
+        "E_d" => kpi.e_d,
+        "E_D" => kpi.e_d_completion,
+        "sigma" => kpi.sigma,
+        "CV" => kpi.cv,
+        "E_Zs" => kpi.e_zs,
+        "E_Zphys" => kpi.e_zphys,
+        "eta_D" => kpi.eta_d,
+        "eta_Z" => kpi.eta_z,
+        "eta_Zstar" => kpi.eta_z_star,
+        "Cb" => kpi.cb,
+        "Cb_phys" => kpi.cb_phys,
+        "CTE" => kpi.cte,
+        "S_tstar" => kpi.s_tstar,
+        "R_tstar" => kpi.r_tstar,
+        "window_prob" => kpi.window_prob,
+        "miss" => kpi.miss,
+        "S_nat" => kpi.s_nat,
+        "S_cursor" => kpi.s_cursor,
+        "R_cursor" => kpi.r_cursor,
+        _ => panic!("未知 kpi 键 {key}"),
+    }
+}
+
+/// margins / bottleneck 的 Option 数值字段：JSON null ↔ None、数值走 1e-9。
+fn assert_opt_close(
+    got: Option<f64>,
+    want: &serde_json::Value,
+    what: &str,
+    assertions: &mut usize,
+) {
+    match got {
+        Some(v) => {
+            let w = f(want, what);
+            assert!(close(v, w), "{what}: got {v:?} want {w:?}");
+        }
+        None => {
+            assert!(
+                want.is_null(),
+                "{what}: 本实现为 null（无值），金样为 {want}"
+            );
+        }
+    }
+    *assertions += 1;
+}
+
+/// T65 引擎金样对拍：整案例 compute（17 例全字段）+ 每例耗时记录。
+///
+/// 覆盖段：M / Y / targets / kpi（22 键 × 双手）/ series（S、f 全例 +
+/// h、R、t、L 金样有则比）/ strategies（3 策略 × 双手 × 2 字段）/ hands
+/// （金样 = 排序前缀，同 T63）/ margins（swaps、thin、bottlenecks 全字段，
+/// JSON null ↔ None）/ delta / retrieval（enabled、ts、j、双手 baseline 与
+/// search）/ routes_series（n4_routes3、n5_ret_routes）。warnings 金样未录值，
+/// 按旧库测试语义断言关键词（截断 / 抬升 / 其余为空）。
+#[test]
+fn golden_compute_whole_case_matches() {
+    let raw = fs::read_to_string(GOLDEN_PATH).expect("读金样 fixtures/analysis_golden.json");
+    let golden: serde_json::Value = serde_json::from_str(&raw).expect("解析金样 JSON");
+    assert_eq!(
+        golden.as_object().expect("金样顶层是 dict").len(),
+        T65_CASES.len(),
+        "金样例数与 T65 用例表不一致"
+    );
+
+    let mut assertions = 0usize;
+    let mut timings: Vec<(&str, std::time::Duration)> = Vec::new();
+
+    for case in T65_CASES {
+        let (name, deck_ys, raw_cs, _, _) = CASES[case.idx];
+        let g = &golden[name];
+        let n = raw_cs.len();
+
+        let deck = DeckSpec {
+            m_default: deck_ys.iter().sum::<u32>() + 1,
+            targets: (0..n)
+                .map(|i| TargetSpec {
+                    label: format!("牌{i:03}"),
+                    y: deck_ys[i],
+                    raw_c: raw_cs[i],
+                })
+                .collect(),
+        };
+        let params = ComputeParams {
+            m: case.m,
+            k: Some(case.k),
+            b: Some(case.b),
+            q: Some(case.q),
+            tstar: Some(case.tstar),
+            strategy: Some(case.strategy),
+            cursor: Some(case.cursor),
+            primary: Some(case.primary),
+            retrieval_enabled: case.retrieval.is_some(),
+            ts: case.retrieval.map(|(ts, _)| ts),
+            j: case.retrieval.map(|(_, j)| j),
+            routes_enabled: !case.routes.is_empty(),
+            routes: case.routes.iter().map(|r| r.to_vec()).collect(),
+            ..ComputeParams::default()
+        };
+
+        let t0 = std::time::Instant::now();
+        let out = compute(&deck, &params).expect("compute ok");
+        let elapsed = t0.elapsed();
+        timings.push((name, elapsed));
+
+        // ---- M / Y ----
+        assert_eq!(u64::from(out.m), g["M"].as_u64().expect("M"), "{name} M");
+        assert_eq!(u64::from(out.y), g["Y"].as_u64().expect("Y"), "{name} Y");
+        assertions += 2;
+
+        // ---- targets（y/c 整数精确）----
+        let g_targets = g["targets"].as_array().expect("targets");
+        assert_eq!(g_targets.len(), out.targets.len(), "{name} targets 数");
+        assertions += 1;
+        for (i, (t, gt)) in out.targets.iter().zip(g_targets.iter()).enumerate() {
+            assert_eq!(
+                u64::from(t.y),
+                gt["y"].as_u64().expect("y"),
+                "{name} targets[{i}].y"
+            );
+            assert_eq!(
+                u64::from(t.c),
+                gt["c"].as_u64().expect("c"),
+                "{name} targets[{i}].c"
+            );
+            assertions += 2;
+        }
+
+        // ---- warnings（金样未录值；按旧库测试语义断言关键词）----
+        match name {
+            "n4_c_clamp" => assert!(
+                out.warnings.iter().any(|w| w.contains("截断")),
+                "{name} 应有截断警告: {:?}",
+                out.warnings
+            ),
+            "y_gt_m" => assert!(
+                out.warnings.iter().any(|w| w.contains("抬升")),
+                "{name} 应有抬升警告: {:?}",
+                out.warnings
+            ),
+            _ => assert!(
+                out.warnings.is_empty(),
+                "{name} warnings 应为空（含三项自检）: {:?}",
+                out.warnings
+            ),
+        }
+        assertions += 1;
+
+        for (p, side) in [("first", HandSide::First), ("second", HandSide::Second)] {
+            // ---- kpi（22 键 × 双手；T_c / Z_D / t_q 整数精确，余 1e-9）----
+            let kpi = out.kpi.get(side);
+            let gk = g["kpi"][p].as_object().expect("kpi 对象");
+            assert_eq!(gk.len(), 22, "{name} kpi.{p} 键数");
+            assertions += 1;
+            for (key, want) in gk {
+                match key.as_str() {
+                    "T_c" => {
+                        assert_eq!(kpi.t_c, iv(want, "{name} T_c"), "{name} kpi.{p}.T_c");
+                    }
+                    "Z_D" => {
+                        assert_eq!(
+                            kpi.z_d,
+                            iv(want, "{name} Z_D") as usize,
+                            "{name} kpi.{p}.Z_D"
+                        );
+                    }
+                    "t_q" => {
+                        assert_eq!(
+                            kpi.t_q,
+                            iv(want, "{name} t_q") as usize,
+                            "{name} kpi.{p}.t_q"
+                        );
+                    }
+                    _ => {
+                        let got = kpi_float(kpi, key);
+                        let w = f(want, &format!("{name} kpi.{p}.{key}"));
+                        assert!(
+                            close(got, w),
+                            "{name} kpi.{p}.{key}: got {got:?} want {w:?}"
+                        );
+                    }
+                }
+                assertions += 1;
+            }
+
+            // ---- series 段（S / f 全例；h / R / t / L 金样有则比）----
+            let ser = out.series.get(side);
+            let gser = &g["series"][p];
+            assert_series(
+                &ser.s,
+                &fvec(&gser["S"], &format!("{name} series.{p}.S")),
+                &format!("{name} series.{p}.S"),
+                &mut assertions,
+            );
+            assert_series(
+                &ser.f,
+                &fvec(&gser["f"], &format!("{name} series.{p}.f")),
+                &format!("{name} series.{p}.f"),
+                &mut assertions,
+            );
+            if gser.get("h").is_some() {
+                assert_series(
+                    &ser.h,
+                    &fvec(&gser["h"], &format!("{name} series.{p}.h")),
+                    &format!("{name} series.{p}.h"),
+                    &mut assertions,
+                );
+                assert_series(
+                    &ser.r,
+                    &fvec(&gser["R"], &format!("{name} series.{p}.R")),
+                    &format!("{name} series.{p}.R"),
+                    &mut assertions,
+                );
+                let g_t = ivec(&gser["t"], &format!("{name} series.{p}.t"));
+                let want_t: Vec<i64> = (1..=ser.t.len() as i64).collect();
+                assert_eq!(g_t, want_t, "{name} series.{p}.t");
+                let g_l = ivec(&gser["L"], &format!("{name} series.{p}.L"));
+                assert_eq!(g_l, ser.l, "{name} series.{p}.L");
+                assertions += 2;
+            }
+
+            // ---- strategies（3 策略 × 2 字段）----
+            let st = out.strategies.get(side);
+            for (st_name, pt) in [("none", &st.none), ("old", &st.old), ("new", &st.new)] {
+                let gs = &g["strategies"][p][st_name];
+                let ge_d = f(&gs["E_D"], &format!("{name} strategies.{p}.{st_name}.E_D"));
+                assert!(
+                    close(pt.e_d, ge_d),
+                    "{name} strategies.{p}.{st_name}.E_D: got {:?} want {ge_d:?}",
+                    pt.e_d
+                );
+                let gsts = f(
+                    &gs["S_tstar"],
+                    &format!("{name} strategies.{p}.{st_name}.S_tstar"),
+                );
+                assert!(
+                    close(pt.s_tstar, gsts),
+                    "{name} strategies.{p}.{st_name}.S_tstar: got {:?} want {gsts:?}",
+                    pt.s_tstar
+                );
+                assertions += 2;
+            }
+
+            // ---- hands（金样 = 本实现 (−p,k) 排序列表前缀，同 T63）----
+            let g_hands = g["hands"][p].as_array().expect("hands");
+            let ours = out.hands.get(side);
+            assert!(
+                g_hands.len() <= ours.len(),
+                "{name} hands.{p} 金样 {} 条超出本实现 {} 条（前缀应一致）",
+                g_hands.len(),
+                ours.len()
+            );
+            assertions += 1;
+            for (i, (hand, gh)) in ours.iter().zip(g_hands.iter()).enumerate() {
+                let g_k: Vec<u32> = gh["k"]
+                    .as_array()
+                    .unwrap_or_else(|| panic!("{name} hands.{p}[{i}].k"))
+                    .iter()
+                    .map(|v| v.as_u64().expect("k 是整数") as u32)
+                    .collect();
+                assert_eq!(hand.k, g_k, "{name} hands.{p}[{i}].k");
+                let gp = f(&gh["p"], &format!("{name} hands.{p}[{i}].p"));
+                assert!(close(hand.p, gp), "{name} hands.{p}[{i}].p");
+                assertions += 2;
+            }
+
+            // ---- margins（swaps / thin / bottlenecks 全字段，null ↔ None）----
+            let marg = out.margins.get(side);
+            let gm = &g["margins"][p];
+            let g_swaps = gm["swaps"].as_array().expect("swaps");
+            assert_eq!(
+                g_swaps.len(),
+                marg.swaps.len(),
+                "{name} margins.{p}.swaps 数"
+            );
+            assertions += 1;
+            for (i, (s, gs)) in marg.swaps.iter().zip(g_swaps.iter()).enumerate() {
+                assert_eq!(
+                    s.i,
+                    gs["i"].as_u64().expect("i") as usize,
+                    "{name} margins.{p}.swaps[{i}].i"
+                );
+                assert_opt_close(
+                    s.delta,
+                    &gs["delta"],
+                    &format!("{name} margins.{p}.swaps[{i}].delta"),
+                    &mut assertions,
+                );
+                assert_opt_close(
+                    s.s_delta,
+                    &gs["S_delta"],
+                    &format!("{name} margins.{p}.swaps[{i}].S_delta"),
+                    &mut assertions,
+                );
+                assertions += 1;
+            }
+            match (&marg.thin, gm["thin"].is_null()) {
+                (None, true) => {}
+                (Some(t), false) => {
+                    let gth = &gm["thin"];
+                    let gd = f(&gth["delta"], &format!("{name} margins.{p}.thin.delta"));
+                    assert!(
+                        close(t.delta, gd),
+                        "{name} margins.{p}.thin.delta: got {:?} want {gd:?}",
+                        t.delta
+                    );
+                    let gsd = f(&gth["S_delta"], &format!("{name} margins.{p}.thin.S_delta"));
+                    assert!(
+                        close(t.s_delta, gsd),
+                        "{name} margins.{p}.thin.S_delta: got {:?} want {gsd:?}",
+                        t.s_delta
+                    );
+                    assertions += 2;
+                }
+                _ => panic!("{name} margins.{p}.thin null 性不一致"),
+            }
+            assertions += 1;
+            let g_bt = gm["bottlenecks"].as_array().expect("bottlenecks");
+            assert_eq!(
+                g_bt.len(),
+                marg.bottlenecks.len(),
+                "{name} margins.{p}.bottlenecks 数"
+            );
+            assertions += 1;
+            for (i, (brow, gb)) in marg.bottlenecks.iter().zip(g_bt.iter()).enumerate() {
+                assert_eq!(
+                    brow.i,
+                    gb["i"].as_u64().expect("i") as usize,
+                    "{name} margins.{p}.bottlenecks[{i}].i"
+                );
+                assert_opt_close(
+                    brow.b,
+                    &gb["B"],
+                    &format!("{name} margins.{p}.bottlenecks[{i}].B"),
+                    &mut assertions,
+                );
+                assert_opt_close(
+                    brow.beta,
+                    &gb["beta"],
+                    &format!("{name} margins.{p}.bottlenecks[{i}].beta"),
+                    &mut assertions,
+                );
+                assertions += 1;
+            }
+        }
+
+        // ---- delta（F31）----
+        let gd = &g["delta"];
+        let got_ed = out.delta.e_d;
+        let want_ed = f(&gd["E_D"], &format!("{name} delta.E_D"));
+        assert!(
+            close(got_ed, want_ed),
+            "{name} delta.E_D: got {got_ed:?} want {want_ed:?}"
+        );
+        let got_sts = out.delta.s_tstar;
+        let want_sts = f(&gd["S_tstar"], &format!("{name} delta.S_tstar"));
+        assert!(
+            close(got_sts, want_sts),
+            "{name} delta.S_tstar: got {got_sts:?} want {want_sts:?}"
+        );
+        assertions += 2;
+
+        // ---- retrieval（enabled / ts / j / 双手 baseline + search）----
+        if let Some(gret) = g.get("retrieval") {
+            let gret = gret.as_object().expect("retrieval 对象");
+            assert_eq!(
+                gret.get("enabled").and_then(|v| v.as_bool()),
+                Some(out.retrieval.enabled),
+                "{name} retrieval.enabled"
+            );
+            assertions += 1;
+            if out.retrieval.enabled {
+                let ts = out.retrieval.ts.expect("启用应有 ts");
+                let j = out.retrieval.j.expect("启用应有 j");
+                assert_eq!(
+                    gret.get("ts").and_then(|v| v.as_u64()),
+                    Some(u64::from(ts)),
+                    "{name} retrieval.ts"
+                );
+                assert_eq!(
+                    gret.get("j").and_then(|v| v.as_u64()),
+                    Some(u64::from(j)),
+                    "{name} retrieval.j"
+                );
+                assertions += 2;
+                let gseries = gret.get("series").expect("检索序列");
+                let rseries = out.retrieval.series.as_ref().expect("检索序列（本实现）");
+                for (p, side) in [("first", HandSide::First), ("second", HandSide::Second)] {
+                    let rs = rseries.get(side);
+                    let gp = &gseries[p];
+                    assert_series(
+                        &rs.baseline,
+                        &fvec(&gp["baseline"], &format!("{name} retrieval.{p}.baseline")),
+                        &format!("{name} retrieval.{p}.baseline"),
+                        &mut assertions,
+                    );
+                    let search = rs.search.as_ref().expect("search（防御分支不可达）");
+                    assert_series(
+                        search,
+                        &fvec(&gp["search"], &format!("{name} retrieval.{p}.search")),
+                        &format!("{name} retrieval.{p}.search"),
+                        &mut assertions,
+                    );
+                }
+            } else {
+                assert_eq!(gret.len(), 1, "{name} 关闭时金样只应有 enabled 键");
+                assertions += 1;
+            }
+        }
+
+        // ---- routes_series（容斥并集 S；金样只在两路线例有键）----
+        if let Some(groutes) = g.get("routes_series") {
+            let r = out
+                .routes
+                .as_ref()
+                .expect("金样有 routes_series，本实现应有 routes 输出");
+            for (p, side) in [("first", HandSide::First), ("second", HandSide::Second)] {
+                assert_series(
+                    r.series.get(side),
+                    &fvec(&groutes[p], &format!("{name} routes_series.{p}")),
+                    &format!("{name} routes_series.{p}"),
+                    &mut assertions,
+                );
+            }
+        } else {
+            assert!(
+                out.routes.is_none(),
+                "{name} 金样无 routes_series，本实现不应有 routes 输出"
+            );
+            assertions += 1;
+        }
+    }
+
+    println!(
+        "T65 金样对拍：{} 例、{assertions} 条断言全绿",
+        T65_CASES.len()
+    );
+    for (name, t) in &timings {
+        println!("  耗时 {name}: {t:?}");
+    }
+    let total: std::time::Duration = timings.iter().map(|(_, t)| *t).sum();
+    println!("  总耗时（17 例 compute 合计）: {total:?}");
 }
