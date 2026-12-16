@@ -242,7 +242,9 @@ impl AnalysisPage {
     }
 
     /// 路线形状同步：条数 = [`Self::routes_n`]，每条长度 = 目标种数（缺省补 0）。
-    fn resync_routes(&mut self) {
+    /// 提交计算前先同步（mod.rs `show`）：routes 在签名里，渲染侧才 resync 会
+    /// 慢一帧 → 签名连跳、多提交一份重任务（T70 实测坑）。
+    pub(super) fn resync_routes(&mut self) {
         let n = self.targets.len();
         self.params.routes = (0..self.routes_n as usize)
             .map(|r| {
@@ -519,6 +521,24 @@ impl AnalysisPage {
                 );
             },
         );
+        // warnings（节 1 底部灰字，T68 交接 #3）：引擎最近一次产出的钳制 /
+        // 自检提示原样列出；「目标种类较多」分级行除外——那条按当前目标数
+        // 即时显示在节 3 底部（产品 80 分级提示），不在此重复。
+        let warns: Vec<&str> = self
+            .result
+            .as_ref()
+            .and_then(|r| r.as_ref().ok())
+            .map(|o| {
+                o.warnings
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|w| !w.starts_with("目标种类较多"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for w in warns {
+            hint_line(ui, w);
+        }
     }
 
     /// 节 2 起手与调度（A5）：先手 / 后手分段（产品 3.8 先后手切换）+ 起手 /
@@ -619,6 +639,17 @@ impl AnalysisPage {
                 return; // 行集已变，下一帧重画
             }
             i += 1;
+        }
+        // 产品 80 分级提示（两级；文案同引擎 warnings，按当前目标数即时显示，
+        // 无需等计算）：≥9 种 = 一级「明显变慢」，≥13 种 = 二级「数分钟甚至更久」。
+        let n = self.targets.len();
+        if n >= 13 {
+            hint_line(
+                ui,
+                &format!("目标种类较多（{n} 种），计算可能需要数分钟甚至更久"),
+            );
+        } else if n >= 9 {
+            hint_line(ui, &format!("目标种类较多（{n} 种），计算可能明显变慢"));
         }
     }
 
@@ -766,6 +797,25 @@ impl AnalysisPage {
 struct TargetRow {
     clicked_row: bool,
     remove: bool,
+}
+
+/// 灰字提示行（产品 80 分级提示 / 引擎 warnings 共用；label_small DIM，8px 上
+/// 距，18px 行高）。挂 widget_info 供读屏 / kittest 定位（Role::Label 存 value，
+/// T69 同口径）。
+fn hint_line(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(8.0);
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(egui::Vec2::new(w, 18.0), egui::Sense::hover());
+    ui.painter().text(
+        egui::pos2(rect.left(), rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        text,
+        style::label_small(),
+        style::DIM,
+    );
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, text.to_owned())
+    });
 }
 
 impl TargetRow {

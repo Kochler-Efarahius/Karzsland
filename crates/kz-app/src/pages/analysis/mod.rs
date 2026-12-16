@@ -5,12 +5,14 @@
 //!   painter 直画零依赖）；
 //! - 本文件：页面壳 / 计算接入 / M-16 过渡 / 放大（产品 78）。
 //!
-//! T69 计算接入（同步，T70 搬工作线程）：每帧把「面板参数 + 目标 y/c + 卡组」
-//! 折成签名（[`AnalysisPage::compute_sig`]），变化即内存装配
-//! （`to_compute_params` / `to_deck_spec`）→ `kz_core::analysis::compute` →
-//! 十二张图 + KPI 28 条读数刷新（产品 75「点卡即算」、79「带入并重新计算」、
-//! 78 放大改 t* / 切先后手实时重算，同一通道）。错误路径（无目标牌）= 状态行
-//! 灰字提示，不 panic（compute 返回 Result）。
+//! T70 计算接入（后台化）：每帧把「面板参数 + 目标 y/c + 卡组」折成签名
+//! （[`AnalysisPage::compute_sig`]），变化即内存装配（`to_compute_params` /
+//! `to_deck_spec`）→ 提交工作线程（[`compute_worker`]，std mpsc 通道回包）→
+//! 帧首 [`AnalysisPage::poll_compute`] 采纳 → 十二张图 + KPI 28 条读数刷新
+//! （产品 75「点卡即算」、79「带入并重新计算」、78 放大改 t* / 切先后手实时
+//! 重算，同一通道）；计算在途界面照常响应（产品 80「计算不卡界面」），状态行
+//! 右侧「取消」钮 = 任务 id 失配丢弃（[`AnalysisPage::cancel_compute`]）。
+//! 错误路径（无目标牌）= 状态行灰字提示，不 panic（compute 返回 Result）。
 //!
 //! M-16（图表换数据、t* 竖线移动 → 折线和读数过渡到新值，不做逐点描线）：
 //! 数据代数 `gen` 变化 → egui `animate_value_with_time` 驱动 0–1 进度
@@ -22,6 +24,8 @@
 //! T66 要点 5 简化口径），头部行可改 t*（NumField）、切先手 / 后手（seg），
 //! 「−」复原。全直角黑白灰；tokens 只用 style.rs 现有值（图表网格 / 中灰两值
 //! 见 charts.rs 留审说明）。
+
+use std::sync::mpsc::{channel, Receiver, Sender};
 
 use kz_core::{Deck, HandSide, OfficialData};
 use kz_media::CardMedia;
@@ -41,8 +45,42 @@ const GRID_GAP: f32 = 24.0;
 const STATUS_H: f32 = 18.0;
 const STATUS_GAP: f32 = 16.0;
 
-/// 计算结果（同步通道；`Err` = 引擎拒算（如无目标牌），图表落占位文案）。
+/// 计算结果（后台通道；`Err` = 引擎拒算（如无目标牌），图表落占位文案）。
 type ComputeResult = Result<kz_core::analysis::ComputeOutput, kz_core::analysis::AnalysisError>;
+
+/// 工作线程任务：(任务 id, 签名, 引擎参数, 牌组解析)。全 owned 数据（Send），
+/// 计算是纯 CPU 纯函数、零共享——线程间只走通道，无锁。
+type ComputeJob = (
+    u64,
+    u64,
+    kz_core::ComputeParams,
+    kz_core::analysis::DeckSpec,
+);
+
+/// 工作线程回包：(任务 id, 签名, 结果, 耗时 ms)。
+type ComputeMsg = (u64, u64, ComputeResult, f32);
+
+/// 计算工作线程主循环（单线程常驻；页面销毁 = 发送端全 drop → recv 断开 →
+/// 线程自然退出，参照 kz-media worker 池的通道生命周期口径）。recv 后先排干
+/// 积压任务只留最新（latest-wins：连续改参数不积压 CPU），再同步算完发回。
+/// 取消不在工作线程侧实现：纯 CPU 纯函数无法安全硬中断，由界面侧按任务 id
+/// 失配丢弃（[`AnalysisPage::cancel_compute`]），在途线程跑完自然消亡。
+fn compute_worker(rx: Receiver<ComputeJob>, tx: Sender<ComputeMsg>) {
+    while let Ok(job) = rx.recv() {
+        // latest-wins：只算排队里最新的一份。
+        let mut latest = job;
+        while let Ok(later) = rx.try_recv() {
+            latest = later;
+        }
+        let (id, sig, params, spec) = latest;
+        let t0 = std::time::Instant::now();
+        let out = kz_core::analysis::compute(&spec, &params);
+        let ms = t0.elapsed().as_secs_f32() * 1000.0;
+        if tx.send((id, sig, out, ms)).is_err() {
+            break; // 接收端已销毁（页面 drop）。
+        }
+    }
+}
 
 /// 十二张图的输入快照（主口径；M-16 过渡的单位）。字段映射 = 旧库
 /// analysis.js `chartDefs()`（Python compute 输出 → 图，键名见 build_from_output）。
@@ -234,8 +272,20 @@ pub struct AnalysisPage {
     prev_tstar: u32,
     /// 放大中的图下标（None = 两列网格常态；产品 78）。
     pub zoom: Option<usize>,
-    /// 最近一次计算耗时 ms（状态行附注；同步通道口径，T70 搬线程后改回调）。
+    /// 最近一次计算耗时 ms（工作线程回包带上；A9 状态行右侧显示）。
     pub last_ms: f32,
+    // ===== T70：后台计算 + 取消（产品 80）=====
+    /// 计算回包接收端（帧首 [`Self::poll_compute`] 排空）。
+    rx: Option<Receiver<ComputeMsg>>,
+    /// 任务发送端（首次提交懒起工作线程；None = 线程未启动）。
+    tx: Option<Sender<ComputeJob>>,
+    /// 在途任务 (任务 id, 签名)。取消 = 置 None → 回包因 id 失配丢弃。
+    in_flight: Option<(u64, u64)>,
+    /// 任务 id 计数器（每次提交 +1；取消语义的判定锚）。
+    job_seq: u64,
+    /// 已取消的签名：取消后参数未再变则不自动重发（「取消」为最终意志），
+    /// 任一参数再变即失效（新提交会清掉）。
+    cancelled_sig: Option<u64>,
 }
 
 impl Default for AnalysisPage {
@@ -261,6 +311,11 @@ impl Default for AnalysisPage {
             prev_tstar: 0,
             zoom: None,
             last_ms: 0.0,
+            rx: None,
+            tx: None,
+            in_flight: None,
+            job_seq: 0,
+            cancelled_sig: None,
         }
     }
 }
@@ -289,17 +344,27 @@ impl AnalysisPage {
         }
         // 参数播种：选中卡组变化（含首帧）→ 参数缺省 + 目标牌 = 前两码。
         self.ensure_seeded(decks, data);
-        // 计算接入（同步；产品 75「点卡即算」/ 79「带入并重新计算」——签名
-        // diff 统一触发，T70 搬工作线程 + 取消）。
+        // 帧首排空计算回包（后台结果在此上屏；界面帧永不等计算——产品 80）。
+        self.poll_compute(ui.ctx());
+        // 计算接入（产品 75「点卡即算」/ 79「带入并重新计算」——签名 diff
+        // 统一触发，提交工作线程）。
         let deck = decks
             .iter()
             .find(|d| self.selected.as_deref() == Some(d.id.as_str()));
         let m_default = deck.map_or(60, |d| u32::from(d.total_count()) + 1);
-        self.sync_compute(m_default);
+        // routes 随目标数先同步再取签名（滞后一帧会让签名连跳、重复提交）。
+        self.resync_routes();
+        self.submit_compute(m_default);
 
         self.deck_list_panel(ui, decks);
         self.params_panel(ui, deck, media);
         self.charts_panel(ui);
+        // 本帧新提交了后台任务（提交发生在帧中，帧首的 poll_paint 追不到）：
+        // 这里补一次即时重绘，否则渲染循环会当「稳态」睡死、漏掉回包（实测坑，
+        // kittest run() 与 egui 按需重绘同理）。
+        if self.is_computing() {
+            ui.ctx().request_repaint();
+        }
     }
 
     /// 空态（产品 82）：三栏区域整体显示「从卡组库导入」入口。
@@ -372,18 +437,85 @@ impl AnalysisPage {
         h.finish()
     }
 
-    /// 同步重算（签名变化才跑；内存装配 → compute → 图 / KPI 刷新）。
-    /// 最重例 debug 140.8ms 可接受；工作线程 + 取消随 T70（产品 80）。
-    fn sync_compute(&mut self, deck_m_default: u32) {
+    /// 是否有计算在途（A9 状态行「计算中…」+「取消」钮的显示条件；测试直读）。
+    pub fn is_computing(&self) -> bool {
+        self.in_flight.is_some()
+    }
+
+    /// 帧首采纳：排空回包通道，任务 id 与在途一致才落五件套（prev_tstar /
+    /// prev / gen+1 / cur / result，M-16 通道零改动）；id 失配（已取消 / 已被
+    /// 更新提交顶替）= 静默丢弃。在途期间请求即时重绘让结果一就绪即上屏。
+    fn poll_compute(&mut self, ctx: &egui::Context) {
+        let mut inbox = Vec::new();
+        if let Some(rx) = &self.rx {
+            while let Ok(msg) = rx.try_recv() {
+                inbox.push(msg);
+            }
+        }
+        for (id, sig, out, ms) in inbox {
+            if self.in_flight.is_some_and(|(fid, _)| fid == id) {
+                self.in_flight = None;
+                self.adopt(sig, out, ms);
+            }
+        }
+        if self.in_flight.is_some() {
+            // 计算在途：请求即时重绘让结果一就绪即上屏（egui 静止零重绘的例外
+            // 窗口；kittest run() 只认 delay=0 的即时重绘，用 after 会提前“稳态”
+            // 漏采结果——实测坑）。计算完成即停，稳态零重绘语义不变。
+            ctx.request_repaint();
+        }
+    }
+
+    /// 提交重算（签名变化才跑；内存装配 → 工作线程，T69 的同步单点改此处）。
+    /// 已算 / 在途同签名 / 取消后未改参数 → 不重发。线程懒起一次、通道不可用
+    /// 时退化为同步算（保持旧语义，不 panic）。
+    fn submit_compute(&mut self, deck_m_default: u32) {
         let sig = self.compute_sig(deck_m_default);
-        if self.result_sig == sig {
+        if self.result_sig == sig
+            || self.in_flight.is_some_and(|(_, s)| s == sig)
+            || self.cancelled_sig == Some(sig)
+        {
             return;
         }
-        let t0 = std::time::Instant::now();
-        let params = self.to_compute_params(deck_m_default);
-        let spec = self.to_deck_spec(deck_m_default);
-        let out = kz_core::analysis::compute(&spec, &params);
-        self.last_ms = t0.elapsed().as_secs_f32() * 1000.0;
+        self.job_seq += 1;
+        let id = self.job_seq;
+        if self.tx.is_none() {
+            // 懒起唯一工作线程（计算纯函数零共享；页面销毁时通道断开线程自退）。
+            let (tx_job, rx_job) = channel();
+            let (tx_res, rx_res) = channel();
+            if let Ok(_handle) = std::thread::Builder::new()
+                .name("analysis-compute".into())
+                .spawn(move || compute_worker(rx_job, tx_res))
+            {
+                self.tx = Some(tx_job);
+                self.rx = Some(rx_res);
+            }
+            // 线程起不来（极端环境）：tx/rx 不落地 → 走下方同步退化路径。
+        }
+        let mut sent = false;
+        if let Some(tx) = self.tx.as_ref() {
+            let params = self.to_compute_params(deck_m_default);
+            let spec = self.to_deck_spec(deck_m_default);
+            sent = tx.send((id, sig, params, spec)).is_ok();
+        }
+        if sent {
+            self.in_flight = Some((id, sig));
+            self.cancelled_sig = None;
+        } else {
+            // 同步退化（T69 语义）：同帧装配 → compute → 采纳。
+            let params = self.to_compute_params(deck_m_default);
+            let spec = self.to_deck_spec(deck_m_default);
+            let t0 = std::time::Instant::now();
+            let out = kz_core::analysis::compute(&spec, &params);
+            let ms = t0.elapsed().as_secs_f32() * 1000.0;
+            self.adopt(sig, out, ms);
+        }
+    }
+
+    /// 采纳回包（M-16 五件套 + 耗时；T69 `sync_compute` 的落账段原样搬来）。
+    fn adopt(&mut self, sig: u64, out: ComputeResult, ms: f32) {
+        self.last_ms = ms;
+        self.result_sig = sig;
         // M-16：现显示数据降为过渡起点；t* 记旧值（竖线滑移起点）。
         self.prev_tstar = self.cur.tstar;
         self.prev = Some(Box::new(std::mem::take(&mut self.cur)));
@@ -393,7 +525,16 @@ impl AnalysisPage {
             Err(_) => ChartInputs::default(),
         };
         self.result = Some(out);
-        self.result_sig = sig;
+    }
+
+    /// 取消在途计算（产品 80「点取消能中断」）。口径 = **任务 id 失配丢弃**：
+    /// kz-core compute 是纯 CPU 纯函数，OS 线程无法安全硬杀；取消只清在途标记
+    /// ——状态立即回空闲可改参数重发，在途线程跑完自然消亡，回包因 id 失配
+    /// 不采纳。引擎级硬中断需改 kz-core 签名（17/17 金样红线），差距留审。
+    fn cancel_compute(&mut self) {
+        if let Some((_, sig)) = self.in_flight.take() {
+            self.cancelled_sig = Some(sig);
+        }
     }
 
     /// M-16 显示帧：十二张图输入（prev→cur 插值）+ t* 显示值（旧→新滑移）。
@@ -514,14 +655,66 @@ impl AnalysisPage {
 
     /// A9 状态行（`.aw-st`）：「已计算 · 先手 S{t*} = …% · 跨度 … 回合」；
     /// 错误 = 灰字提示（compute 的 Result 错误面）。读数取 M-16 显示帧。
-    fn status_line(&self, ui: &mut egui::Ui, disp: &ChartInputs, t_disp: f32) {
-        let (rect, _) = ui.allocate_exact_size(
+    /// T70（产品 80）：计算在途 = 左「计算中…」+ 右「取消」钮（id 失配丢弃
+    /// 口径，见 [`AnalysisPage::cancel_compute`]）；空闲 = 右侧耗时
+    /// 「{ms} ms」（T69 记的 last_ms 上 UI）。
+    fn status_line(&mut self, ui: &mut egui::Ui, disp: &ChartInputs, t_disp: f32) {
+        let (rect, resp) = ui.allocate_exact_size(
             egui::Vec2::new(ui.available_width(), STATUS_H),
             egui::Sense::hover(),
         );
         let p = ui.painter();
         let cy = rect.center().y;
         let mut x = rect.left();
+        let mut info = String::from("状态行");
+        if self.is_computing() {
+            // 计算中：左「计算中…」，右「取消」钮（点击回空闲，结果丢弃）。
+            info.push_str(" 计算中…");
+            let g = p.layout_no_wrap("计算中…".to_owned(), style::label_strong(), style::INK);
+            p.galley(egui::pos2(x, cy - g.size().y * 0.5), g, style::INK);
+            const CANCEL_W: f32 = 56.0;
+            const CANCEL_H: f32 = 20.0;
+            let brect = egui::Rect::from_min_max(
+                egui::pos2(rect.right() - CANCEL_W, cy - CANCEL_H * 0.5),
+                egui::pos2(rect.right(), cy + CANCEL_H * 0.5),
+            );
+            let btn = ui.interact(brect, ui.scope_id().with("an_cancel"), egui::Sense::click());
+            p.rect_stroke(
+                brect,
+                0.0,
+                egui::Stroke::new(
+                    1.0,
+                    if btn.hovered() {
+                        style::INK
+                    } else {
+                        style::LINE
+                    },
+                ),
+                egui::StrokeKind::Inside,
+            );
+            p.text(
+                brect.center(),
+                egui::Align2::CENTER_CENTER,
+                "取消",
+                style::label_strong(),
+                if btn.hovered() {
+                    style::INK
+                } else {
+                    style::MUTED
+                },
+            );
+            btn.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, "取消计算")
+            });
+            if btn.clicked() {
+                self.cancel_compute();
+                info.push_str(" 已取消");
+            }
+            resp.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, info.clone())
+            });
+            return;
+        }
         match self.result.as_ref() {
             Some(Ok(out)) => {
                 let side = match out.params.primary {
@@ -540,23 +733,43 @@ impl AnalysisPage {
                     (format!(" · 跨度 {ev} 回合"), style::label(), style::DIM),
                 ];
                 for (text, font, color) in segs {
-                    let g = p.layout_no_wrap(text, font, color);
+                    let g = p.layout_no_wrap(text.clone(), font, color);
                     let w = g.size().x;
                     p.galley(egui::pos2(x, cy - g.size().y * 0.5), g, color);
                     x += w;
+                    info.push(' ');
+                    info.push_str(&text);
                 }
             }
             Some(Err(e)) => {
+                let msg = e.to_string();
                 p.text(
                     egui::pos2(x, cy),
                     egui::Align2::LEFT_CENTER,
-                    e.to_string(),
+                    &msg,
                     style::label(),
                     style::DIM,
                 );
+                info.push(' ');
+                info.push_str(&msg);
             }
             None => {}
         }
+        // 耗时（产品 80「计算不卡界面」的体感锚：T69 记的 last_ms 上 UI）。
+        if self.last_ms > 0.0 {
+            let ms = format!(" · {:.1} ms", self.last_ms);
+            let g = p.layout_no_wrap(ms.clone(), style::label(), style::DIM);
+            p.galley(
+                egui::pos2(rect.right() - g.size().x, cy - g.size().y * 0.5),
+                g,
+                style::DIM,
+            );
+            info.push_str(" 耗时");
+            info.push_str(&ms);
+        }
+        resp.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, info.clone())
+        });
     }
 
     /// 右栏（A9–A11）：状态行 + 十二张两列网格；放大态 = 单图铺满面板。

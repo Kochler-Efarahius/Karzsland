@@ -24,11 +24,14 @@ fn opts() -> SnapshotOptions {
 }
 
 /// 分析页 harness：1440×794 标准、无库、卡组缓存注入；落点直切数据分析页。
+/// max_steps 放宽（默认 4）：T70 起计算走后台线程，`h.run()` 的 settle 循环
+/// 要等「回包采纳 + M-16 过渡」完成，帧数随在途时长增长（重输入数百帧）。
 fn analysis_harness(decks: Vec<kz_core::Deck>) -> Harness<'static, HeldApp> {
     let holder: HeldApp = Default::default();
     let setup_holder = holder.clone();
     let h = Harness::builder()
         .with_size(egui::vec2(1440.0, 794.0))
+        .with_max_steps(1024)
         .with_context_setup(move |ctx| {
             let mut app = build_app_ctx(
                 ctx,
@@ -122,6 +125,9 @@ fn analysis_skeleton() {
             "五节默认全开（样机形态）"
         );
     });
+    // 耗时读数钉定值（真实耗时随机器漂移，快照像素要稳——T70）。
+    with_app_mut(&h, |a| a.analysis.last_ms = 12.5);
+    h.step();
     h.snapshot_options("analysis_skeleton", &opts());
 }
 
@@ -211,6 +217,9 @@ fn analysis_params_panel() {
         assert!(!p.routes_enabled);
         assert_eq!(a.analysis.routes_n, 1);
     });
+    // 耗时读数钉定值（真实耗时随机器漂移，快照像素要稳——T70）。
+    with_app_mut(&h, |a| a.analysis.last_ms = 12.5);
+    h.step();
     h.snapshot_options("analysis_params", &opts());
 }
 
@@ -419,6 +428,9 @@ fn analysis_charts_grid_snapshot() {
         12,
         "十二张各一个放大钮"
     );
+    // 耗时读数钉定值（真实耗时随机器漂移，快照像素要稳——T70）。
+    with_app_mut(&h, |a| a.analysis.last_ms = 12.5);
+    h.step();
     h.snapshot_options("analysis_charts", &opts());
 }
 
@@ -442,6 +454,9 @@ fn analysis_charts_tstar_moves() {
         assert_eq!(out.params.tstar, 6, "compute 回显 t* = 6");
         assert_eq!(a.analysis.cur.tstar, 6);
     });
+    // 耗时读数钉定值（真实耗时随机器漂移，快照像素要稳——T70）。
+    with_app_mut(&h, |a| a.analysis.last_ms = 12.5);
+    h.step();
     h.snapshot_options("analysis_charts_t6", &opts());
 }
 
@@ -534,4 +549,179 @@ fn analysis_kpi_values_filled() {
         .value()
         .unwrap_or_default();
     assert!(label.contains('%'), "S_t* 应为百分数：{label}");
+}
+
+// ===== T70 · 后台计算与取消（产品 80）=====
+
+/// 直推目标行（绕过播种：PanelTarget 全字段构造，card_id None = 灰底缩略格）。
+/// `y` 统一张数、c=1；n 与 y 一起决定引擎计算量（探针标定：debug n=12 时
+/// y=1 ≈ 0.3s、y=3 ≈ 3s——在途窗口稳定可断言）。
+fn push_targets(h: &Harness<'static, HeldApp>, n: usize, y: u32) {
+    with_app_mut(h, |a| {
+        a.analysis.targets = (0..n)
+            .map(|i| kz_app::pages::analysis::PanelTarget {
+                code: format!("t{i}"),
+                card_id: None,
+                name: format!("重目标 {}", i + 1),
+                type_name: "步兵".into(),
+                image_rel: String::new(),
+                y,
+                c: 1,
+            })
+            .collect();
+        a.analysis.active_target = Some(0);
+    });
+}
+
+/// 产品 80「计算不卡界面」验收：12 种目标重输入（debug ≈3s）发起计算，
+/// **计算在途时**右栏滚轮仍生效（charts_scroll 位移），状态行显「计算中…」
+/// +「取消」钮。后台化前该帧会被 compute 同步卡死（最重例 debug 140ms+
+/// 十二种目标秒级），滚动无从谈起。
+#[test]
+fn analysis_compute_async_ui_stays_responsive() {
+    let mut h = analysis_harness(deck_charts_sample());
+    h.run(); // 首算（轻输入）落定：回包已采纳、M-16 已完成
+    with_app(&h, |a| {
+        assert!(!a.analysis.is_computing(), "稳态应空闲");
+        assert!(a.analysis.cur.ok, "首算应有图");
+    });
+    push_targets(&h, 12, 3);
+    h.step(); // 该帧提交后台任务（界面帧不等计算）
+    with_app(&h, |a| {
+        assert!(
+            a.analysis.is_computing(),
+            "签名变化后应转「计算中」（后台在途）"
+        );
+    });
+    // 在途窗口内滚右栏图表：滚轮事件 → 自绘 scroll_region 偏移位移。
+    let before = with_app(&h, |a| a.analysis.charts_scroll);
+    h.hover_at(egui::pos2(1100.0, 400.0));
+    h.input_mut().events.push(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -120.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: Default::default(),
+    });
+    h.step();
+    let (scrolled, still) = with_app(&h, |a| {
+        (a.analysis.charts_scroll, a.analysis.is_computing())
+    });
+    assert!(still, "重输入计算仍在途（断言窗口未提前结束）");
+    assert!(
+        scrolled > before,
+        "计算在途时滚轮仍生效：charts_scroll {before} → {scrolled}"
+    );
+    // 计算中态锚定：状态行「计算中…」+「取消」钮（新视觉小快照，#105④）。
+    h.snapshot_options("analysis_computing", &opts());
+    h.remove_cursor();
+}
+
+/// 产品 80「点取消能中断」：取消 = 任务 id 失配丢弃口径——立即回空闲、
+/// 在途结果永不采纳（12 目标 y=1 跑完后旧图保持不变）；随后改参数重发，
+/// 新结果正常采纳。
+#[test]
+fn analysis_cancel_discards_inflight() {
+    let mut h = analysis_harness(deck_charts_sample());
+    h.run();
+    push_targets(&h, 12, 1); // 重输入（debug ≈0.3s，取消窗口稳定）
+    h.step();
+    with_app(&h, |a| {
+        assert!(a.analysis.is_computing(), "前置：已转计算中")
+    });
+    h.get_by_label("取消计算").click();
+    h.run(); // 点击事件下一帧生效
+    with_app(&h, |a| {
+        assert!(!a.analysis.is_computing(), "取消应立即回空闲");
+    });
+    // 重输入跑完（0.3s 内）：id 已失配 → 结果必须被丢弃，画面保持首算旧图
+    // （Z_D=25 双目标序列；若误采纳会变成 12 目标长序列）。
+    for _ in 0..100 {
+        h.step();
+    }
+    with_app(&h, |a| {
+        assert!(!a.analysis.is_computing());
+        assert_eq!(
+            a.analysis.cur.s.len(),
+            25,
+            "取消后的在途结果不得上屏（id 失配丢弃）"
+        );
+    });
+    // 状态回空闲可改参数重发：恢复轻目标 + 改 t* → 重算并采纳。
+    push_targets(&h, 2, 6);
+    with_app_mut(&h, |a| a.analysis.params.tstar = 6);
+    h.run();
+    with_app(&h, |a| {
+        assert!(!a.analysis.is_computing());
+        assert_eq!(a.analysis.cur.tstar, 6, "取消后重发应采纳新结果");
+        assert!(a.analysis.cur.ok);
+    });
+}
+
+/// 产品 80 分级提示（两级；文案同引擎 warnings，按当前目标数即时显示）：
+/// ≥9 种 = 「明显变慢」，≥13 种 = 「数分钟甚至更久」，8 种 = 无提示。
+#[test]
+fn analysis_tiered_hints_two_levels() {
+    let mut h = analysis_harness(deck_charts_sample());
+    h.run();
+    push_targets(&h, 8, 1);
+    h.run();
+    assert!(
+        h.query_by_label_contains("计算可能").is_none(),
+        "8 种不应出提示"
+    );
+    push_targets(&h, 9, 1);
+    h.run();
+    assert!(
+        h.query_by_label_contains("计算可能明显变慢").is_some(),
+        "9 种应出一级提示"
+    );
+    assert!(
+        h.query_by_label_contains("数分钟甚至更久").is_none(),
+        "9 种不应出二级提示"
+    );
+    push_targets(&h, 13, 1);
+    h.run();
+    assert!(
+        h.query_by_label_contains("计算可能需要数分钟甚至更久")
+            .is_some(),
+        "13 种应出二级提示"
+    );
+}
+
+/// 耗时上 UI（T70：T69 记的 last_ms 接 A9 状态行右侧）：轻输入算完后状态行
+/// 节点带「耗时 x.x ms」读数。
+#[test]
+fn analysis_elapsed_ms_on_status_line() {
+    let mut h = analysis_harness(deck_charts_sample());
+    h.run();
+    with_app(&h, |a| {
+        assert!(a.analysis.last_ms > 0.0, "后台回包应带耗时");
+    });
+    let label = h
+        .get_by_label_contains("耗时")
+        .accesskit_node()
+        .value()
+        .unwrap_or_default();
+    assert!(label.contains("ms"), "状态行应显耗时：{label}");
+}
+
+/// 引擎 warnings 上 UI（节 1 底部灰字，T68 交接 #3）：c 超出 y 被钳制 →
+/// 对应警告原文可见。
+#[test]
+fn analysis_warnings_shown_in_section_inputs() {
+    let mut h = analysis_harness(deck_charts_sample());
+    h.run();
+    with_app_mut(&h, |a| {
+        for t in &mut a.analysis.targets {
+            t.c = 9; // y=6 < c=9 → 引擎按 [1,y] 钳制并写警告
+        }
+    });
+    h.run();
+    // 两个目标各钳一次 → 两行警告（原文逐条可见）。
+    assert_eq!(
+        h.query_all_by_label_contains("已按公式上限截断").count(),
+        2,
+        "c 钳制警告应出现在节 1 底部（每目标一行）"
+    );
 }
