@@ -50,6 +50,10 @@ pub enum RightAction {
     AskDeletePreset(String),
     /// 打开「保存当前模板」命名浮层。
     SavePresetOpen,
+    /// 导出 PNG（T79）：app.rs rfd 保存 → 等最新帧 → 1000×1404 落盘。
+    ExportPng,
+    /// 打包 DIY zip（T79）：app.rs rfd 保存 → store 整包导出落盘。
+    ExportZip,
 }
 
 /// 右栏帧级上下文（页面借出：纹理缓存 / DIY 文件根 / 占位图 / 版本号表）。
@@ -213,21 +217,19 @@ fn card_side(
             action = RightAction::Save;
         }
         ui.add_space(8.0);
-        let png = secondary_btn(ui, "导出 PNG（1000×1404）", false);
-        let png_clicked = png.clicked();
-        png.on_hover_text("T79 接入文件对话框");
-        if png_clicked {
-            // 禁用态不响应（enabled=false 时 widget_info 已标不可用）。
+        // 导出 PNG（T79）：最新帧就绪后 1000×1404 落盘（等帧链在 mod.rs）。
+        if secondary_btn(ui, "导出 PNG（1000×1404）", true).clicked() {
+            action = RightAction::ExportPng;
         }
         ui.add_space(8.0);
         if secondary_btn(ui, "预览", true).clicked() {
             action = RightAction::Preview;
         }
         ui.add_space(8.0);
-        let zip = secondary_btn(ui, "打包 DIY zip", false);
-        let zip_clicked = zip.clicked();
-        zip.on_hover_text("T79 接入");
-        if zip_clicked {}
+        // 打包 DIY zip（T79）：rfd 保存 → store 整包导出（app.rs）。
+        if secondary_btn(ui, "打包 DIY zip", true).clicked() {
+            action = RightAction::ExportZip;
+        }
     });
     ui.add_space(24.0);
 
@@ -530,9 +532,9 @@ fn preset_side(ui: &mut egui::Ui, st: &mut DiyEditorState, mut rctx: RightCtx<'_
         ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
         let w = (ui.available_width() - 8.0) / 2.0;
         let imp = secondary_fixed(ui, w, "导入预设");
-        imp.on_hover_text("随 T79 zip");
+        imp.on_hover_text("预设随 DIY 压缩包导入（左栏顶部）");
         let exp = secondary_fixed(ui, w, "导出预设");
-        exp.on_hover_text("随 T79 zip");
+        exp.on_hover_text("预设随 DIY 压缩包导出（左栏顶部）");
     });
     ui.add_space(16.0);
 

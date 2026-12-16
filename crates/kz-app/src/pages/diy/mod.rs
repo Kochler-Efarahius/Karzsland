@@ -27,11 +27,12 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use egui::{vec2, Align2, Pos2, Rect, Sense, Stroke, Vec2};
+use egui::{vec2, Align2, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use image::RgbaImage;
 use kz_core::diy::{DiyPresetKind, DiyTemplatePreset};
 use kz_core::Rng;
 use kz_media::CardMedia;
+use kz_store::diy::DiyImportReport;
 
 use crate::style;
 use crate::widgets::{browse, confirm::ConfirmDialog, modal, overlay::Overlay, pixel, toast::Kind};
@@ -75,6 +76,12 @@ pub struct DiyPage {
     pub requested_art_pick: bool,
     /// 预设输入图上传上报（Preset 模式左栏；app.rs rfd → set_preset_img）。
     pub requested_preset_pick: Option<PresetSlot>,
+    /// 导出 PNG 上报（T79 右栏钮；app.rs rfd 保存对话框 → [`Self::begin_png_export`]）。
+    pub requested_png_export: bool,
+    /// 打包 DIY zip 上报（T79 右栏钮 / 左栏导出钮同函数；app.rs rfd → store 导出）。
+    pub requested_zip_export: bool,
+    /// 导入 DIY 压缩包上报（T79 左栏钮；app.rs rfd 选文件 → 后台线程整包导入）。
+    pub requested_zip_import: bool,
     /// 卡已持久化（保存过 / 载入过）——「重新发号」只对未入库的卡放行（换码会
     /// 孤立版本历史，偏差留审）。
     pub persisted: bool,
@@ -96,6 +103,10 @@ pub struct DiyPage {
     name_modal: modal::Modal,
     name_buf: String,
     name_kind: DiyPresetKind,
+    /// PNG 导出挂起目标（T79；begin_png_export 置位 → 最新帧渲染完编码落盘）。
+    png_export_path: Option<PathBuf>,
+    /// DIY zip 导入结果浮层（T79；三段 = 摘要 / 改号映射 / 跳过与原因）。
+    pub zip_report: DiyImportReportPage,
     /// DIY 库缩略纹理缓存（码 → 纹理；占位图不缓存）。
     thumb_tex: BTreeMap<String, egui::TextureHandle>,
     /// 预设图预览纹理缓存（id → 纹理）。
@@ -134,6 +145,9 @@ impl DiyPage {
             notice: None,
             requested_art_pick: false,
             requested_preset_pick: None,
+            requested_png_export: false,
+            requested_zip_export: false,
+            requested_zip_import: false,
             persisted: false,
             renderer: render_job::Renderer::spawn(
                 ctx_clone,
@@ -153,6 +167,8 @@ impl DiyPage {
             name_modal: modal::Modal::new(),
             name_buf: String::new(),
             name_kind: DiyPresetKind::Bar,
+            png_export_path: None,
+            zip_report: DiyImportReportPage::default(),
             thumb_tex: BTreeMap::new(),
             preset_tex: BTreeMap::new(),
             versions_of: BTreeMap::new(),
@@ -192,6 +208,32 @@ impl DiyPage {
     /// 画布纹理句柄（快照 / 探针用）。
     pub fn texture_handle(&self) -> Option<&egui::TextureHandle> {
         self.texture.as_ref()
+    }
+
+    /// PNG 导出挂起目标（T79 测试探针：落盘是否在途）。
+    pub fn png_export_pending(&self) -> bool {
+        self.png_export_path.is_some()
+    }
+
+    /// 最近一次 zip 导入报告（T79 测试 / app.rs 摘要用）。
+    pub fn last_zip_report(&self) -> Option<&DiyImportReport> {
+        self.zip_report.report()
+    }
+
+    /// 开启 PNG 导出（app.rs rfd 保存后调用）：挂起目标路径，等最新帧渲染完
+    /// 编码落盘；在途重复调用忽略（幂等）。
+    pub fn begin_png_export(&mut self, path: PathBuf) {
+        if self.png_export_path.is_some() {
+            return;
+        }
+        self.png_export_path = Some(path);
+    }
+
+    /// 导入完成后刷新 DIY 库 / 预设缓存（app.rs 调用；卡牌库索引刷新钩子
+    /// T80 接——App.diy 缓存在 app.rs 侧重建）。
+    pub fn refresh_library(&mut self, store: &kz_store::Store) {
+        self.refresh_cards(store);
+        self.refresh_presets(store);
     }
 
     /// 预览浮层可见（含关闭动画期）。
@@ -279,6 +321,29 @@ impl DiyPage {
             }
         }
 
+        // PNG 导出挂起（T79）：等最新帧渲染完 → 1000×1404 RGBA 编码 PNG 落盘
+        //（旧版 exportPng 口径；渲染失败 toast 报错不落盘）。
+        if self.png_export_path.is_some() && !self.st.render_pending() {
+            let path = self.png_export_path.take().expect("刚判过 Some");
+            match (&self.last_rgba, self.last_size) {
+                (Some(rgba), (w, h)) if w == state::CANVAS_W && h == state::CANVAS_H => {
+                    match kz_media::encode_png_rgba(rgba.as_raw(), w, h) {
+                        Some(png) => match std::fs::write(&path, &png) {
+                            Ok(()) => {
+                                self.notice =
+                                    Some((Kind::Success, format!("已导出 PNG {}", path.display())))
+                            }
+                            Err(e) => {
+                                self.notice = Some((Kind::Error, format!("PNG 写入失败：{e}")))
+                            }
+                        },
+                        None => self.notice = Some((Kind::Error, "PNG 编码失败".to_owned())),
+                    }
+                }
+                _ => self.notice = Some((Kind::Error, "渲染失败，未导出 PNG".to_owned())),
+            }
+        }
+
         // ── 三栏布局（344 | 自适应 | 344；A.css tool.diy 列宽）──
         let col_w = 344.0;
         let left = Rect::from_min_max(
@@ -324,6 +389,8 @@ impl DiyPage {
             left::LeftAction::None => {}
             left::LeftAction::PickArt => self.requested_art_pick = true,
             left::LeftAction::PickPresetImg(slot) => self.requested_preset_pick = Some(slot),
+            left::LeftAction::ZipImport => self.requested_zip_import = true,
+            left::LeftAction::ZipExport => self.requested_zip_export = true,
         }
 
         // 中栏（bar + 画布 + foot）。
@@ -360,6 +427,9 @@ impl DiyPage {
 
         // 预设命名浮层（T78：保存当前模板 → 类型 + 名称）。
         self.show_name_modal(ui, store.as_deref_mut());
+
+        // DIY zip 导入结果浮层（T79；导入线程回传后由 app.rs open）。
+        self.zip_report.show(ui);
 
         // 二次确认浮层（回滚 / 删卡 / 删预设）。
         if self.confirm.active() && self.confirm.show(ui) {
@@ -439,6 +509,8 @@ impl DiyPage {
                 self.name_kind = DiyPresetKind::Bar;
                 self.name_modal.open(ctx.time());
             }
+            right::RightAction::ExportPng => self.requested_png_export = true,
+            right::RightAction::ExportZip => self.requested_zip_export = true,
         }
     }
 
@@ -1223,6 +1295,228 @@ impl DiyPage {
             }
         } else if cancelled {
             self.name_modal.close(ui.ctx().time());
+        }
+    }
+}
+
+// 结果浮层几何（pack_io.rs M6 三段样式同款值；面板略宽容纳 16 位码对）。
+const REPORT_PANEL_W: f32 = 460.0;
+const REPORT_PAD: f32 = 20.0;
+const REPORT_HEAD_H: f32 = 48.0;
+const REPORT_FOOT_H: f32 = 56.0;
+const REPORT_ROW_H: f32 = 26.0;
+
+// ===== DIY zip 导入结果浮层（T79） =====
+
+/// 导入结果浮层（M6 [`crate::pages::pack_io::PackReportPage`] 三段样式同款：
+/// 摘要行 / 改号映射 / 跳过与原因；modal.rs 外壳）。仅展示，无 IO。
+pub struct DiyImportReportPage {
+    modal: modal::Modal,
+    report: Option<DiyImportReport>,
+}
+
+impl Default for DiyImportReportPage {
+    fn default() -> Self {
+        Self {
+            modal: modal::Modal::new(),
+            report: None,
+        }
+    }
+}
+
+impl DiyImportReportPage {
+    pub fn open(&mut self, now: f64, report: DiyImportReport) {
+        self.modal.open(now);
+        self.report = Some(report);
+    }
+
+    pub fn active(&self) -> bool {
+        self.modal.active()
+    }
+
+    pub fn close(&mut self, now: f64) {
+        self.modal.close(now);
+    }
+
+    pub fn report(&self) -> Option<&DiyImportReport> {
+        self.report.as_ref()
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui) {
+        let Some(report) = self.report.as_ref() else {
+            return;
+        };
+        let Some((t, done)) = self.modal.progress(ui.ctx()) else {
+            return;
+        };
+        if done {
+            self.modal.finish();
+            return;
+        }
+        let live = self.modal.live();
+        if self.modal.mask_clicked(ui, t) {
+            return;
+        }
+        let ppp = ui.ctx().pixels_per_point();
+        // 改号行 = 仅真的改了号的（mapping 里旧≠新）；跳过行含预设失败。
+        let remapped: Vec<(&String, &String)> = report
+            .mapping
+            .iter()
+            .filter(|(old, new)| old != new)
+            .collect();
+        let seg = |n: usize| if n > 0 { n + 1 } else { 0 };
+        let body_rows = (seg(remapped.len()) + seg(report.skipped.len())).clamp(1, 8) as f32;
+        let panel_h =
+            REPORT_HEAD_H + REPORT_ROW_H * (1.0 + body_rows) + REPORT_FOOT_H + REPORT_PAD * 2.0;
+
+        let mut close = false;
+        modal::panel(
+            ui,
+            "diy_zip_report_panel",
+            Vec2::new(REPORT_PANEL_W, panel_h),
+            t,
+            |ui, panel, p| {
+                let head_cy = panel.top() + REPORT_PAD + REPORT_HEAD_H * 0.5;
+                p.text(
+                    Pos2::new(panel.center().x, head_cy),
+                    Align2::CENTER_CENTER,
+                    "导入 DIY 压缩包",
+                    style::overlay_title_font(),
+                    style::INK,
+                );
+                let x = ui.interact(
+                    pixel::snap_rect(
+                        Rect::from_center_size(
+                            Pos2::new(panel.right() - REPORT_PAD - 12.0, head_cy),
+                            Vec2::splat(28.0),
+                        ),
+                        ppp,
+                    ),
+                    egui::Id::unique("diy_zip_report_close"),
+                    Sense::click(),
+                );
+                x.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::accesskit::Role::Button, live, "关闭导入结果")
+                });
+                p.text(
+                    x.rect.center(),
+                    Align2::CENTER_CENTER,
+                    "×",
+                    FontId::proportional(16.0),
+                    style::DIM,
+                );
+                if live && x.clicked() {
+                    close = true;
+                }
+
+                // 摘要行。
+                let summary_top = panel.top() + REPORT_PAD + REPORT_HEAD_H;
+                p.text(
+                    Pos2::new(panel.left() + REPORT_PAD, summary_top + REPORT_ROW_H * 0.5),
+                    Align2::LEFT_CENTER,
+                    format!(
+                        "导入 {} 张 · 预设 {} 条（失败 {}） · 跳过 {}",
+                        report.imported,
+                        report.templates_imported,
+                        report.template_failures,
+                        report.skipped.len()
+                    ),
+                    FontId::proportional(12.0),
+                    style::INK,
+                );
+
+                // 分段列表（滚动区）。
+                let list_top = summary_top + REPORT_ROW_H;
+                let list_h = REPORT_ROW_H * body_rows;
+                let mut list_ui =
+                    ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(
+                        Pos2::new(panel.left() + REPORT_PAD, list_top),
+                        Vec2::new(panel.width() - REPORT_PAD * 2.0, list_h),
+                    )));
+                egui::ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .max_height(list_h)
+                    .show(&mut list_ui, |ui| {
+                        let head = |ui: &mut egui::Ui, text: &str| {
+                            ui.add_sized(
+                                [ui.available_width(), REPORT_ROW_H],
+                                egui::Label::new(
+                                    egui::RichText::new(text)
+                                        .font(FontId::proportional(12.0))
+                                        .strong()
+                                        .color(style::INK),
+                                ),
+                            );
+                        };
+                        let row = |ui: &mut egui::Ui, left: &str, right: &str| {
+                            ui.horizontal(|ui| {
+                                ui.set_min_height(REPORT_ROW_H);
+                                ui.label(
+                                    egui::RichText::new(left)
+                                        .font(FontId::proportional(12.0))
+                                        .color(style::INK),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            egui::RichText::new(right)
+                                                .font(FontId::proportional(11.0))
+                                                .color(style::DIM),
+                                        );
+                                    },
+                                );
+                            });
+                        };
+                        if !remapped.is_empty() {
+                            head(ui, "改号映射");
+                            for (old, new) in &remapped {
+                                row(ui, old, &format!("→ {new}"));
+                            }
+                        }
+                        if !report.skipped.is_empty() {
+                            head(ui, "跳过与原因");
+                            for s in &report.skipped {
+                                row(
+                                    ui,
+                                    if s.code.is_empty() {
+                                        "（无码条目）"
+                                    } else {
+                                        &s.code
+                                    },
+                                    &s.reason,
+                                );
+                            }
+                        }
+                    });
+
+                // 底部：关闭。
+                let foot_cy = panel.bottom() - REPORT_PAD - REPORT_FOOT_H * 0.5;
+                let ok_rect = pixel::snap_rect(
+                    Rect::from_center_size(
+                        Pos2::new(panel.right() - REPORT_PAD - 44.0, foot_cy),
+                        Vec2::new(88.0, 30.0),
+                    ),
+                    ppp,
+                );
+                let ok = ui.put(
+                    ok_rect,
+                    egui::Button::new(
+                        egui::RichText::new("关闭")
+                            .font(FontId::proportional(12.0))
+                            .color(style::ON_INK),
+                    )
+                    .fill(style::INK)
+                    .corner_radius(0.0),
+                );
+                if live && ok.clicked() {
+                    close = true;
+                }
+            },
+        );
+
+        if close {
+            self.modal.close(ui.ctx().time());
         }
     }
 }

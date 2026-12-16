@@ -10,7 +10,8 @@
 //! - 发号 = kz-core [`kz_core::diy::next_code`] 纯函数 + diy_cards.id ∪
 //!   diy_codes.code 双表判重（含软删行——码永不复用）。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{Cursor, Read as _, Write as _};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -18,7 +19,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{params, OptionalExtension, Row};
 use serde::de::DeserializeOwned;
 
-use kz_core::diy::{parse_rgb, DiyCard, DiyCardFull, DiyLayout, DiySideImage, DiyTemplatePreset};
+use kz_core::diy::{
+    parse_rgb, DiyCard, DiyCardFull, DiyLayout, DiyPresetKind, DiySideImage, DiyTemplatePreset,
+};
 use kz_core::Rng;
 
 use crate::db::{now_iso, Error, Result, Store};
@@ -156,6 +159,8 @@ impl Store {
     }
 
     /// 写库核心（save / revert 共用；调用方先定码与版本号）。
+    /// T79 起事务体抽出为 [`card_write_in_conn`]——zip 整包导入在单个
+    /// `write_tx` 里逐卡复用同一份 SQL，两处各写一遍必然漂移。
     fn diy_card_write(
         &mut self,
         card: &DiyCardFull,
@@ -163,187 +168,7 @@ impl Store {
         existed: bool,
         now: &str,
     ) -> Result<()> {
-        let to_json = |v: &Vec<String>| -> Result<String> {
-            serde_json::to_string(v).map_err(|e| Error::BadData(e.to_string()))
-        };
-        let keywords_json = to_json(&card.keywords)?;
-        let triggers_json = to_json(&card.triggers)?;
-        let effects_json = to_json(&card.effects)?;
-        let targets_json = to_json(&card.targets)?;
-        let bar_rgb = format!(
-            "{},{},{}",
-            card.layout.bar_rgb[0], card.layout.bar_rgb[1], card.layout.bar_rgb[2]
-        );
-        let fields_json = serde_json::to_string(card).map_err(|e| Error::BadData(e.to_string()))?;
-        let code = card.code.clone();
-        self.write_tx(|conn| {
-            if existed {
-                let n = conn.execute(
-                    &card_update_sql(),
-                    params![
-                        card.name,
-                        card.english_name,
-                        card.template.as_str(),
-                        card.card_type,
-                        kz_core::diy::diy_nation_code(card.nation),
-                        card.cost,
-                        card.action_cost,
-                        card.attack,
-                        card.defense,
-                        card.hq_defense,
-                        card.rarity.as_str(),
-                        card.series,
-                        card.set_icon,
-                        card.text,
-                        keywords_json,
-                        triggers_json,
-                        effects_json,
-                        targets_json,
-                        card.playable,
-                        card.image_rel,
-                        card.type_image_rel,
-                        card.corner_image_rel,
-                        card.flash_color.as_str(),
-                        card.flash_branch.as_str(),
-                        card.flash_text.as_str(),
-                        card.layout.show_number,
-                        card.layout.symbol_height,
-                        card.layout.overall_height,
-                        card.layout.art_scale,
-                        card.layout.art_height,
-                        card.layout.offset_x,
-                        card.layout.offset_y,
-                        card.layout.name_size,
-                        card.layout.name_color_deep,
-                        card.layout.name_dday,
-                        card.layout.name_latin_offset,
-                        card.layout.text_size,
-                        card.layout.text_custom,
-                        card.layout.text_offset,
-                        card.layout.text_latin_offset,
-                        card.layout.keyword_height,
-                        card.layout.cost_offset,
-                        card.layout.action_offset,
-                        card.layout.stat_offset,
-                        card.layout.show_country,
-                        card.layout.country_scale,
-                        card.layout.country_offset_x,
-                        card.layout.country_offset_y,
-                        card.layout.show_category,
-                        card.layout.category_scale,
-                        card.layout.category_offset_x,
-                        card.layout.category_offset_y,
-                        card.layout.set_icon_scale,
-                        card.layout.set_icon_offset_x,
-                        card.layout.set_icon_offset_y,
-                        card.layout.bar_show,
-                        bar_rgb,
-                        card.layout.show_footer,
-                        card.layout.footer_text,
-                        card.layout.footer_size,
-                        card.layout.footer_offset_x,
-                        card.layout.footer_offset_y,
-                        card.layout.layout_version,
-                        version,
-                        now,
-                        code,
-                    ],
-                )?;
-                if n == 0 {
-                    return Err(Error::NotFound(format!("DIY 卡 {code}")));
-                }
-            } else {
-                conn.execute(
-                    &card_insert_sql(),
-                    params![
-                        card.code,
-                        card.name,
-                        card.english_name,
-                        card.template.as_str(),
-                        card.card_type,
-                        kz_core::diy::diy_nation_code(card.nation),
-                        card.cost,
-                        card.action_cost,
-                        card.attack,
-                        card.defense,
-                        card.hq_defense,
-                        card.rarity.as_str(),
-                        card.series,
-                        card.set_icon,
-                        card.text,
-                        keywords_json,
-                        triggers_json,
-                        effects_json,
-                        targets_json,
-                        card.playable,
-                        card.image_rel,
-                        card.type_image_rel,
-                        card.corner_image_rel,
-                        card.flash_color.as_str(),
-                        card.flash_branch.as_str(),
-                        card.flash_text.as_str(),
-                        card.layout.show_number,
-                        card.layout.symbol_height,
-                        card.layout.overall_height,
-                        card.layout.art_scale,
-                        card.layout.art_height,
-                        card.layout.offset_x,
-                        card.layout.offset_y,
-                        card.layout.name_size,
-                        card.layout.name_color_deep,
-                        card.layout.name_dday,
-                        card.layout.name_latin_offset,
-                        card.layout.text_size,
-                        card.layout.text_custom,
-                        card.layout.text_offset,
-                        card.layout.text_latin_offset,
-                        card.layout.keyword_height,
-                        card.layout.cost_offset,
-                        card.layout.action_offset,
-                        card.layout.stat_offset,
-                        card.layout.show_country,
-                        card.layout.country_scale,
-                        card.layout.country_offset_x,
-                        card.layout.country_offset_y,
-                        card.layout.show_category,
-                        card.layout.category_scale,
-                        card.layout.category_offset_x,
-                        card.layout.category_offset_y,
-                        card.layout.set_icon_scale,
-                        card.layout.set_icon_offset_x,
-                        card.layout.set_icon_offset_y,
-                        card.layout.bar_show,
-                        bar_rgb,
-                        card.layout.show_footer,
-                        card.layout.footer_text,
-                        card.layout.footer_size,
-                        card.layout.footer_offset_x,
-                        card.layout.footer_offset_y,
-                        card.layout.layout_version,
-                        version,
-                        now,
-                        now,
-                    ],
-                )?;
-            }
-            conn.execute(
-                "INSERT INTO diy_codes(code, card_id, issued_at, note) VALUES(?1, ?1, ?2, ?3)
-                 ON CONFLICT(code) DO UPDATE SET card_id = excluded.card_id",
-                params![card.code, now, "保存"],
-            )?;
-            conn.execute(
-                "INSERT INTO diy_versions(id, card_id, version, fields_json, created_at)
-                 VALUES(?1, ?2, ?3, ?4, ?5)",
-                params![
-                    format!("{}-v{}", card.code, version),
-                    card.code,
-                    version,
-                    fields_json,
-                    now
-                ],
-            )?;
-            Ok(())
-        })
+        self.write_tx(|conn| card_write_in_conn(conn, card, version, existed, now))
     }
 
     /// 活动卡（未软删）的当前版本号。
@@ -706,6 +531,926 @@ impl Store {
         })?;
         rows.collect::<std::result::Result<Vec<_>, _>>()
             .map_err(Error::from)
+    }
+
+    // ========================================================================
+    // zip 导出 / 导入（T79；旧库 diy.py export_zip L546-604 / import_zip L607-773）
+    // ========================================================================
+
+    /// 整包导出 zip 字节（旧库 export_zip 同构，schema 3）。包内容：
+    /// `manifest.json`（schema_version / app / kind / count / created_at /
+    /// templateCount）；`cards.json`（全部非软删卡全字段——旧版剔除的是 data URL
+    /// 三字段，本模型无 URL 字段；图路径字段 = 导入查图唯一线索，按码派生名回写，
+    /// 旧版 cards.json 同样保留）；`templates.json`（预设全量，图文件名保留
+    /// image 字段——旧版同构）；`nations.json` / `keywords.json` / `README.md`；
+    /// `images/`（插画 / 缩略 / 种类 / 角标按码派生文件名平铺）；
+    /// `template-images/`；`icons/`（包内卡用到的国家 `{short}_k.png`，源 =
+    /// `icons_dir`（App 装配注入）；short 用旧版表命名——中立 neu → neutral）。
+    /// 缺失的图 / 图标跳过不中断（旧版 exists() 同口径）。压缩 = Stored（T40
+    /// 「zip 零增量」口径，与卡组包同款）。
+    pub fn diy_zip_export(&self, icons_dir: &std::path::Path) -> Result<Vec<u8>> {
+        let cards = self.diy_card_list()?;
+        let templates = self.diy_template_list()?;
+        let root = self.diy_root();
+        let mut payload = Vec::with_capacity(cards.len());
+        let mut images: Vec<(String, Vec<u8>)> = Vec::new();
+        let dir_names = diy_dir_names(&root);
+        for card in &cards {
+            // 卡图收集：路径字段优先，缺字段（现行 do_save 落盘不回填插画路径）
+            // 按码派生文件名在 diy 根目录兜底匹配；发现的文件名回写 cards.json
+            // 路径字段（旧版 cards.json 同构——旧版导入查图的唯一线索）。
+            let pick = |field: Option<&str>, prefix: String| -> Option<String> {
+                if let Some(rel) = field {
+                    let name = rel.rsplit('/').next().unwrap_or(rel).to_owned();
+                    if root.join(&name).is_file() {
+                        return Some(name);
+                    }
+                }
+                dir_names.iter().find(|n| n.starts_with(&prefix)).cloned()
+            };
+            let art = pick(card.image_rel.as_deref(), format!("{}.", card.code));
+            let typ = pick(
+                card.type_image_rel.as_deref(),
+                format!("{}_type.", card.code),
+            );
+            let cor = pick(
+                card.corner_image_rel.as_deref(),
+                format!("{}_corner.", card.code),
+            );
+            let thb = dir_names
+                .iter()
+                .find(|n| n.starts_with(&format!("{}_thumb.", card.code)))
+                .cloned();
+            let mut item = serde_json::to_value(card).map_err(|e| Error::BadData(e.to_string()))?;
+            if let Some(obj) = item.as_object_mut() {
+                for (key, val) in [
+                    ("imagePath", art.as_ref()),
+                    ("typeImagePath", typ.as_ref()),
+                    ("cornerImagePath", cor.as_ref()),
+                    ("thumb", thb.as_ref()),
+                ] {
+                    if let Some(name) = val {
+                        obj.insert(key.to_owned(), serde_json::Value::String(name.clone()));
+                    }
+                }
+            }
+            payload.push(item);
+            for name in [art, typ, cor, thb].into_iter().flatten() {
+                push_diy_file(&mut images, &root, &name);
+            }
+        }
+        let mut tpl_payload = Vec::with_capacity(templates.len());
+        let mut tpl_images: Vec<(String, Vec<u8>)> = Vec::new();
+        for tpl in &templates {
+            let mut item = serde_json::to_value(tpl).map_err(|e| Error::BadData(e.to_string()))?;
+            if let Some(rel) = &tpl.image_rel {
+                // 预设图在 diy/templates/ 子目录——按 rel 相对路径读（basename
+                // 只取 zip 条目名）；文件名回写 templates.json `image` 字段
+                // （旧版 templates.json 同构保留——导入查预设图的唯一线索，
+                // 旧版读侧 os.path.basename 兼容裸文件名）。
+                let sub = rel.strip_prefix("diy/").unwrap_or(rel);
+                if let Ok(bytes) = std::fs::read(root.join(sub)) {
+                    let name = sub.rsplit('/').next().unwrap_or(sub).to_owned();
+                    if let Some(obj) = item.as_object_mut() {
+                        obj.insert("image".to_owned(), serde_json::Value::String(name.clone()));
+                    }
+                    tpl_images.push((name, bytes));
+                }
+            }
+            tpl_payload.push(item);
+        }
+        let mut used = BTreeSet::new();
+        for card in &cards {
+            if let Some(stem) = card.nation.icon_stem() {
+                used.insert(stem);
+            }
+        }
+        let mut icons: Vec<(String, Vec<u8>)> = Vec::new();
+        for stem in &used {
+            let short = if *stem == "neu" { "neutral" } else { *stem };
+            if let Ok(bytes) = std::fs::read(icons_dir.join(format!("{stem}_k.png"))) {
+                icons.push((format!("{short}_k.png"), bytes));
+            }
+        }
+        let count = payload.len();
+        let tpl_count = tpl_payload.len();
+        let manifest = serde_json::json!({
+            "schema_version": 3,
+            "app": "卡兹大陆",
+            "kind": "diy",
+            "created_at": crate::now_iso(),
+            "count": count,
+            "templateCount": tpl_count,
+        });
+        let bytes_of = |v: &serde_json::Value| -> Result<Vec<u8>> {
+            serde_json::to_string_pretty(v)
+                .map(|s| s.into_bytes())
+                .map_err(|e| Error::BadData(e.to_string()))
+        };
+        let manifest_bytes = bytes_of(&manifest)?;
+        let cards_bytes = bytes_of(&serde_json::Value::Array(payload))?;
+        let tpl_bytes = bytes_of(&serde_json::Value::Array(tpl_payload))?;
+        let nations_bytes = bytes_of(&nations_table())?;
+        let keywords_bytes = bytes_of(&serde_json::json!(kz_core::diy::DIY_KEYWORDS.to_vec()))?;
+        let readme = diy_pack_readme(count, tpl_count);
+
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut zw = zip::ZipWriter::new(&mut buf);
+            let opt = zip::write::SimpleFileOptions::default();
+            let mut put = |name: &str, bytes: &[u8]| -> Result<()> {
+                zw.start_file(name, opt).map_err(zip_err)?;
+                zw.write_all(bytes)
+                    .map_err(|e| Error::BadData(format!("zip 写入失败：{e}")))?;
+                Ok(())
+            };
+            put("manifest.json", &manifest_bytes)?;
+            put("cards.json", &cards_bytes)?;
+            put("templates.json", &tpl_bytes)?;
+            put("nations.json", &nations_bytes)?;
+            put("keywords.json", &keywords_bytes)?;
+            put("README.md", readme.as_bytes())?;
+            for (name, bytes) in &images {
+                put(&format!("images/{name}"), bytes)?;
+            }
+            for (name, bytes) in &tpl_images {
+                put(&format!("template-images/{name}"), bytes)?;
+            }
+            for (name, bytes) in &icons {
+                put(&format!("icons/{name}"), bytes)?;
+            }
+            zw.finish().map_err(zip_err)?;
+        }
+        tracing::info!(cards = count, templates = tpl_count, "diy zip exported");
+        Ok(buf.into_inner())
+    }
+
+    /// 整包导入（旧库 import_zip L607-773 同构）：
+    /// 1) 缺 cards.json 报错；manifest 缺失 / 损坏按 schema 1；
+    /// 2) 上限 500 卡 / 200 预设，超出记入 skipped 不中断；
+    /// 3) 查重改号：16 位 ASCII 大写码未占用则保留，冲突 / 非法 →
+    ///    [`kz_core::diy::next_code`] 改号 + `mapping`{旧:新}；
+    /// 4) schema 1/2 字段迁移复用 [`kz_core::diy::convert_legacy_snapshot`]；
+    /// 5) 图片按旧码派生文件名从 images/ 查找 → 魔数校验 → 落盘
+    ///    `用户数据_user/diy/`（缺失 / 非法只记 reasons 不中断）；
+    /// 6) 预设去重 = 同 id 或同名同类型已存在跳过；预设图落 templates/；
+    /// 7) 整包事务：卡写入任一步失败 → 回滚 + 清理已落盘图片；
+    /// 8) 成功写 diy_packs 记录，返回报告。
+    pub fn diy_zip_import(
+        &mut self,
+        bytes: &[u8],
+        note: &str,
+        rng: &mut Rng,
+        now: &str,
+    ) -> Result<DiyImportReport> {
+        let mut ar = zip::ZipArchive::new(Cursor::new(bytes))
+            .map_err(|_| Error::BadData("zip 文件非法".to_owned()))?;
+        let cards_data: Vec<serde_json::Value> = match read_zip_string(&mut ar, "cards.json") {
+            Some(s) => serde_json::from_str(&s)
+                .map_err(|_| Error::BadData("cards.json 结构非法".to_owned()))?,
+            None => return Err(Error::BadData("zip 缺少 cards.json".to_owned())),
+        };
+        // manifest：缺失 / 损坏按 schema 1 容忍（读侧不做分支——版式换算按条目
+        // 自带 layoutVersion 走 [`kz_core::diy::convert_legacy_snapshot`]，对
+        // schema 1/2/3 一致幂等；此处只读取记录）。
+        let schema_version = read_zip_string(&mut ar, "manifest.json")
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| v.get("schema_version").and_then(|x| x.as_u64()))
+            .map_or(1, |v| v.max(1) as u32);
+        tracing::debug!(schema_version, "diy zip manifest read");
+        // images/ 文件名索引（码派生平铺；Stored-only zip 读旧版 deflate 包会
+        // 在读条目时报错——与卡组包同款口径，记验收文档）。
+        let mut image_names: Vec<String> = Vec::new();
+        for i in 0..ar.len() {
+            let Ok(f) = ar.by_index_raw(i) else {
+                continue;
+            };
+            // zip 9.x name() = Result<Cow<str>>；into_owned 脱离借用以续用。
+            let Ok(name) = f.name() else {
+                continue;
+            };
+            let name = name.into_owned();
+            if name.starts_with("images/") && !name.ends_with('/') {
+                let base = name.rsplit('/').next().unwrap_or("");
+                if !base.is_empty() && base != ".." {
+                    image_names.push(base.to_owned());
+                }
+            }
+        }
+
+        let mut seen = self.diy_taken_codes()?;
+        let prefix: String = now
+            .chars()
+            .filter(|c| c.is_ascii_digit())
+            .take(12)
+            .collect();
+        let mut mapping = BTreeMap::new();
+        let mut reasons: BTreeMap<String, String> = BTreeMap::new();
+        let mut skipped: Vec<DiySkipped> = Vec::new();
+        let mut plans: Vec<ZipCardPlan> = Vec::new();
+        let default_json = serde_json::to_value(DiyCardFull::default())
+            .map_err(|e| Error::BadData(e.to_string()))?;
+        for item in cards_data.iter().take(500) {
+            let Some(obj) = item.as_object() else {
+                skipped.push(DiySkipped {
+                    code: String::new(),
+                    reason: "条目不是对象".to_owned(),
+                });
+                continue;
+            };
+            let old_id = obj
+                .get("id")
+                .or_else(|| obj.get("code"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_owned();
+            let mut keep = is_client_code(&old_id);
+            let mut conflict_reason = None;
+            if keep && seen.contains(&old_id) {
+                keep = false;
+                conflict_reason = Some("码已被占用（本库或包内重复）".to_owned());
+            }
+            // 字段合并：先对包内条目原样做旧版版式换算（schema 1/2 → v2 pct /
+            // art_height；默认卡带着 layoutVersion=2 / artHeight，先并后换算会被
+            // 默认值挡住），再用默认卡兜底缺失字段（旧版 payload 同口径）。
+            let mut raw = item.clone();
+            kz_core::diy::convert_legacy_snapshot(&mut raw);
+            let mut merged = default_json.clone();
+            if let (Some(dst), Some(src)) = (merged.as_object_mut(), raw.as_object()) {
+                for (k, v) in src {
+                    dst.insert(k.clone(), v.clone());
+                }
+            }
+            if let Some(dst) = merged.as_object_mut() {
+                dst.insert("code".to_owned(), serde_json::Value::String(old_id.clone()));
+                let name_empty = dst
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.trim().is_empty())
+                    .unwrap_or(true);
+                if name_empty {
+                    dst.insert(
+                        "name".to_owned(),
+                        serde_json::Value::String("导入卡".to_owned()),
+                    );
+                }
+                // 旧版遗留 URL / 路径字段不入模型（图重挂靠第 5 步按码落盘）。
+                for key in ["thumb", "image", "typeImage", "cornerImage"] {
+                    dst.remove(key);
+                }
+            }
+            let mut card: DiyCardFull = match serde_json::from_value(merged) {
+                Ok(c) => c,
+                Err(e) => {
+                    skipped.push(DiySkipped {
+                        code: old_id,
+                        reason: format!("字段解析失败：{e}"),
+                    });
+                    continue;
+                }
+            };
+            if let Err(e) = kz_core::diy::validate_card(&card) {
+                skipped.push(DiySkipped {
+                    code: old_id.clone(),
+                    reason: e,
+                });
+                continue;
+            }
+            card = card.normalized();
+            card.thumb_rel = None;
+            let code = if keep {
+                old_id.clone()
+            } else {
+                match kz_core::diy::next_code_with_rng(&prefix, rng, &seen) {
+                    Some(c) => c,
+                    None => {
+                        skipped.push(DiySkipped {
+                            code: old_id.clone(),
+                            reason: "导入码发号失败：后缀空间已满".to_owned(),
+                        });
+                        continue;
+                    }
+                }
+            };
+            card.code = code.clone();
+            seen.insert(code.clone());
+
+            // 图片：按旧码派生文件名查包（插画 / 种类 / 角标按声明字段；缩略
+            // 恒尝试——缩略不落列，无声明可查）。缺失 / 非法记 reasons 不中断。
+            let has_str = |key: &str| {
+                obj.get(key)
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|s| !s.is_empty())
+            };
+            let want_art = has_str("imagePath") || has_str("image");
+            let want_type = has_str("typeImagePath") || has_str("typeImage");
+            let want_corner = has_str("cornerImagePath") || has_str("cornerImage");
+            let grab = |want: bool,
+                        prefix: String,
+                        what: &str,
+                        ar: &mut zip::ZipArchive<Cursor<&[u8]>>,
+                        names: &[String],
+                        reasons: &mut BTreeMap<String, String>|
+             -> Option<(Vec<u8>, &'static str)> {
+                if !want {
+                    return None;
+                }
+                match zip_side_image(ar, names, &prefix) {
+                    Some(ok) => Some(ok),
+                    None => {
+                        reasons
+                            .entry(old_id.clone())
+                            .or_insert_with(|| format!("{what}文件缺失或非法，已跳过该图"));
+                        None
+                    }
+                }
+            };
+            let art = grab(
+                want_art,
+                format!("{old_id}."),
+                "插画",
+                &mut ar,
+                &image_names,
+                &mut reasons,
+            );
+            let type_img = grab(
+                want_type,
+                format!("{old_id}_type."),
+                "种类图",
+                &mut ar,
+                &image_names,
+                &mut reasons,
+            );
+            let corner = grab(
+                want_corner,
+                format!("{old_id}_corner."),
+                "角标图",
+                &mut ar,
+                &image_names,
+                &mut reasons,
+            );
+            let thumb = zip_side_image(&mut ar, &image_names, &format!("{old_id}_thumb."));
+            // 图路径一律按最终码重挂（改号后旧路径不残留）。
+            card.image_rel = art.as_ref().map(|(_, ext)| format!("diy/{code}.{ext}"));
+            card.type_image_rel = type_img
+                .as_ref()
+                .map(|(_, ext)| format!("diy/{code}_type.{ext}"));
+            card.corner_image_rel = corner
+                .as_ref()
+                .map(|(_, ext)| format!("diy/{code}_corner.{ext}"));
+
+            let mut images: Vec<(String, Vec<u8>)> = Vec::new();
+            if let Some((bytes, ext)) = art {
+                images.push((format!("{code}.{ext}"), bytes));
+            }
+            if let Some((bytes, ext)) = type_img {
+                images.push((format!("{code}_type.{ext}"), bytes));
+            }
+            if let Some((bytes, ext)) = corner {
+                images.push((format!("{code}_corner.{ext}"), bytes));
+            }
+            if let Some((bytes, _)) = thumb {
+                images.push((format!("{code}_thumb.png"), bytes));
+            }
+            plans.push(ZipCardPlan {
+                card,
+                changed_reason: conflict_reason,
+                old_id,
+                images,
+            });
+        }
+        if cards_data.len() > 500 {
+            skipped.push(DiySkipped {
+                code: String::new(),
+                reason: format!("包内卡数超过 500，已跳过 {} 张", cards_data.len() - 500),
+            });
+        }
+
+        // 图片落盘（事务前）：任一写失败 → 清掉本批已写文件后报错（库未动）。
+        let root = self.diy_root();
+        let mut written: Vec<std::path::PathBuf> = Vec::new();
+        let write_ok = (|| -> Result<()> {
+            std::fs::create_dir_all(&root)?;
+            for plan in &plans {
+                for (name, bytes) in &plan.images {
+                    if let Some((stem, _)) = name.rsplit_once('.') {
+                        if !stem.ends_with("_thumb") {
+                            remove_prefixed(&root, &format!("{stem}."));
+                        }
+                    }
+                    let path = root.join(name);
+                    std::fs::write(&path, bytes)?;
+                    written.push(path);
+                }
+            }
+            Ok(())
+        })();
+        if let Err(e) = write_ok {
+            cleanup_files(&written);
+            return Err(e);
+        }
+
+        // 整包事务：任一卡写失败 → 回滚 + 清理已落盘图片（旧库 except 分支同款）。
+        let tx_res = self.write_tx(|conn| {
+            for plan in &plans {
+                card_write_in_conn(conn, &plan.card, 1, false, now)?;
+            }
+            Ok(())
+        });
+        if let Err(e) = tx_res {
+            cleanup_files(&written);
+            return Err(e);
+        }
+        for plan in &plans {
+            if plan.old_id.is_empty() {
+                continue;
+            }
+            mapping.insert(plan.old_id.clone(), plan.card.code.clone());
+            if plan.old_id != plan.card.code {
+                reasons.entry(plan.old_id.clone()).or_insert_with(|| {
+                    plan.changed_reason
+                        .clone()
+                        .unwrap_or_else(|| "自动改号".to_owned())
+                });
+            }
+        }
+
+        // 预设导入（卡事务后逐条，失败计数不中断；去重 = 同 id 或同名同类型）。
+        let mut templates_imported = 0usize;
+        let mut template_failures = 0usize;
+        let tpl_data: Vec<serde_json::Value> = read_zip_string(&mut ar, "templates.json")
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let existing_tpls = self.diy_template_list()?;
+        let mut used_ids: BTreeSet<String> = existing_tpls.iter().map(|t| t.id.clone()).collect();
+        let mut used_pairs: BTreeSet<(String, String)> = existing_tpls
+            .iter()
+            .map(|t| (t.name.clone(), t.kind.as_str().to_owned()))
+            .collect();
+        let tpl_root = root.join("templates");
+        for item in tpl_data.iter().take(200) {
+            let Some(obj) = item.as_object() else {
+                continue;
+            };
+            let tid_raw = obj.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            let tid = if !tid_raw.is_empty() && tid_raw.chars().count() <= 40 {
+                tid_raw.to_owned()
+            } else {
+                new_diy_template_id(rng)
+            };
+            if used_ids.contains(&tid) {
+                skipped.push(DiySkipped {
+                    code: tid,
+                    reason: "预设已存在，跳过".to_owned(),
+                });
+                continue;
+            }
+            let kind_val = obj.get("kind").cloned().unwrap_or(serde_json::Value::Null);
+            let kind: DiyPresetKind = match serde_json::from_value(kind_val) {
+                Ok(k) => k,
+                Err(_) => {
+                    template_failures += 1;
+                    skipped.push(DiySkipped {
+                        code: String::new(),
+                        reason: "预设导入失败：类型非法".to_owned(),
+                    });
+                    continue;
+                }
+            };
+            let name = obj
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("导入预设")
+                .trim()
+                .to_owned();
+            if used_pairs.contains(&(name.clone(), kind.as_str().to_owned())) {
+                skipped.push(DiySkipped {
+                    code: tid,
+                    reason: "同名同类型预设已存在，跳过".to_owned(),
+                });
+                continue;
+            }
+            let color_rgb = match obj.get("colorRgb") {
+                Some(serde_json::Value::String(s)) => kz_core::diy::parse_rgb(s),
+                Some(v) => v.as_array().and_then(|a| {
+                    if a.len() != 3 {
+                        return None;
+                    }
+                    Some([
+                        a[0].as_u64().map_or(0, |x| x.min(255)) as u8,
+                        a[1].as_u64().map_or(0, |x| x.min(255)) as u8,
+                        a[2].as_u64().map_or(0, |x| x.min(255)) as u8,
+                    ])
+                }),
+                None => None,
+            };
+            let fnum = |key: &str, dflt: f64| obj.get(key).and_then(|v| v.as_f64()).unwrap_or(dflt);
+            let text = obj
+                .get("text")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_owned());
+            let mut image_rel = None;
+            let mut tpl_img: Option<std::path::PathBuf> = None;
+            let declared = obj
+                .get("image")
+                .or_else(|| obj.get("imageRel"))
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty());
+            if let Some(base) = declared.map(|s| s.rsplit('/').next().unwrap_or(s)) {
+                if let Some((bytes, ext)) =
+                    zip_side_image_by_name(&mut ar, &format!("template-images/{base}"))
+                {
+                    if std::fs::create_dir_all(&tpl_root).is_ok() {
+                        let fname = format!("{tid}.{ext}");
+                        let path = tpl_root.join(&fname);
+                        if std::fs::write(&path, &bytes).is_ok() {
+                            image_rel = Some(format!("diy/templates/{fname}"));
+                            tpl_img = Some(path);
+                        }
+                    }
+                }
+            }
+            let tpl = DiyTemplatePreset {
+                id: tid.clone(),
+                kind,
+                name: name.clone(),
+                image_rel,
+                color_rgb,
+                offset_x: fnum("offsetX", 0.0),
+                offset_y: fnum("offsetY", 0.0),
+                scale: fnum("scale", 1.0),
+                text,
+                created_at: String::new(),
+                updated_at: String::new(),
+            };
+            match self.diy_template_save(&tpl, now) {
+                Ok(()) => {
+                    templates_imported += 1;
+                    used_ids.insert(tid);
+                    used_pairs.insert((name, tpl.kind.as_str().to_owned()));
+                }
+                Err(e) => {
+                    template_failures += 1;
+                    if let Some(p) = tpl_img {
+                        let _ = std::fs::remove_file(p);
+                    }
+                    let msg: String = e.to_string().chars().take(60).collect();
+                    skipped.push(DiySkipped {
+                        code: String::new(),
+                        reason: format!("预设导入失败：{msg}"),
+                    });
+                }
+            }
+        }
+        if tpl_data.len() > 200 {
+            skipped.push(DiySkipped {
+                code: String::new(),
+                reason: format!("包内预设超过 200，已跳过 {} 条", tpl_data.len() - 200),
+            });
+        }
+
+        if let Err(e) = self.diy_pack_log(plans.len(), templates_imported, note, now) {
+            tracing::warn!(error = %e, "DIY 导入包历史记录失败");
+        }
+        let imported = plans.len();
+        let partial = !skipped.is_empty();
+        tracing::info!(
+            imported,
+            templates = templates_imported,
+            skipped = skipped.len(),
+            "diy zip imported"
+        );
+        Ok(DiyImportReport {
+            imported,
+            mapping,
+            reasons,
+            skipped,
+            templates_imported,
+            template_failures,
+            partial,
+        })
+    }
+}
+
+/// 卡行写入核心（`Store::diy_card_write` / zip 整包导入共用；调用方先定码与
+/// 版本号，事务由调用方圈定）：diy_cards 行 + diy_codes upsert + diy_versions
+/// 全字段快照。`existed` = PUT 全列覆盖（id / created_at 除外）；false = INSERT。
+fn card_write_in_conn(
+    conn: &rusqlite::Connection,
+    card: &DiyCardFull,
+    version: u32,
+    existed: bool,
+    now: &str,
+) -> Result<()> {
+    let to_json = |v: &Vec<String>| -> Result<String> {
+        serde_json::to_string(v).map_err(|e| Error::BadData(e.to_string()))
+    };
+    let keywords_json = to_json(&card.keywords)?;
+    let triggers_json = to_json(&card.triggers)?;
+    let effects_json = to_json(&card.effects)?;
+    let targets_json = to_json(&card.targets)?;
+    let bar_rgb = format!(
+        "{},{},{}",
+        card.layout.bar_rgb[0], card.layout.bar_rgb[1], card.layout.bar_rgb[2]
+    );
+    let fields_json = serde_json::to_string(card).map_err(|e| Error::BadData(e.to_string()))?;
+    let code = card.code.clone();
+    if existed {
+        let n = conn.execute(
+            &card_update_sql(),
+            params![
+                card.name,
+                card.english_name,
+                card.template.as_str(),
+                card.card_type,
+                kz_core::diy::diy_nation_code(card.nation),
+                card.cost,
+                card.action_cost,
+                card.attack,
+                card.defense,
+                card.hq_defense,
+                card.rarity.as_str(),
+                card.series,
+                card.set_icon,
+                card.text,
+                keywords_json,
+                triggers_json,
+                effects_json,
+                targets_json,
+                card.playable,
+                card.image_rel,
+                card.type_image_rel,
+                card.corner_image_rel,
+                card.flash_color.as_str(),
+                card.flash_branch.as_str(),
+                card.flash_text.as_str(),
+                card.layout.show_number,
+                card.layout.symbol_height,
+                card.layout.overall_height,
+                card.layout.art_scale,
+                card.layout.art_height,
+                card.layout.offset_x,
+                card.layout.offset_y,
+                card.layout.name_size,
+                card.layout.name_color_deep,
+                card.layout.name_dday,
+                card.layout.name_latin_offset,
+                card.layout.text_size,
+                card.layout.text_custom,
+                card.layout.text_offset,
+                card.layout.text_latin_offset,
+                card.layout.keyword_height,
+                card.layout.cost_offset,
+                card.layout.action_offset,
+                card.layout.stat_offset,
+                card.layout.show_country,
+                card.layout.country_scale,
+                card.layout.country_offset_x,
+                card.layout.country_offset_y,
+                card.layout.show_category,
+                card.layout.category_scale,
+                card.layout.category_offset_x,
+                card.layout.category_offset_y,
+                card.layout.set_icon_scale,
+                card.layout.set_icon_offset_x,
+                card.layout.set_icon_offset_y,
+                card.layout.bar_show,
+                bar_rgb,
+                card.layout.show_footer,
+                card.layout.footer_text,
+                card.layout.footer_size,
+                card.layout.footer_offset_x,
+                card.layout.footer_offset_y,
+                card.layout.layout_version,
+                version,
+                now,
+                code,
+            ],
+        )?;
+        if n == 0 {
+            return Err(Error::NotFound(format!("DIY 卡 {code}")));
+        }
+    } else {
+        conn.execute(
+            &card_insert_sql(),
+            params![
+                card.code,
+                card.name,
+                card.english_name,
+                card.template.as_str(),
+                card.card_type,
+                kz_core::diy::diy_nation_code(card.nation),
+                card.cost,
+                card.action_cost,
+                card.attack,
+                card.defense,
+                card.hq_defense,
+                card.rarity.as_str(),
+                card.series,
+                card.set_icon,
+                card.text,
+                keywords_json,
+                triggers_json,
+                effects_json,
+                targets_json,
+                card.playable,
+                card.image_rel,
+                card.type_image_rel,
+                card.corner_image_rel,
+                card.flash_color.as_str(),
+                card.flash_branch.as_str(),
+                card.flash_text.as_str(),
+                card.layout.show_number,
+                card.layout.symbol_height,
+                card.layout.overall_height,
+                card.layout.art_scale,
+                card.layout.art_height,
+                card.layout.offset_x,
+                card.layout.offset_y,
+                card.layout.name_size,
+                card.layout.name_color_deep,
+                card.layout.name_dday,
+                card.layout.name_latin_offset,
+                card.layout.text_size,
+                card.layout.text_custom,
+                card.layout.text_offset,
+                card.layout.text_latin_offset,
+                card.layout.keyword_height,
+                card.layout.cost_offset,
+                card.layout.action_offset,
+                card.layout.stat_offset,
+                card.layout.show_country,
+                card.layout.country_scale,
+                card.layout.country_offset_x,
+                card.layout.country_offset_y,
+                card.layout.show_category,
+                card.layout.category_scale,
+                card.layout.category_offset_x,
+                card.layout.category_offset_y,
+                card.layout.set_icon_scale,
+                card.layout.set_icon_offset_x,
+                card.layout.set_icon_offset_y,
+                card.layout.bar_show,
+                bar_rgb,
+                card.layout.show_footer,
+                card.layout.footer_text,
+                card.layout.footer_size,
+                card.layout.footer_offset_x,
+                card.layout.footer_offset_y,
+                card.layout.layout_version,
+                version,
+                now,
+                now,
+            ],
+        )?;
+    }
+    conn.execute(
+        "INSERT INTO diy_codes(code, card_id, issued_at, note) VALUES(?1, ?1, ?2, ?3)
+         ON CONFLICT(code) DO UPDATE SET card_id = excluded.card_id",
+        params![card.code, now, "保存"],
+    )?;
+    conn.execute(
+        "INSERT INTO diy_versions(id, card_id, version, fields_json, created_at)
+         VALUES(?1, ?2, ?3, ?4, ?5)",
+        params![
+            format!("{}-v{}", card.code, version),
+            card.code,
+            version,
+            fields_json,
+            now
+        ],
+    )?;
+    Ok(())
+}
+
+/// zip 导入跳过条目（旧版 API `skipped` 数组同构：码 + 中文原因）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct DiySkipped {
+    pub code: String,
+    pub reason: String,
+}
+
+/// zip 导入报告（旧版 import_zip 返回形状同构；kz-store 无 serde derive——
+/// 结果浮层 / 测试直接读字段，接口层随 T81 各自序列化）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct DiyImportReport {
+    pub imported: usize,
+    /// 旧码 → 新码（含未改号的保留码；旧版同口径全量入表）。
+    pub mapping: BTreeMap<String, String>,
+    /// 改号 / 跳图原因（键 = 旧码；旧版 reasons 同构）。
+    pub reasons: BTreeMap<String, String>,
+    pub skipped: Vec<DiySkipped>,
+    pub templates_imported: usize,
+    pub template_failures: usize,
+    /// 有任何跳过 / 失败 = true（旧版 partial 同口径）。
+    pub partial: bool,
+}
+
+/// zip 导入计划条目（规划期定稿：换算后的卡 + 旧码 + 码派生图片字节）。
+struct ZipCardPlan {
+    card: DiyCardFull,
+    old_id: String,
+    changed_reason: Option<String>,
+    images: Vec<(String, Vec<u8>)>,
+}
+
+/// nations.json 内容（旧库 diy.py `NATIONS` 原样 11 行；旧版 Web UI 消费字段，
+/// 中立 short/icon = "neutral"——icons/ 内文件名对齐此表）。
+fn nations_table() -> serde_json::Value {
+    serde_json::json!([
+        { "code": "01德国", "name": "德国", "short": "ger", "icon": "ger" },
+        { "code": "02英国", "name": "英国", "short": "eng", "icon": "eng" },
+        { "code": "03日本", "name": "日本", "short": "jap", "icon": "jap" },
+        { "code": "04苏联", "name": "苏联", "short": "sov", "icon": "sov" },
+        { "code": "05美国", "name": "美国", "short": "usa", "icon": "usa" },
+        { "code": "06法国", "name": "法国", "short": "fra", "icon": "fra" },
+        { "code": "07意大利", "name": "意大利", "short": "ita", "icon": "ita" },
+        { "code": "08波兰", "name": "波兰", "short": "pol", "icon": "pol" },
+        { "code": "09芬兰", "name": "芬兰", "short": "fin", "icon": "fin" },
+        { "code": "10澳新", "name": "澳新", "short": "anz", "icon": "anz" },
+        { "code": "11中立", "name": "中立", "short": "neutral", "icon": "neutral" }
+    ])
+}
+
+/// README.md（旧库 export_zip 文案照抄；卡数 / 预设数注入）。
+fn diy_pack_readme(count: usize, templates: usize) -> String {
+    format!(
+        "# 卡兹大陆 · DIY 卡包\n\n\
+         - kind: diy\n- schema_version: 3\n- 卡数: {count}\n- 预设数: {templates}\n\n\
+         ## 内容\n\n\
+         | 文件 | 说明 |\n|---|---|\n\
+         | manifest.json | 包元信息（schema_version/count/created_at） |\n\
+         | cards.json | 卡片字段；id 即 16 位导入码 |\n\
+         | templates.json | 模板预设（国标底色/种类/词条/角标） |\n\
+         | nations.json | 国家表（代码/名称/图标键） |\n\
+         | keywords.json | 词条表 |\n\
+         | icons/ | 卡面用到的国家图标 |\n\
+         | images/ | 插画、缩略图、种类/角标图 |\n\
+         | template-images/ | 预设图 |\n\n\
+         导入：同名卡不会覆盖，冲突码自动改号并在报告里给出「旧码 → 新码」与原因。\n"
+    )
+}
+
+/// 读 `diy/` 相对路径文件进 (basename, bytes)（缺文件跳过——旧版 exists() 同口径）。
+fn push_diy_file(out: &mut Vec<(String, Vec<u8>)>, root: &std::path::Path, rel: &str) {
+    let name = rel.rsplit('/').next().unwrap_or(rel).to_owned();
+    if let Ok(bytes) = std::fs::read(root.join(&name)) {
+        out.push((name, bytes));
+    }
+}
+
+/// diy 根目录顶层文件名清单（导出卡图码派生前缀匹配兜底用；目录不可读 = 空）。
+fn diy_dir_names(root: &std::path::Path) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    rd.flatten()
+        .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+/// zip 错误 → 中文可读信息（packs::zip_err 同款）。
+fn zip_err(e: zip::result::ZipError) -> Error {
+    Error::BadData(format!("zip 处理失败：{e}"))
+}
+
+/// 包内读文本条目（缺条目 / 读失败 = None）。
+fn read_zip_string(ar: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str) -> Option<String> {
+    let mut f = ar.by_name(name).ok()?;
+    let mut s = String::new();
+    f.read_to_string(&mut s).ok()?;
+    Some(s)
+}
+
+/// images/ 内按文件名前缀取图（码派生平铺；缺失 / 读失败 / 魔数非法 = None）。
+fn zip_side_image(
+    ar: &mut zip::ZipArchive<Cursor<&[u8]>>,
+    names: &[String],
+    prefix: &str,
+) -> Option<(Vec<u8>, &'static str)> {
+    let idx = names.iter().find(|n| n.starts_with(prefix))?;
+    zip_side_image_by_name(ar, &format!("images/{idx}"))
+}
+
+/// 按完整包内路径取图并做魔数校验。
+fn zip_side_image_by_name(
+    ar: &mut zip::ZipArchive<Cursor<&[u8]>>,
+    full: &str,
+) -> Option<(Vec<u8>, &'static str)> {
+    let mut f = ar.by_name(full).ok()?;
+    let mut bytes = Vec::new();
+    f.read_to_end(&mut bytes).ok()?;
+    let ext = kz_core::diy::image_ext(&bytes)?;
+    Some((bytes, ext))
+}
+
+/// 导入失败回滚的孤儿图片清理（旧库 except 分支 glob 清同款语义；失败仅日志）。
+fn cleanup_files(paths: &[PathBuf]) {
+    for p in paths {
+        if let Err(e) = std::fs::remove_file(p) {
+            tracing::warn!(error = %e, file = %p.display(), "DIY 导入孤儿图清理失败");
+        }
     }
 }
 
@@ -1378,5 +2123,464 @@ mod tests {
         assert_eq!(list[1].count, 5);
         assert_eq!(list[1].template_count, 2);
         assert_eq!(list[1].note.as_deref(), Some("第一次导入"));
+    }
+
+    // ========================================================================
+    // zip 导出 / 导入（T79）
+    // ========================================================================
+
+    const PNG_MAGIC: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+
+    /// 手工组 zip（Stored；与实现同款 options——旧版 Python zipfile 可读同构）。
+    fn craft_zip(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut zw = zip::ZipWriter::new(&mut buf);
+            for (name, body) in entries {
+                zw.start_file(*name, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                zw.write_all(body).unwrap();
+            }
+            zw.finish().unwrap();
+        }
+        buf.into_inner()
+    }
+
+    fn json_bytes(v: &serde_json::Value) -> Vec<u8> {
+        v.to_string().into_bytes()
+    }
+
+    fn card_json(id: &str, name: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id": id,
+            "name": name,
+            "template": "unit",
+            "type": "步兵单位",
+            "nation": "04苏联",
+            "cost": 3,
+            "attack": 2,
+            "defense": 4,
+            "keywords": ["闪击", "老兵"],
+            "layoutVersion": 2,
+        })
+    }
+
+    fn manifest_json(schema: u64) -> serde_json::Value {
+        serde_json::json!({ "schema_version": schema, "kind": "diy", "app": "卡兹大陆" })
+    }
+
+    /// 临时国家图标目录（ger/sov 两枚；导入导出测试解耦真实 assets）。
+    fn icons_dir(tag: &str) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "kz-store-diy-icons-{tag}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ger = dir.join("ger_k.png");
+        std::fs::write(&ger, PNG_MAGIC).unwrap();
+        let sov = dir.join("sov_k.png");
+        std::fs::write(&sov, PNG_MAGIC).unwrap();
+        (dir, ger)
+    }
+
+    /// zip 条目名集合（含目录跳过；断言结构用）。
+    fn zip_names(bytes: &[u8]) -> BTreeSet<String> {
+        let ar = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        ar.file_names().flatten().map(|s| s.into_owned()).collect()
+    }
+
+    #[test]
+    fn zip_export_structure_and_roundtrip() {
+        let tmp = TempDb::new("zipexp");
+        let mut store = tmp.store();
+        let mut rng = Rng::new(31);
+        let mut card = make_card("试作一号");
+        card.cost = Some(5);
+        card.attack = Some(2);
+        card.defense = Some(4);
+        card.hq_defense = 21;
+        card.keywords = vec!["闪击".to_owned(), "老兵".to_owned()];
+        card.layout.name_size = 88.0;
+        card.layout.art_height = 1.7;
+        let saved = store
+            .diy_card_save(&card, None, &mut rng, "2026-12-17T09:00:00Z")
+            .unwrap();
+        let code = saved.code.clone();
+        store.diy_image_put(&code, &data_url(PNG_MAGIC)).unwrap();
+        store.diy_thumb_put(&code, &data_url(PNG_MAGIC)).unwrap();
+        store
+            .diy_side_image_put(&code, DiySideImage::Type, &data_url(PNG_MAGIC))
+            .unwrap();
+        // 角标图入库字段（预设应用链同款）
+        let mut with_corner = store.diy_card_get(&code).unwrap().unwrap();
+        with_corner.corner_image_rel = Some(format!("diy/{code}_corner.png"));
+        store
+            .diy_side_image_put(&code, DiySideImage::Corner, &data_url(PNG_MAGIC))
+            .unwrap();
+        store
+            .diy_card_save(&with_corner, Some(&code), &mut rng, "2026-12-17T09:01:00Z")
+            .unwrap();
+        let tid = new_diy_template_id(&mut rng);
+        store
+            .diy_template_image_put(&tid, &data_url(PNG_MAGIC))
+            .unwrap();
+        store
+            .diy_template_save(
+                &DiyTemplatePreset {
+                    id: tid.clone(),
+                    kind: DiyPresetKind::Corner,
+                    name: "角标一号".to_owned(),
+                    image_rel: Some(format!("diy/templates/{tid}.png")),
+                    color_rgb: None,
+                    offset_x: 1.0,
+                    offset_y: -1.0,
+                    scale: 1.5,
+                    text: None,
+                    created_at: String::new(),
+                    updated_at: String::new(),
+                },
+                "2026-12-17T09:02:00Z",
+            )
+            .unwrap();
+
+        let (icon_dir, _ger) = icons_dir("exp");
+        let bytes = store.diy_zip_export(&icon_dir).unwrap();
+        let names = zip_names(&bytes);
+        for must in [
+            "manifest.json",
+            "cards.json",
+            "templates.json",
+            "nations.json",
+            "keywords.json",
+            "README.md",
+            &format!("images/{code}.png"),
+            &format!("images/{code}_thumb.png"),
+            &format!("images/{code}_type.png"),
+            &format!("images/{code}_corner.png"),
+            &format!("template-images/{tid}.png"),
+            "icons/sov_k.png",
+        ] {
+            assert!(names.contains(must), "缺条目 {must}");
+        }
+        // manifest 字段
+        let mut ar = zip::ZipArchive::new(Cursor::new(&bytes[..])).unwrap();
+        let manifest: serde_json::Value =
+            serde_json::from_str(&read_zip_string(&mut ar, "manifest.json").unwrap()).unwrap();
+        assert_eq!(manifest["schema_version"], 3);
+        assert_eq!(manifest["kind"], "diy");
+        assert_eq!(manifest["count"], 1);
+        assert_eq!(manifest["templateCount"], 1);
+        assert_eq!(manifest["app"], "卡兹大陆");
+        // keywords / nations 表
+        let mut ar = zip::ZipArchive::new(Cursor::new(&bytes[..])).unwrap();
+        let kws: Vec<String> =
+            serde_json::from_str(&read_zip_string(&mut ar, "keywords.json").unwrap()).unwrap();
+        assert_eq!(kws.len(), 15, "15 词条表");
+        let mut ar = zip::ZipArchive::new(Cursor::new(&bytes[..])).unwrap();
+        let nations: Vec<serde_json::Value> =
+            serde_json::from_str(&read_zip_string(&mut ar, "nations.json").unwrap()).unwrap();
+        assert_eq!(nations.len(), 11, "11 国表");
+        assert_eq!(nations[3]["short"], "sov");
+
+        // 清库 → 导入往返：全字段等值、图片落盘齐、mapping 无改号。
+        let tmp2 = TempDb::new("zipimp");
+        let mut store2 = tmp2.store();
+        let mut rng2 = Rng::new(32);
+        let report = store2
+            .diy_zip_import(&bytes, "往返.zip", &mut rng2, "2026-12-17T10:00:00Z")
+            .unwrap();
+        assert_eq!(report.imported, 1);
+        assert_eq!(report.templates_imported, 1);
+        assert!(report.skipped.is_empty());
+        assert!(!report.partial);
+        assert_eq!(report.mapping.get(&code).map(String::as_str), Some(&*code));
+        assert!(report.reasons.is_empty(), "无改号无跳图 → reasons 空");
+        let got = store2.diy_card_get(&code).unwrap().unwrap();
+        // 全字段等值（路径字段除外——源库现行 do_save 落盘不回填路径，导出侧按
+        // 码派生名补齐，导入侧按包内声明重挂；比对时两侧同剔）。
+        let strip_paths = |card: &DiyCardFull| {
+            let mut v = serde_json::to_value(card).unwrap();
+            if let Some(obj) = v.as_object_mut() {
+                for key in ["imagePath", "typeImagePath", "cornerImagePath"] {
+                    obj.remove(key);
+                }
+            }
+            v
+        };
+        assert_eq!(
+            strip_paths(&got),
+            strip_paths(&store.diy_card_get(&code).unwrap().unwrap()),
+            "导出 → 导入全字段等值（serde Value 面）"
+        );
+        assert_eq!(got.layout.name_size, 88.0);
+        assert_eq!(got.layout.art_height, 1.7);
+        assert_eq!(
+            got.image_rel.as_deref(),
+            Some(format!("diy/{code}.png").as_str())
+        );
+        assert_eq!(
+            got.type_image_rel.as_deref(),
+            Some(format!("diy/{code}_type.png").as_str())
+        );
+        assert_eq!(
+            got.corner_image_rel.as_deref(),
+            Some(format!("diy/{code}_corner.png").as_str())
+        );
+        assert_eq!(
+            got.thumb_rel.as_deref(),
+            Some(format!("diy/{code}_thumb.png").as_str())
+        );
+        let diy2 = tmp2.diy_dir();
+        for f in [
+            format!("{code}.png"),
+            format!("{code}_thumb.png"),
+            format!("{code}_type.png"),
+            format!("{code}_corner.png"),
+            format!("templates/{tid}.png"),
+        ] {
+            assert!(diy2.join(&f).exists(), "缺落盘图 {f}");
+        }
+        // diy_packs 记录
+        let packs = store2.diy_pack_list().unwrap();
+        assert_eq!(packs.len(), 1);
+        assert_eq!(packs[0].count, 1);
+        assert_eq!(packs[0].template_count, 1);
+        assert_eq!(packs[0].note.as_deref(), Some("往返.zip"));
+    }
+
+    #[test]
+    fn zip_import_conflict_remaps_code() {
+        // 源库：占用码 202612161200AAAA 的卡 + 插画
+        let src = TempDb::new("zipcsrc");
+        let mut store = src.store();
+        let mut rng = Rng::new(41);
+        let code = "202612161200AAAA";
+        let mut card = make_card("原卡");
+        card.layout.symbol_height = 12.0;
+        let saved = store
+            .diy_card_save(&card, Some(code), &mut rng, "2026-12-17T09:00:00Z")
+            .unwrap();
+        assert_eq!(saved.code, code);
+        store.diy_image_put(code, &data_url(PNG_MAGIC)).unwrap();
+        let bytes = store.diy_zip_export(&icons_dir("conf").0).unwrap();
+
+        // 目标库：同码已被占（不同卡）
+        let dst = TempDb::new("zipcdst");
+        let mut store2 = dst.store();
+        let mut rng2 = Rng::new(42);
+        store2
+            .diy_card_save(&make_card("占码卡"), Some(code), &mut rng2, "t")
+            .unwrap();
+        store2.diy_image_put(code, &data_url(PNG_MAGIC)).unwrap();
+        let report = store2
+            .diy_zip_import(&bytes, "冲突.zip", &mut rng2, "2026-12-17T10:00:00Z")
+            .unwrap();
+        assert_eq!(report.imported, 1);
+        let new_code = report.mapping.get(code).cloned().unwrap();
+        assert_ne!(new_code, code, "冲突改号");
+        assert_eq!(
+            report.reasons.get(code).map(String::as_str),
+            Some("码已被占用（本库或包内重复）")
+        );
+        // 原占码卡不动；新卡字段随包
+        let owner = store2.diy_card_get(code).unwrap().unwrap();
+        assert_eq!(owner.name, "占码卡");
+        let imported = store2.diy_card_get(&new_code).unwrap().unwrap();
+        assert_eq!(imported.name, "原卡");
+        assert_eq!(imported.layout.symbol_height, 12.0);
+        assert_eq!(
+            imported.image_rel.as_deref(),
+            Some(format!("diy/{new_code}.png").as_str()),
+            "插画按新码重挂"
+        );
+        assert!(dst.diy_dir().join(format!("{new_code}.png")).exists());
+        assert!(
+            dst.diy_dir().join(format!("{code}.png")).exists(),
+            "占码卡的图不受影响"
+        );
+    }
+
+    #[test]
+    fn zip_import_schema1_legacy_conversion() {
+        let zip = craft_zip(&[
+            ("manifest.json", json_bytes(&manifest_json(1))),
+            (
+                "cards.json",
+                json_bytes(&serde_json::json!([serde_json::json!({
+                    "id": "202612161200B001",
+                    "name": "旧包卡",
+                    "template": "unit",
+                    "type": "步兵单位",
+                    "nation": "04苏联",
+                    "symbolHeight": 2.0,
+                    "overallHeight": 150.0,
+                })])),
+            ),
+        ]);
+        let tmp = TempDb::new("zips1");
+        let mut store = tmp.store();
+        let mut rng = Rng::new(43);
+        let report = store
+            .diy_zip_import(&zip, "旧包.zip", &mut rng, "2026-12-17T10:00:00Z")
+            .unwrap();
+        assert_eq!(report.imported, 1);
+        let card = store.diy_card_get("202612161200B001").unwrap().unwrap();
+        assert_eq!(card.layout.symbol_height, 100.0, "倍数 2.0 → pct 100");
+        assert_eq!(card.layout.art_height, 2.5, "插画 pct 150 → art_height 2.5");
+        assert_eq!(card.layout.overall_height, 0.0);
+        assert_eq!(card.layout.layout_version, 2, "缺省 layoutVersion = v2");
+        assert_eq!(card.name, "旧包卡");
+    }
+
+    #[test]
+    fn zip_import_limit_500() {
+        let cards: Vec<serde_json::Value> = (0..501)
+            .map(|i| card_json(&format!("202612161200{i:04X}"), &format!("批量卡{i}")))
+            .collect();
+        let zip = craft_zip(&[
+            ("manifest.json", json_bytes(&manifest_json(3))),
+            ("cards.json", json_bytes(&serde_json::Value::Array(cards))),
+        ]);
+        let tmp = TempDb::new("ziplim");
+        let mut store = tmp.store();
+        let mut rng = Rng::new(44);
+        let report = store
+            .diy_zip_import(&zip, "大批.zip", &mut rng, "2026-12-17T10:00:00Z")
+            .unwrap();
+        assert_eq!(report.imported, 500, "500 上限");
+        assert_eq!(report.mapping.len(), 500);
+        assert!(report.partial);
+        let overflow: Vec<_> = report
+            .skipped
+            .iter()
+            .filter(|s| s.reason.contains("已跳过 1 张"))
+            .collect();
+        assert_eq!(overflow.len(), 1, "超出 1 张记入 skipped");
+        assert_eq!(store.diy_card_list().unwrap().len(), 500);
+    }
+
+    #[test]
+    fn zip_import_file_failure_no_residue() {
+        // 落盘通道被堵（diy 位置是个文件）→ 导入报错，库零残留、无包历史。
+        let tmp = TempDb::new("zipfail");
+        let blocker = tmp.diy_dir();
+        std::fs::write(&blocker, b"not a dir").unwrap();
+        let zip = craft_zip(&[
+            ("manifest.json", json_bytes(&manifest_json(3))),
+            (
+                "cards.json",
+                json_bytes(&serde_json::json!([card_json(
+                    "202612161200C001",
+                    "滞留卡"
+                )])),
+            ),
+        ]);
+        let mut store = tmp.store();
+        let mut rng = Rng::new(45);
+        let err = store
+            .diy_zip_import(&zip, "坏.zip", &mut rng, "2026-12-17T10:00:00Z")
+            .unwrap_err();
+        assert!(matches!(err, Error::Io(_)), "落盘失败 = IO 错：{err}");
+        assert!(store.diy_card_list().unwrap().is_empty(), "库零残留");
+        assert!(store.diy_pack_list().unwrap().is_empty(), "失败不记包历史");
+        // zip 非法 / 缺 cards.json
+        let tmp2 = TempDb::new("zipfail2");
+        let mut store2 = tmp2.store();
+        let mut rng2 = Rng::new(46);
+        assert!(store2
+            .diy_zip_import(b"not a zip", "x.zip", &mut rng2, "t")
+            .is_err());
+        let no_cards = craft_zip(&[("manifest.json", json_bytes(&manifest_json(3)))]);
+        let err2 = store2
+            .diy_zip_import(&no_cards, "y.zip", &mut rng2, "t")
+            .unwrap_err();
+        assert!(err2.to_string().contains("cards.json"));
+        let bad_list = craft_zip(&[("cards.json", json_bytes(&serde_json::json!({"a": 1})))]);
+        let err3 = store2
+            .diy_zip_import(&bad_list, "z.zip", &mut rng2, "t")
+            .unwrap_err();
+        assert!(err3.to_string().contains("结构非法"));
+    }
+
+    #[test]
+    fn zip_import_template_dedupe() {
+        let tmp = TempDb::new("ziptpl");
+        let mut store = tmp.store();
+        let mut rng = Rng::new(47);
+        let tid = new_diy_template_id(&mut rng);
+        store
+            .diy_template_save(
+                &DiyTemplatePreset {
+                    id: tid.clone(),
+                    kind: DiyPresetKind::Corner,
+                    name: "角标一号".to_owned(),
+                    image_rel: None,
+                    color_rgb: Some([1, 2, 3]),
+                    offset_x: 0.0,
+                    offset_y: 0.0,
+                    scale: 1.0,
+                    text: None,
+                    created_at: String::new(),
+                    updated_at: String::new(),
+                },
+                "2026-12-17T09:00:00Z",
+            )
+            .unwrap();
+        let tpl_json = |id: &str, name: &str| {
+            json_bytes(&serde_json::json!([{
+                "id": id,
+                "kind": "corner",
+                "name": name,
+                "colorRgb": "9,8,7",
+                "offsetX": 2.0,
+                "scale": 1.2,
+            }]))
+        };
+        let empty_cards = json_bytes(&serde_json::json!([]));
+        // 同名同类型 → 跳过
+        let zip1 = craft_zip(&[
+            ("cards.json", empty_cards.clone()),
+            ("templates.json", tpl_json("tAAA1111111111111", "角标一号")),
+        ]);
+        let r1 = store
+            .diy_zip_import(&zip1, "a.zip", &mut rng, "2026-12-17T10:00:00Z")
+            .unwrap();
+        assert_eq!(r1.templates_imported, 0);
+        assert!(r1
+            .skipped
+            .iter()
+            .any(|s| s.reason.contains("同名同类型预设已存在")));
+        // 同 id 不同名 → 跳过
+        let zip2 = craft_zip(&[
+            ("cards.json", empty_cards.clone()),
+            ("templates.json", tpl_json(&tid, "角标二号")),
+        ]);
+        let r2 = store
+            .diy_zip_import(&zip2, "b.zip", &mut rng, "2026-12-17T10:01:00Z")
+            .unwrap();
+        assert_eq!(r2.templates_imported, 0);
+        assert!(r2.skipped.iter().any(|s| s.reason.contains("预设已存在")));
+        let first = store.diy_template_get(&tid).unwrap().unwrap();
+        assert_eq!(first.name, "角标一号", "同 id 不覆盖既有预设");
+        // 新 id 新名 → 导入成功，"r,g,b" 字符串色值兼容
+        let zip3 = craft_zip(&[
+            ("cards.json", empty_cards),
+            ("templates.json", tpl_json("tBBB2222222222222", "角标三号")),
+        ]);
+        let r3 = store
+            .diy_zip_import(&zip3, "c.zip", &mut rng, "2026-12-17T10:02:00Z")
+            .unwrap();
+        assert_eq!(r3.templates_imported, 1);
+        let got = store
+            .diy_template_get("tBBB2222222222222")
+            .unwrap()
+            .unwrap();
+        assert_eq!(got.color_rgb, Some([9, 8, 7]));
+        assert_eq!(got.offset_x, 2.0);
+        assert_eq!(got.scale, 1.2);
     }
 }

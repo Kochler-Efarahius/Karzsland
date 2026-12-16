@@ -301,7 +301,7 @@ fn diy_numfield_edit_triggers_render() {
 fn diy_keyword_chip_toggles() {
     let mut h = diy_harness();
     wait_render(&mut h);
-    scroll_left_col(&mut h, 600.0);
+    scroll_left_col(&mut h, 680.0);
     h.get_by_label("词条 闪击").click();
     wait_settled(&mut h);
     with_app(&h, |a| {
@@ -370,17 +370,18 @@ fn diy_art_pick_requested() {
 fn diy_disabled_placeholders() {
     let mut h = diy_harness();
     wait_render(&mut h);
+    // T79 起 PNG / zip 导出已接通（可点；headless 下 rfd 请求被吞）。
     assert!(
-        h.get_by_label("导出 PNG（1000×1404）")
+        !h.get_by_label("导出 PNG（1000×1404）")
             .accesskit_node()
             .is_disabled(),
-        "导出 PNG 应为 T79 占位禁用"
+        "导出 PNG 应为可用（T79 接通）"
     );
     assert!(
-        h.get_by_label("打包 DIY zip")
+        !h.get_by_label("打包 DIY zip")
             .accesskit_node()
             .is_disabled(),
-        "打包 zip 应为 T79 占位禁用"
+        "打包 zip 应为可用（T79 接通）"
     );
     // 模板预设页导入 / 导出预设（T79 zip 通道）。
     h.get_by_label("模板预设").click();
@@ -798,4 +799,161 @@ fn diy_preset_save_apply_chain() {
         assert_eq!(a.diy_editor.st.presets.len(), 1);
         assert_eq!(a.diy_editor.st.presets[0].name, "坚守词条");
     });
+}
+
+// ============================================================================
+// T79：PNG 导出 + DIY zip 导出/导入全链
+// ============================================================================
+
+/// T79 临时文件落点（CARGO_TARGET_TMPDIR + 纳秒防撞）。
+fn t79_tmp(tag: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("t79-{tag}-{nanos}"))
+}
+
+/// PNG 导出链（产品 84）：右栏钮 headless 吞 rfd（不挂死）→ 直调
+/// begin_png_export（rfd 后半链）→ 等最新帧 → 1000×1404 PNG 落盘。
+#[test]
+fn diy_png_export_chain() {
+    let mut h = diy_harness();
+    wait_render(&mut h);
+    // 右栏钮在树 + 点击（headless 吞 rfd 请求——验证不挂死）。
+    scroll_right_col(&mut h, 900.0);
+    h.get_by_label("导出 PNG（1000×1404）").click();
+    h.run();
+    let out = t79_tmp("png");
+    std::fs::create_dir_all(&out).unwrap();
+    let file = out.join("试作_1000x1404_20261217120000.png");
+    with_app_mut(&h, |a| a.diy_editor.begin_png_export(file.clone()));
+    // 等落盘（渲染静默后下一帧编码写出）。
+    let mut written = false;
+    for _ in 0..200 {
+        h.run();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        if file.exists() {
+            written = true;
+            break;
+        }
+    }
+    assert!(written, "PNG 未在限定时间内落盘");
+    assert!(
+        !with_app(&h, |a| a.diy_editor.png_export_pending()),
+        "门应清位"
+    );
+    // 尺寸断言 = 1000×1404（产品 84）。
+    let bytes = std::fs::read(&file).unwrap();
+    let (w, hgt) =
+        image::GenericImageView::dimensions(&image::load_from_memory(&bytes).expect("PNG 解码"));
+    assert_eq!((w, hgt), (1000, 1404));
+}
+
+/// DIY zip 导出 → 导入往返 + 冲突改号（产品 89 / T79 全链）：
+/// UI 保存 → store 导出 zip（真国家图标目录）→ 软删清库 → 后台线程导入 →
+/// 报告浮层 + 库恢复；同包再导 → 冲突自动改号（原卡不动）。
+#[test]
+fn diy_zip_export_import_roundtrip_and_conflict() {
+    let (mut h, guard) = diy_store_harness("zip");
+    wait_render(&mut h);
+    // 保存当前卡（默认名「新制卡」）。
+    h.get_by_label("保存到 DIY 库").click();
+    wait_saved(&mut h);
+    let code = with_app(&h, |a| a.diy_editor.st.card.code.clone());
+    // 导出 zip（App 装配的真实国家图标目录 → icons/ 有图）。
+    let zip_path = guard.0.join("t79-roundtrip.zip");
+    let zip_len = with_app_mut(&h, |a| {
+        let bytes = a
+            .store
+            .as_ref()
+            .expect("store")
+            .diy_zip_export(&a.icon_dir)
+            .expect("整包导出");
+        std::fs::write(&zip_path, &bytes).unwrap();
+        bytes.len()
+    });
+    assert!(zip_len > 0, "导出非空");
+    // 清库（直驱 SQL——软删占码永不复用，占码会让往返变成改号；回收站 /
+    // purge 随 T81，此处用连接层清 diy_cards + diy_codes 让码位回到空闲）。
+    with_app_mut(&h, |a| {
+        let store = a.store.as_mut().expect("store");
+        store.conn().execute("DELETE FROM diy_cards", []).unwrap();
+        store.conn().execute("DELETE FROM diy_codes", []).unwrap();
+        store
+            .conn()
+            .execute("DELETE FROM diy_versions", [])
+            .unwrap();
+        assert!(store.diy_card_list().unwrap().is_empty());
+    });
+    // 后台线程导入（测试直调 begin 绕 rfd；默认 Context 仅取时间）。
+    let ctx = egui::Context::default();
+    with_app_mut(&h, |a| a.begin_diy_zip_import(&ctx, zip_path.clone()));
+    // 等完成（线程归还 Store）。
+    let mut done = false;
+    for _ in 0..200 {
+        h.run();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        if !with_app(&h, |a| a.diy_import_in_flight()) {
+            done = true;
+            break;
+        }
+    }
+    assert!(done, "导入未在限定时间内完成");
+    with_app(&h, |a| {
+        assert!(a.store.is_some(), "Store 已归还");
+        let report = a.diy_editor.last_zip_report().expect("结果浮层应有报告");
+        assert_eq!(report.imported, 1, "往返导入 1 张");
+        assert_eq!(
+            report.mapping.get(&code).map(String::as_str),
+            Some(code.as_str()),
+            "码未占用 → 原样保留"
+        );
+        assert!(report.reasons.is_empty());
+        assert!(!report.partial);
+        assert!(a.diy_editor.zip_report.active(), "结果浮层应打开");
+        assert_eq!(a.diy_editor.st.cards_cache.len(), 1, "页缓存已刷新");
+    });
+    // 冲突改号：同包再导（往返已把该码占回）→ 自动改号，现库卡不动。
+    with_app_mut(&h, |a| a.begin_diy_zip_import(&ctx, zip_path.clone()));
+    let mut done2 = false;
+    for _ in 0..200 {
+        h.run();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        if !with_app(&h, |a| a.diy_import_in_flight()) {
+            done2 = true;
+            break;
+        }
+    }
+    assert!(done2, "二次导入未完成");
+    with_app(&h, |a| {
+        let report = a.diy_editor.last_zip_report().expect("二次报告");
+        assert_eq!(report.imported, 1);
+        let new_code = report.mapping.get(&code).cloned().expect("映射");
+        assert_ne!(new_code, code, "冲突 → 改号");
+        assert_eq!(
+            report.reasons.get(&code).map(String::as_str),
+            Some("码已被占用（本库或包内重复）")
+        );
+        let owner = a
+            .store
+            .as_ref()
+            .expect("store")
+            .diy_card_get(&code)
+            .unwrap()
+            .expect("现库卡仍在");
+        assert_eq!(owner.name, "新制卡", "现库卡不动（码保留）");
+        let imported = a
+            .store
+            .as_ref()
+            .expect("store")
+            .diy_card_get(&new_code)
+            .unwrap()
+            .expect("改号卡入库");
+        assert_eq!(imported.name, "新制卡", "字段随包");
+        assert_eq!(a.diy_editor.st.cards_cache.len(), 2, "库内两张");
+    });
+    // 左栏压缩包块两钮在树（样机 11 布局）。
+    h.get_by_label("导入 DIY 压缩包");
+    h.get_by_label("导出 DIY 压缩包");
 }

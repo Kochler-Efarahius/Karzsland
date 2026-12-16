@@ -288,6 +288,16 @@ pub struct App {
     pending_confirm: PendingConfirm,
     /// 系统剪贴板（T47 粘贴导入读侧；写侧走 egui `copy_text` 平台出口）。
     clipboard: egui_winit::clipboard::Clipboard,
+    /// DIY zip 导入后台回传（T79）：线程搬走 Store（Connection 单写者随迁），
+    /// 完成后经信道归还；None = 无在途导入（在途期 self.store = None）。
+    diy_import_rx: Option<
+        std::sync::mpsc::Receiver<(
+            kz_store::Store,
+            kz_store::Result<kz_store::diy::DiyImportReport>,
+        )>,
+    >,
+    /// DIY 导入进度浮层（在途遮罩；完成 / 失败即关）。
+    diy_import_progress: widgets::modal::Modal,
     /// T26 坏库自愈提示（决策 #22）：sw 宿主启动时赋值，首帧转 toast 后置 None。
     pub startup_recovery: Option<String>,
     /// 启动时卡组读失败的原因（读失败 ≠ 没有卡组）：首帧转 toast 后置 None。
@@ -452,6 +462,8 @@ pub fn build_app_ctx(
         pending_confirm: PendingConfirm::DeleteDeck,
         // SAFETY: 不传显示句柄（Windows 的 arboard 不需要；sw 探针同款，坑 #0 口径）。
         clipboard: unsafe { egui_winit::clipboard::Clipboard::new(None) },
+        diy_import_rx: None,
+        diy_import_progress: widgets::modal::Modal::new(),
         decks,
         store,
         startup_recovery: None,
@@ -660,6 +672,217 @@ impl App {
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
         self.diy_editor.set_preset_img(slot, bytes, name);
+    }
+
+    /// T79 导出 PNG（产品 84 / 旧版 exportPng 口径）：默认名 =
+    /// `{卡名}_1000x1404_{yyyyMMddHHmmss}.png`（卡名空 = 「未命名」；Windows
+    /// 非法字符清洗同 image_file_name 口径）→ rfd 保存 → 页内等最新帧编码落盘
+    ///（DiyPage PNG 门）。headless 吞请求（rfd 同步模态会挂死测试）。
+    fn export_diy_png(&mut self, _ctx: &egui::Context) {
+        if self.window_hwnd.is_none() {
+            return;
+        }
+        let name = self.diy_editor.st.card.name.trim().to_owned();
+        let base: String = if name.is_empty() {
+            "未命名".to_owned()
+        } else {
+            name.chars()
+                .map(|c| {
+                    if c.is_control() || "\\/:*?\"<>|".contains(c) {
+                        '_'
+                    } else {
+                        c
+                    }
+                })
+                .collect()
+        };
+        let stamp: String = kz_store::now_iso()
+            .chars()
+            .filter(|c| c.is_ascii_digit())
+            .take(14)
+            .collect();
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("PNG 图片", &["png"])
+            .set_file_name(format!("{base}_1000x1404_{stamp}.png"))
+            .save_file()
+        else {
+            return; // 用户取消
+        };
+        self.diy_editor.begin_png_export(path);
+    }
+
+    /// T79 打包 DIY zip（产品 89）：rfd 保存（默认 `DIY导出_{时间戳}.zip`）→
+    /// store 整包导出（icons 源 = 国家图标目录）→ 落盘 toast 报路径。headless
+    /// 同 [`Self::import_diy_art`] 吞请求。
+    fn export_diy_zip(&mut self, ctx: &egui::Context) {
+        if self.window_hwnd.is_none() {
+            return;
+        }
+        let Some(store) = self.store.as_ref() else {
+            self.toast
+                .show(ctx, widgets::toast::Kind::Warn, "用户库未打开，无法导出");
+            return;
+        };
+        let stamp: String = kz_store::now_iso()
+            .chars()
+            .filter(|c| c.is_ascii_digit())
+            .take(14)
+            .collect();
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("zip 压缩包", &["zip"])
+            .set_file_name(format!("DIY导出_{stamp}.zip"))
+            .save_file()
+        else {
+            return; // 用户取消
+        };
+        match store.diy_zip_export(&self.icon_dir) {
+            Ok(bytes) => match std::fs::write(&path, &bytes) {
+                Ok(()) => self.toast.show(
+                    ctx,
+                    widgets::toast::Kind::Success,
+                    format!("已导出 DIY zip {}", path.display()),
+                ),
+                Err(e) => self.toast.show(
+                    ctx,
+                    widgets::toast::Kind::Error,
+                    format!("写入文件失败：{e}"),
+                ),
+            },
+            Err(e) => self
+                .toast
+                .show(ctx, widgets::toast::Kind::Error, format!("导出失败：{e}")),
+        }
+    }
+
+    /// T79 导入 DIY 压缩包：rfd 选文件 → [`Self::begin_diy_zip_import`]。
+    fn import_diy_zip_from_dialog(&mut self, ctx: &egui::Context) {
+        if self.window_hwnd.is_none() {
+            return;
+        }
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("zip 压缩包", &["zip"])
+            .pick_file()
+        else {
+            return; // 用户取消
+        };
+        self.begin_diy_zip_import(ctx, path);
+    }
+
+    /// T79 整包导入（后台线程）：Store 随线程迁出（Connection 单写者随迁），
+    /// 完成经信道归还；在途画进度浮层挡交互。测试直调本方法（绕 rfd）。
+    pub fn begin_diy_zip_import(&mut self, ctx: &egui::Context, path: std::path::PathBuf) {
+        if self.diy_import_rx.is_some() {
+            self.toast
+                .show(ctx, widgets::toast::Kind::Warn, "已有导入在进行");
+            return;
+        }
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) => {
+                self.toast.show(
+                    ctx,
+                    widgets::toast::Kind::Error,
+                    format!("读取文件失败：{e}"),
+                );
+                return;
+            }
+        };
+        let Some(mut store) = self.store.take() else {
+            self.toast
+                .show(ctx, widgets::toast::Kind::Warn, "用户库未打开，无法导入");
+            return;
+        };
+        let note = path
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let now = kz_store::now_iso();
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.diy_import_rx = Some(rx);
+        self.diy_import_progress.open(ctx.time());
+        ctx.request_repaint();
+        std::thread::spawn(move || {
+            let mut rng = kz_core::Rng::new(seed);
+            let result = store.diy_zip_import(&bytes, &note, &mut rng, &now);
+            let _ = tx.send((store, result));
+        });
+    }
+
+    /// T79 测试探针：DIY zip 导入是否在途（Store 已迁出未归还）。
+    pub fn diy_import_in_flight(&self) -> bool {
+        self.diy_import_rx.is_some()
+    }
+
+    /// T79 导入回传轮询 + 在途进度浮层（App::ui 每帧调）：完成 → 归还 Store、
+    /// 刷新 DIY 页缓存、toast 摘要 + 结果浮层。
+    fn poll_diy_import(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        if self.diy_import_rx.is_none() {
+            return;
+        }
+        let done = self
+            .diy_import_rx
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok());
+        match done {
+            Some((store, result)) => {
+                self.diy_import_rx = None;
+                self.store = Some(store);
+                self.diy_import_progress.close(ctx.time());
+                match result {
+                    Ok(report) => {
+                        // T80 接：卡牌库 DIY 索引刷新钩子（App.diy 缓存重建此处先留）。
+                        let store = self.store.as_ref().expect("刚归还");
+                        self.diy_editor.refresh_library(store);
+                        let summary = format!(
+                            "已导入 {} 张 · 预设 {} 条 · 跳过 {}",
+                            report.imported,
+                            report.templates_imported,
+                            report.skipped.len()
+                        );
+                        self.toast.show(ctx, widgets::toast::Kind::Success, summary);
+                        self.diy_editor.zip_report.open(ctx.time(), report);
+                    }
+                    Err(e) => {
+                        let msg = format!("导入失败：{e}");
+                        self.toast.show(ctx, widgets::toast::Kind::Error, msg);
+                    }
+                }
+            }
+            None => {
+                // 在途：遮罩 + 进度面板，定时唤醒保帧循环。
+                let Some((t, _)) = self.diy_import_progress.progress(ctx) else {
+                    return;
+                };
+                self.diy_import_progress.mask(ui, t);
+                widgets::modal::panel(
+                    ui,
+                    "diy_import_progress_panel",
+                    egui::Vec2::new(320.0, 130.0),
+                    t,
+                    |_ui, panel, p| {
+                        p.text(
+                            egui::Pos2::new(panel.center().x, panel.top() + 46.0),
+                            egui::Align2::CENTER_CENTER,
+                            "正在导入 DIY 压缩包…",
+                            egui::FontId::proportional(13.0),
+                            crate::style::INK,
+                        );
+                        p.text(
+                            egui::Pos2::new(panel.center().x, panel.top() + 78.0),
+                            egui::Align2::CENTER_CENTER,
+                            "导入期间用户库暂不可用",
+                            egui::FontId::proportional(11.0),
+                            crate::style::DIM,
+                        );
+                    },
+                );
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            }
+        }
     }
 
     /// T59 图片导入管线（选文件与系统拖入共用汇合点）：逐文件独立成败（旧版
@@ -1498,6 +1721,18 @@ impl App {
                 if let Some(slot) = self.diy_editor.requested_preset_pick.take() {
                     self.import_diy_preset_img(ctx, slot);
                 }
+                // T79 导出 PNG：rfd 保存 → 等最新帧 → 1000×1404 落盘。
+                if std::mem::take(&mut self.diy_editor.requested_png_export) {
+                    self.export_diy_png(ctx);
+                }
+                // T79 打包 DIY zip（右栏钮 / 左栏导出钮同函数）。
+                if std::mem::take(&mut self.diy_editor.requested_zip_export) {
+                    self.export_diy_zip(ctx);
+                }
+                // T79 导入 DIY 压缩包：rfd 选文件 → 后台线程整包导入。
+                if std::mem::take(&mut self.diy_editor.requested_zip_import) {
+                    self.import_diy_zip_from_dialog(ctx);
+                }
             } else if self.route.current == pages::Page::Home {
                 // T22-②③：一二三屏+页底（hero M-19 + 轮播 + 今日一卡 + 页底三列）。
                 let shots_dir = self.shots_dir.clone();
@@ -1622,6 +1857,9 @@ impl App {
         if self.pack_report.active() {
             self.pack_report.show(ui);
         }
+
+        // DIY zip 导入（T79）：后台线程回传轮询（在途画进度浮层 + 保帧唤醒）。
+        self.poll_diy_import(ui, ctx);
 
         // 新建卡组浮层（T28）：画在页面内容之上（不随 M-01 淡入透明）；
         // 「创建并进入编辑器」→ 关浮层 + 写库（M4 前编辑器未实装，回卡组库提示）。

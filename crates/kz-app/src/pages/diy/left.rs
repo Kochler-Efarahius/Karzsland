@@ -38,6 +38,10 @@ pub enum LeftAction {
     PickArt,
     /// 预设输入图上传（Preset 模式；槽位见 [`super::state::PresetSlot`]）。
     PickPresetImg(super::state::PresetSlot),
+    /// 导入 DIY 压缩包（T79）→ app.rs rfd 选文件 → 后台整包导入。
+    ZipImport,
+    /// 导出 DIY 压缩包（T79）→ app.rs rfd 保存 → store 整包导出。
+    ZipExport,
 }
 
 /// 左栏一帧（内容本体；滚动与面板内边距由 [`super::DiyPage`] 编排）。
@@ -58,7 +62,24 @@ pub fn show(ui: &mut egui::Ui, st: &mut DiyEditorState) -> LeftAction {
 }
 
 fn left_content(ui: &mut egui::Ui, st: &mut DiyEditorState) -> LeftAction {
+    let mut action = LeftAction::None;
     let now = ui.ctx().time();
+
+    // DIY 压缩包（T79，样机 11 左栏顶）：小标题 + 导入 / 导出两枚边框钮。
+    // 全模式常驻（压缩包是库级操作，不随编辑模式）。
+    ui.label(RichText::new("DIY 压缩包").font(style::label_strong()));
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+        let w = ((ui.available_width() - 8.0) / 2.0).max(30.0);
+        if zip_btn(ui, w, "导入", "导入 DIY 压缩包") {
+            action = LeftAction::ZipImport;
+        }
+        if zip_btn(ui, w, "导出", "导出 DIY 压缩包") {
+            action = LeftAction::ZipExport;
+        }
+    });
+    ui.add_space(14.0);
 
     // 页头（Y1：题 = 当前模式；副标 = 模式英文 · 尺寸）。
     ui.label(RichText::new(st.mode.label()).font(style::detail_name_font()));
@@ -109,11 +130,17 @@ fn left_content(ui: &mut egui::Ui, st: &mut DiyEditorState) -> LeftAction {
     });
     ui.add_space(16.0);
 
-    match st.mode {
+    // 表单动作与压缩包钮同帧命中不可能（不同区域），zip 钮优先上报。
+    let form_action = match st.mode {
         Mode::Common(_) => common_form(ui, st, now),
         Mode::Location => location_form(ui, st, now),
         Mode::Flash => flash_form(ui, st, now),
         Mode::Preset => preset_form(ui, st),
+    };
+    if action != LeftAction::None {
+        action
+    } else {
+        form_action
     }
 }
 
@@ -1312,6 +1339,33 @@ fn group_header(ui: &mut egui::Ui, num: &str, title: &str, hint: &str) {
 }
 
 /// 段钮（kz-seg4/seg2 口径：28px 高、1px hair 描边、选中黑底反白）。定宽变体。
+/// DIY 压缩包边框钮（T79；1px hair 描边 + 悬停反色，样机 11「导入/导出」口径；
+/// a11y 名独立于钮面文案——kittest 按名唯一定位）。
+fn zip_btn(ui: &mut egui::Ui, w: f32, label: &str, a11y: &str) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, a11y.to_owned())
+    });
+    let p = ui.painter();
+    if resp.hovered() {
+        p.rect_filled(rect, 0.0, style::HAIR);
+    }
+    pixel::stroke_rect(
+        p,
+        rect,
+        Stroke::new(1.0, style::HAIR),
+        egui::StrokeKind::Inside,
+    );
+    p.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        style::label(),
+        style::INK,
+    );
+    resp.clicked()
+}
+
 fn seg_fixed(
     ui: &mut egui::Ui,
     w: f32,
