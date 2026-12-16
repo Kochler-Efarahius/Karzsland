@@ -104,6 +104,39 @@ impl Canvas {
         }
     }
 
+    /// 实色像素按覆盖度 `a`（0–255）做预乘 over 混合（canvas `fill`/`fillText`
+    /// 的 AA 覆盖度口径：先 premul=round(c·a/255)，再走与 [`Canvas::paste`] 同一条
+    /// over 链）。文字与几何底板的光栅化都落到这里。
+    pub fn blend_solid(&mut self, x: i64, y: i64, rgb: [u8; 3], a: u8) {
+        if a == 0 || x < 0 || y < 0 || x >= self.w as i64 || y >= self.h as i64 {
+            return;
+        }
+        let idx = ((y as u32) * self.w + x as u32) as usize * 4;
+        let keep = u32::from(255 - a);
+        let mut out = [0u8; 4];
+        for c in 0..3 {
+            let sp = div255_round(u32::from(rgb[c]) * u32::from(a));
+            out[c] = sp.saturating_add(div255_round(u32::from(self.buf[idx + c]) * keep));
+        }
+        out[3] = a.saturating_add(div255_round(u32::from(self.buf[idx + 3]) * keep));
+        self.buf[idx..idx + 4].copy_from_slice(&out);
+    }
+
+    /// 缩放贴图（canvas `drawImage(img, x, y, w, h)` 同义）：源先按目标盒
+    /// `Triangle`（双线性级）重采样，再走 [`Canvas::paste`] 同一条预乘链。
+    ///
+    /// 与 skia 的差异：目标盒按 round 取整（skia 对小数目标盒有解析边缘 AA）；
+    /// T75 的缩放图层（插画 / 角标）无逐像素基准，误差可接受（见 T75 验收文档）。
+    pub fn paste_scaled(&mut self, src: &RgbaImage, x: f32, y: f32, w: f32, h: f32) {
+        if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        let tw = (w.round() as i64).max(1) as u32;
+        let th = (h.round() as i64).max(1) as u32;
+        let scaled = image::imageops::resize(src, tw, th, image::imageops::FilterType::Triangle);
+        self.paste(&scaled, x.round() as i64, y.round() as i64);
+    }
+
     /// 圆角裁剪：按 APK 原始路径（`moveTo(r,0) → lineTo(w−r,0) →
     /// quadraticCurveTo(w,0,w,r) → … → closePath`，r=29，控制点在角点）构建
     /// tiny-skia 路径，用其抗锯齿扫描覆盖度缩放预乘缓冲（canvas `clip()` 同义）。
@@ -268,5 +301,44 @@ mod tests {
         let p = c.to_rgba8().get_pixel(0, 0).0;
         // α: 128 + round(128·127/255) = 128 + 64 = 192（canvas 同式）
         assert_eq!(p[3], 192);
+    }
+
+    /// blend_solid 与 paste 同一条预乘链：a=204 的实色 (198,134,52) over
+    /// (47,51,47) 应与 `paste` 一个 (198,134,52,204) 像素结果一致（T74 样张
+    /// K 徽章实测点 (167,117,51)）。
+    #[test]
+    fn blend_solid_matches_paste_quantization() {
+        let mut a = Canvas::new(1, 1);
+        a.paste(&one_pixel([47, 51, 47, 255]), 0, 0);
+        a.blend_solid(0, 0, [198, 134, 52], 204);
+        let mut b = Canvas::new(1, 1);
+        b.paste(&one_pixel([47, 51, 47, 255]), 0, 0);
+        b.paste(&one_pixel([198, 134, 52, 204]), 0, 0);
+        assert_eq!(a.to_rgba8().get_pixel(0, 0), b.to_rgba8().get_pixel(0, 0));
+        assert_eq!(a.to_rgba8().get_pixel(0, 0), &Rgba([167, 117, 51, 255]));
+        // 越界 / a=0 安全
+        a.blend_solid(-1, 0, [1, 2, 3], 255);
+        a.blend_solid(0, -1, [1, 2, 3], 255);
+        a.blend_solid(0, 0, [9, 9, 9], 0);
+    }
+
+    #[test]
+    fn paste_scaled_sizes_and_clips() {
+        let mut src = RgbaImage::new(10, 10);
+        for p in src.pixels_mut() {
+            *p = Rgba([200, 100, 50, 255]);
+        }
+        let mut c = Canvas::new(1000, 1404);
+        c.paste_scaled(&src, 10.4, 20.6, 30.2, 40.8);
+        let img = c.to_rgba8();
+        // round 定位/定盒：30×41 @(10,21)
+        assert_eq!(img.get_pixel(12, 22), &Rgba([200, 100, 50, 255]));
+        assert_eq!(img.get_pixel(39, 61), &Rgba([200, 100, 50, 255]));
+        assert_eq!(img.get_pixel(40, 61), &Rgba([0, 0, 0, 0]));
+        // 非法盒 no-op
+        c.paste_scaled(&src, 0.0, 0.0, 0.0, 10.0);
+        c.paste_scaled(&src, 0.0, 0.0, f32::NAN, 10.0);
+        // 越界放大不 panic
+        c.paste_scaled(&src, -5.0, -5.0, 2000.0, 2000.0);
     }
 }
