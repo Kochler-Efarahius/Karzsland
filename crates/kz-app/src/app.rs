@@ -3117,25 +3117,25 @@ impl App {
             self.open_restore_confirm(ctx, name);
         }
         if std::mem::take(&mut self.settings_page.open_trash_request) {
-            // 无库闸（R5a 第 5 条，A8 对齐项）：同函数备份 / 恢复都有 Warn，此处补齐
-            // ——不开空浮层。
-            if self.store.is_none() {
+            // 无库 / 读失败闸（R5a 第 5 条 + A8 挂账对齐项，fix-B5 任务 5）：同函数
+            // 备份 / 恢复都有 Warn，此处补齐——读失败同样不开空浮层（用户会把空
+            // 浮层误读为「回收站为空」）。
+            let Some(store) = self.store.as_ref() else {
                 self.toast.show(
                     ctx,
                     widgets::toast::Kind::Warn,
                     "用户库未打开，无法打开回收站",
                 );
                 return;
+            };
+            match store.trash_list() {
+                Ok(entries) => self.deck_trash.open(ctx.time(), entries),
+                Err(e) => self.toast.show(
+                    ctx,
+                    widgets::toast::Kind::Warn,
+                    format!("回收站读取失败：{e}"),
+                ),
             }
-            let entries = self
-                .store
-                .as_ref()
-                .map(|s| s.trash_list())
-                .transpose()
-                .ok()
-                .flatten()
-                .unwrap_or_default();
-            self.deck_trash.open(ctx.time(), entries);
         }
     }
 
@@ -3313,6 +3313,10 @@ impl App {
                 }
             }
             Err(e) => {
+                // A8 挂账（fix-B5 任务 2）：重开失败后 store 停 None、路由不切，设置页
+                // 锚相等会让 `ensure_loaded` 永不触发、页面停在旧库缓存。回到「尚未加载」
+                // 态，下一帧按 None 重读（值回默认、备份列表清空）——复用任务 1 的单一机制。
+                self.settings_page.mark_unloaded();
                 self.toast.show(
                     ctx,
                     widgets::toast::Kind::Error,

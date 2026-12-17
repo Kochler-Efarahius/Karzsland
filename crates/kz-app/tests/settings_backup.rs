@@ -93,6 +93,237 @@ fn with_app<R>(h: &Harness<'static, HeldApp>, f: impl FnOnce(&App) -> R) -> R {
     f(g.as_ref().expect("app"))
 }
 
+/// 启动直落指定页（决策 #56：`state.last_page` → `Route::starting_at`，不 switch_to
+/// ——`switched_at = 0.0` 正是 A8 F1 的复现口：设置页 `loaded_at` 缺省 0.0 相等，
+/// 首次 `ensure_loaded` 永不触发）。
+fn harness_landing(state: AppState, store: kz_store::Store) -> Harness<'static, HeldApp> {
+    let holder: HeldApp = Default::default();
+    let setup_holder = holder.clone();
+    let h = Harness::builder()
+        .with_size(egui::vec2(1440.0, 1400.0))
+        .with_max_steps(64)
+        .with_context_setup(move |ctx| {
+            let app = build_app_ctx(
+                ctx,
+                load_official().expect("官方数据加载失败"),
+                false,
+                Some(PathBuf::from(".kittest-no-media")),
+                state,
+                Some(store),
+            );
+            *setup_holder.lock().unwrap() = Some(app);
+        })
+        .build_ui_state(
+            move |ui, app: &mut HeldApp| {
+                app.lock()
+                    .unwrap()
+                    .as_mut()
+                    .expect("with_context_setup 未构造 App")
+                    .ui(ui);
+            },
+            holder,
+        );
+    h
+}
+
+/// 上次退出停在设置页 → 本次启动直落设置页（A8 F1）：备份列表必须首帧载入，
+/// 信息行计数与磁盘一致、每行「恢复」钮在场。
+#[test]
+fn startup_on_settings_page_loads_backup_list() {
+    let temp = temp_dir("startup-settings");
+    let db = temp.join("user.db");
+    let backups = temp.join("backups");
+    let images = temp.join("images");
+    std::fs::create_dir_all(&images).unwrap();
+    let store = kz_store::Store::open(&db).expect("打开临时用户库");
+    // 预置今日每日备份：启动后台判重即退，避免每日线程竞写列表（restore 用例同口径）。
+    kz_store::create_backup(&db, &images, &backups, kz_store::BackupKind::Daily).unwrap();
+    let manual =
+        kz_store::create_backup(&db, &images, &backups, kz_store::BackupKind::Manual).unwrap();
+    drop(store);
+
+    let state = AppState {
+        last_page: Some("settings".to_owned()),
+        ..Default::default()
+    };
+    let mut h = harness_landing(state, kz_store::Store::open(&db).unwrap());
+    h.run();
+    assert_eq!(
+        with_app(&h, |a| a.settings_page.backups().len()),
+        2,
+        "启动直落设置页应首帧载入备份列表（每日+手动）"
+    );
+    assert!(
+        h.query_by_label_contains(&format!("恢复{}", manual.name))
+            .is_some(),
+        "备份行的恢复按钮应出现"
+    );
+    assert_eq!(
+        with_app(&h, |a| a.settings_page.backups().len()),
+        kz_store::list_backups(&backups).len(),
+        "页内计数应与磁盘一致"
+    );
+    drop(h);
+    std::fs::remove_dir_all(&temp).ok();
+}
+
+/// 同上落点 + 手动备份已满 7：直点「立即备份」必须先出确认浮层（草图态样
+/// 「手动备份已满 7 份」），不得因页缓存为空绕过、静默轮换最旧一份。
+#[test]
+fn startup_on_settings_page_full_backup_still_confirms() {
+    let temp = temp_dir("startup-full7");
+    let db = temp.join("user.db");
+    let backups = temp.join("backups");
+    let images = temp.join("images");
+    std::fs::create_dir_all(&images).unwrap();
+    let store = kz_store::Store::open(&db).expect("打开临时用户库");
+    kz_store::create_backup(&db, &images, &backups, kz_store::BackupKind::Daily).unwrap();
+    for _ in 0..7 {
+        kz_store::create_backup(&db, &images, &backups, kz_store::BackupKind::Manual).unwrap();
+    }
+    drop(store);
+    let manuals = || -> usize {
+        kz_store::list_backups(&backups)
+            .into_iter()
+            .filter(|b| b.kind == kz_store::BackupKind::Manual)
+            .count()
+    };
+    assert_eq!(manuals(), 7);
+
+    let state = AppState {
+        last_page: Some("settings".to_owned()),
+        ..Default::default()
+    };
+    let mut h = harness_landing(state, kz_store::Store::open(&db).unwrap());
+    h.run();
+    assert_eq!(
+        with_app(&h, |a| a
+            .settings_page
+            .backups()
+            .iter()
+            .filter(|b| b.kind == kz_store::BackupKind::Manual)
+            .count()),
+        7,
+        "页缓存应载入 7 份手动备份（满 7 判定的输入）"
+    );
+    h.get_by_label_contains("立即备份").click();
+    h.run();
+    // 浮层标题是画布文本不进树（坑 #36 同口径），按钮才是节点。
+    assert!(with_app(&h, |a| a.confirm.active()), "满 7 应出确认浮层");
+    assert!(h.query_by_label("继续备份").is_some(), "确认钮应可见");
+    assert_eq!(manuals(), 7, "确认前不应创建/轮换");
+    drop(h);
+    std::fs::remove_dir_all(&temp).ok();
+}
+
+/// 恢复后重开库失败（A8 挂账，fix-B5 任务 2）：坏备份（meta 表在、schema_version
+/// 行被删）能过 `backup_valid` 并被 restore 换库成功，但 `open_user_db` 迁移必败；
+/// 目录里无 safe-* 可自愈（测试不经 open_user_db 开库）——恰命中 app.rs 的失败分支。
+/// 修前：store 停 None、路由不切、设置页缓存陈旧且 `ensure_loaded` 不触发；修后：
+/// 设置页回到「尚未加载」，下一帧按 None 重读（值回默认、备份列表清空）。
+#[test]
+fn restore_reopen_failure_resets_settings_page_cache() {
+    let temp = temp_dir("restore-reopen-fail");
+    let db = temp.join("user.db");
+    let backups = temp.join("backups");
+    let images = temp.join("images");
+    std::fs::create_dir_all(&images).unwrap();
+    let mut store = kz_store::Store::open(&db).expect("打开临时用户库");
+    // 今日每日份：启动后台判重即退，不与恢复链路竞写。
+    kz_store::create_backup(&db, &images, &backups, kz_store::BackupKind::Daily).unwrap();
+    let broken =
+        kz_store::Store::open(&backups.join("manual-20990101-010101.db")).expect("建坏备份底库");
+    broken
+        .conn()
+        .execute_batch("DELETE FROM meta WHERE key='schema_version';")
+        .expect("删版本标记");
+    drop(broken); // 关连接：WAL 落主文件，坏备份定形
+                  // 页缓存一个非默认真值：恢复失败后不得残留。
+    store
+        .setting_set(kz_core::settings::keys::REDUCE_MOTION, "true")
+        .expect("写减少动效");
+    drop(store);
+
+    let state = AppState {
+        last_page: Some("settings".to_owned()),
+        ..Default::default()
+    };
+    let mut h = harness_landing(state, kz_store::Store::open(&db).unwrap());
+    h.run();
+    assert!(
+        with_app(&h, |a| a.settings_page.reduce_motion()),
+        "前置：页缓存应已载入 reduce_motion=true"
+    );
+    assert_eq!(
+        with_app(&h, |a| a.settings_page.backups().len()),
+        2,
+        "前置：备份列表应已载入（每日+坏份）"
+    );
+    // 走 UI 恢复坏备份：换库成功、重开失败。
+    h.get_by_label("恢复manual-20990101-010101.db").click();
+    h.run();
+    assert!(h.query_by_label("确认恢复").is_some(), "恢复确认浮层应出现");
+    h.get_by_label("确认恢复").click();
+    h.run();
+    assert!(
+        with_app(&h, |a| a.store.is_none()),
+        "重开失败后 store 应停为 None（分支命中的证据）"
+    );
+    let toast = with_app(&h, |a| a.toast.last_text().map(str::to_owned));
+    assert!(
+        toast
+            .as_deref()
+            .is_some_and(|t| t.contains("恢复后重开用户库失败")),
+        "应有重开失败提示：{toast:?}"
+    );
+    assert_eq!(
+        with_app(&h, |a| a.route.current),
+        Page::Settings,
+        "失败分支不切路由（现状口径）"
+    );
+    assert!(
+        !with_app(&h, |a| a.settings_page.reduce_motion()),
+        "设置页值缓存应按 None 重读回默认，不得残留旧库值"
+    );
+    assert!(
+        with_app(&h, |a| a.settings_page.backups().is_empty()),
+        "备份列表不得残留旧库数据"
+    );
+    drop(h);
+    std::fs::remove_dir_all(&temp).ok();
+}
+
+/// 库在但 `trash_list` 读失败（fix-B5 任务 5，A8 挂账对齐项）：Warn、不开空浮层
+/// （修前 `unwrap_or_default()` 静默开浮层，用户误读为「回收站为空」）。
+#[test]
+fn open_trash_read_failure_warns_and_stays_closed() {
+    let temp = temp_dir("trash-read-fail");
+    let db = temp.join("user.db");
+    let store = kz_store::Store::open(&db).expect("打开临时用户库");
+    // 库在、回收站表缺失：trash_list 必败（模拟读失败，无需另开写连接）。
+    store
+        .conn()
+        .execute_batch("DROP TABLE trash;")
+        .expect("删回收站表");
+    let mut h = harness(store);
+    h.run();
+    h.get_by_label_contains("打开回收站").click();
+    h.run();
+    assert!(
+        !with_app(&h, |a| a.deck_trash.active()),
+        "读失败不应打开回收站浮层"
+    );
+    let toast = with_app(&h, |a| a.toast.last_text().map(str::to_owned));
+    assert!(
+        toast
+            .as_deref()
+            .is_some_and(|t| t.contains("回收站读取失败")),
+        "读失败应给 Warn 提示：{toast:?}"
+    );
+    drop(h);
+    std::fs::remove_dir_all(&temp).ok();
+}
+
 /// 手动备份（产品 92 前半）：不满 7 直接建（列表多一份）；满 7 先弹确认浮层
 /// （说明移除最早一份），确认后才建 + 轮换（8 建 7 留，最早的消失）。
 #[test]

@@ -114,7 +114,10 @@ pub struct SettingsPage {
     /// 创建 / 恢复后由 app.rs 再刷。无库 = 空（空态文案「还没有备份」）。
     backups: Vec<kz_store::BackupItem>,
     /// 进页 reload 锚（`Route::switched_at`；值变 = 切过页，重读一次）。
-    loaded_at: f64,
+    /// None = 尚未加载（A8 F1：启动直落本页时 `Route::starting_at` 的
+    /// `switched_at = 0.0` 与 f64 缺省 0.0 相等，首次 `ensure_loaded` 永不触发——
+    /// 显式「未加载」态保证首进必载一次）。
+    loaded_at: Option<f64>,
     /// 本帧累计的待落库键值（app.rs 取走落 `setting_set`，失败 toast）。
     pending_writes: Vec<(String, String)>,
     /// 键位表 UI 缓存（T92：动作 id → 键位串列表）。reload 从 store 容错读；
@@ -182,14 +185,21 @@ impl SettingsPage {
         self.trash_count = store.and_then(|s| s.trash_list().ok().map(|l| l.len()));
     }
 
-    /// 进页首帧 reload 一次（`switched_at` 变 = 刚切进本页）。
+    /// 进页首帧 reload 一次（`switched_at` 变 = 刚切进本页；尚未加载 = 必载）。
     pub fn ensure_loaded(&mut self, store: Option<&kz_store::Store>, switched_at: f64) {
-        if self.loaded_at != switched_at {
-            self.loaded_at = switched_at;
+        if self.loaded_at != Some(switched_at) {
+            self.loaded_at = Some(switched_at);
             self.reload(store);
             // 备份列表（T83）：与页面值同拍重读（读目录 + 每份校验，≤14+3 份毫秒级）。
             self.reload_backups(store.map(|s| backups_dir_of(s.db_path())).as_deref());
         }
+    }
+
+    /// 回到「尚未加载」态（A8 挂账 / fix-B5 任务 2：恢复后重开库失败分支用——
+    /// store 已 None、路由未切，锚相等会让 `ensure_loaded` 永不触发；置 None 后
+    /// 下一帧按当前 store 重读一次，复用上面单一机制，不另起第二套刷新链）。
+    pub fn mark_unloaded(&mut self) {
+        self.loaded_at = None;
     }
 
     /// 重读备份列表（T83）。`None` = 无库，清空（快照确定性空态）。

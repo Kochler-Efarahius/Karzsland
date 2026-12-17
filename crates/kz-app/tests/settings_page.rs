@@ -582,3 +582,141 @@ fn hotkey_record_m18_highlight_three_frames() {
         let _ = img.save(dir.join("m18_settled.png"));
     }
 }
+
+// ═══════════════════════════ 顶栏统计 · 全隐藏端到端 ═══════════════════════════
+
+/// 顶栏四统计全部取消（需求方 2026-12-18 拍板「允许全隐藏」；读侧 kz-core fix-B3
+/// 任务 5：空数组原样返回）端到端：逐个取消 → 落库 `[]`、顶栏当帧不再渲染统计、
+/// App 缓存全 false；切到别的页再回来，四个勾选框仍是未勾（读侧不再回落默认）。
+#[test]
+fn topbar_stats_all_hidden_end_to_end() {
+    let temp = temp_db("topbar-all-hidden");
+    let mut h = settings_harness(
+        (1440.0, 794.0),
+        Some(kz_store::Store::open(&temp.join("user.db")).expect("打开临时用户库")),
+    );
+    h.run();
+    // 初始默认两项（cards/diy）。
+    assert_eq!(
+        with_app(&h, |a| a.topbar_stats_shown),
+        [true, true, false, false]
+    );
+    assert!(
+        h.query_by_label_contains("顶栏统计 总卡牌数").is_some(),
+        "初始顶栏应渲染统计区"
+    );
+    // 逐个取消已勾的两项 → 第二次写入 `[]`。
+    h.get_by_label("总卡牌数：已勾选").click();
+    h.run();
+    h.get_by_label("DIY 卡牌数：已勾选").click();
+    h.run();
+    assert_eq!(with_app(&h, |a| a.topbar_stats_shown), [false; 4]);
+    assert_eq!(
+        with_app(&h, |a| a
+            .store
+            .as_ref()
+            .unwrap()
+            .setting_get(kz_core::settings::keys::TOPBAR_STATS)
+            .unwrap()),
+        Some("[]".to_owned()),
+        "全取消应落库空数组（写侧放行）"
+    );
+    assert!(
+        h.query_by_label_contains("顶栏统计 总卡牌数").is_none()
+            && h.query_by_label_contains("顶栏统计 DIY 卡牌数").is_none(),
+        "顶栏不应再渲染任何统计"
+    );
+    // 切到别的页再回来：读侧原样读回 `[]`，四个框仍是未勾、顶栏仍无统计。
+    h.state()
+        .lock()
+        .unwrap()
+        .as_mut()
+        .expect("app")
+        .route
+        .switch_to(Page::Cards, 2.0);
+    h.run();
+    h.state()
+        .lock()
+        .unwrap()
+        .as_mut()
+        .expect("app")
+        .route
+        .switch_to(Page::Settings, 3.0);
+    h.run();
+    assert_eq!(
+        with_app(&h, |a| a.topbar_stats_shown),
+        [false; 4],
+        "切页回来 App 顶栏缓存应保持全隐藏"
+    );
+    for label in ["总卡牌数", "DIY 卡牌数", "卡组数", "白板数"] {
+        assert!(
+            h.query_by_label(&format!("{label}：未勾选")).is_some(),
+            "切页回来 {label} 应保持未勾"
+        );
+    }
+    assert!(
+        h.query_by_label_contains("顶栏统计 总卡牌数").is_none(),
+        "切页回来顶栏仍不应渲染统计"
+    );
+    drop(h);
+    let _ = std::fs::remove_dir_all(&temp);
+}
+
+// ═══════════════════════════ DIY 上限 · 数字输入三分支 ═══════════════════════════
+
+/// num_row 交互（A8 F3）：整值写入走 accesskit SetValue（egui 0.38 TextEdit 的
+/// `changed` 在该路径置位；board_page 重命名用例同款）。域内直接落库、超域钳制
+/// 到 40、解析失败保持旧值且不写库。
+#[test]
+fn diy_cap_input_clamps_and_parse_failure_keeps_value() {
+    let temp = temp_db("diy-cap-num");
+    let mut h = settings_harness(
+        (1440.0, 794.0),
+        Some(kz_store::Store::open(&temp.join("user.db")).expect("打开临时用户库")),
+    );
+    h.run();
+    let stored = |h: &Harness<'static, HeldApp>, key: &str| -> Option<String> {
+        with_app(h, |a| {
+            a.store
+                .as_ref()
+                .expect("本测试必须带库")
+                .setting_get(key)
+                .expect("读设置失败")
+        })
+    };
+    // 前置：缺行未落库，页缓存 = 默认（主 28 / 盟 12）。
+    assert_eq!(
+        stored(&h, kz_core::settings::keys::DIY_MAIN_CAP),
+        None,
+        "初始不应有 DIY_MAIN_CAP 行"
+    );
+    // 键入 50 → 落库为域上界 40（钳制分支）。
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "数值 主国上限 输入")
+        .set_text_value_accesskit("50");
+    h.run_steps(2);
+    assert_eq!(
+        stored(&h, kz_core::settings::keys::DIY_MAIN_CAP),
+        Some("40".to_owned()),
+        "50 应钳制为上限 40 落库"
+    );
+    // 域内值照常落库（对照组，后续用它验证解析失败「值不变」）。
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "数值 盟国上限 输入")
+        .set_text_value_accesskit("33");
+    h.run_steps(2);
+    assert_eq!(
+        stored(&h, kz_core::settings::keys::DIY_ALLY_CAP),
+        Some("33".to_owned()),
+        "域内值 33 应原样落库"
+    );
+    // 键入 abc → 解析失败：值不变、不写库（落库行仍是 33，未被任何改写覆盖）。
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "数值 盟国上限 输入")
+        .set_text_value_accesskit("abc");
+    h.run_steps(2);
+    assert_eq!(
+        stored(&h, kz_core::settings::keys::DIY_ALLY_CAP),
+        Some("33".to_owned()),
+        "解析失败应保持旧值且不写库"
+    );
+    drop(h);
+    let _ = std::fs::remove_dir_all(&temp);
+}
