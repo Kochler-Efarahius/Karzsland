@@ -101,12 +101,20 @@ impl Store {
         ext: &str,
         bytes: &[u8],
     ) -> Result<bool> {
-        // 文件先行（幂等：存在即跳过——旧版 `if not target.exists()` 同口径）。
+        // 文件先行（幂等）。内容寻址名 + `.tmp` 原子换名（A1 审计 F3）：写一半的
+        // 崩溃绝不留半截正式名文件；已存在但长度不符 = 旧版直写残留的半截文件，
+        // 补写修复（内容寻址名 = 正确内容就是 `bytes`，长度不符即坏）。
         let dir = self.images_root().join(board_id);
         std::fs::create_dir_all(&dir)?;
         let file = dir.join(format!("{sha256}.{ext}"));
-        if !file.exists() {
-            std::fs::write(&file, bytes)?;
+        let stale = match std::fs::metadata(&file) {
+            Ok(m) => m.len() != bytes.len() as u64,
+            Err(_) => true,
+        };
+        if stale {
+            let tmp = dir.join(format!("{sha256}.{ext}.tmp"));
+            std::fs::write(&tmp, bytes)?;
+            std::fs::rename(&tmp, &file)?;
         }
         // 行去重（旧版：SELECT id ... WHERE board_id=? AND sha256=? 同口径）。
         let existing: Option<String> = self

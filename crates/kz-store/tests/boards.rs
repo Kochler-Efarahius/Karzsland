@@ -375,6 +375,39 @@ fn board_asset_put_rewrites_missing_file() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// F3 回归（A1 审计）：半写文件冒充内容寻址名（写一半断电）→ 再落同内容图必须
+/// 补写完整字节（旧逻辑「存在即跳过」永不修复，裂图随备份扩散）。
+#[test]
+fn board_asset_put_repairs_truncated_file() {
+    let dir = temp_dir("board_asset_truncated");
+    let mut store = Store::open(&dir.join("user.db")).unwrap();
+    let id = new_board_id();
+    store.board_insert(&board(&id, "测评白板 1", 0)).unwrap();
+    let bytes: &[u8] = b"complete-png-bytes";
+    let sha = kz_core::sha256_hex(bytes);
+    store.board_asset_put(&id, &sha, "png", bytes).unwrap();
+    let file = store.images_root().join(&id).join(format!("{sha}.png"));
+
+    // 模拟写一半：正式名只剩前半截。
+    std::fs::write(&file, &bytes[..bytes.len() / 2]).unwrap();
+
+    assert!(
+        !store.board_asset_put(&id, &sha, "png", bytes).unwrap(),
+        "行已存在 → 不新增行"
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), bytes, "半截文件必须补写完整");
+    assert!(
+        !store
+            .images_root()
+            .join(&id)
+            .join(format!("{sha}.png.tmp"))
+            .exists(),
+        "原子换名后不得残留 .tmp"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 // ===== T61：软删写回收站 + 恢复 / 彻底删除（图片清理随 purge，不随软删）=====
 
 /// 修正口径（主智能体 2026-12-16，覆盖 T59 拍板）：软删只翻 deleted_at + 写 trash

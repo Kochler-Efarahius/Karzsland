@@ -177,7 +177,8 @@ impl Store {
     }
 }
 
-/// 滚动保留最近 [`PACK_BACKUP_KEEP`] 份；忽略非 `before-pack-*` 文件。
+/// 滚动保留最近 [`PACK_BACKUP_KEEP`] 份；忽略非 `before-pack-*.db` 文件
+/// （后缀过滤：用户自留的同前缀其他文件不进轮换，A1 审计 F6）。
 fn prune_pack_backups(backups_dir: &Path) {
     let Ok(rd) = std::fs::read_dir(backups_dir) else {
         return;
@@ -185,7 +186,7 @@ fn prune_pack_backups(backups_dir: &Path) {
     let mut names: Vec<String> = rd
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.starts_with("before-pack-"))
+        .filter(|n| n.starts_with("before-pack-") && n.ends_with(".db"))
         .collect();
     names.sort();
     while names.len() > PACK_BACKUP_KEEP {

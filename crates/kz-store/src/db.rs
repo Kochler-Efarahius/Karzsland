@@ -155,19 +155,21 @@ fn migrate(conn: &Connection) -> Result<()> {
 }
 
 /// v1：建 meta / settings / decks 三表（tech-design §9.2 M3 行全量列，后续里程碑不再改这三表）。
+/// 全部 IF NOT EXISTS：迁移是追加式建表，「表已在、版本标记落后」重跑即无操作、只推
+/// 版本号——坏标记自愈，不再误送副本恢复路径（A1 审计 F1）。
 fn v1_create_core_tables(conn: &Connection) -> Result<()> {
     conn.execute_batch(
-        "CREATE TABLE meta (
+        "CREATE TABLE IF NOT EXISTS meta (
             key   TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
 
-        CREATE TABLE settings (
+        CREATE TABLE IF NOT EXISTS settings (
             key        TEXT PRIMARY KEY,
             value_json TEXT NOT NULL
         );
 
-        CREATE TABLE decks (
+        CREATE TABLE IF NOT EXISTS decks (
             id               TEXT PRIMARY KEY,
             name             TEXT NOT NULL,
             mode             TEXT NOT NULL,
@@ -193,7 +195,7 @@ fn v1_create_core_tables(conn: &Connection) -> Result<()> {
 /// 白板 / DIY 随 T61 / T81 接入（M7 / M9），不为本轮写死。
 fn v2_create_trash(conn: &Connection) -> Result<()> {
     conn.execute_batch(
-        "CREATE TABLE trash (
+        "CREATE TABLE IF NOT EXISTS trash (
             id         TEXT PRIMARY KEY,
             kind       TEXT NOT NULL,
             name       TEXT NOT NULL,
@@ -209,7 +211,7 @@ fn v2_create_trash(conn: &Connection) -> Result<()> {
 /// `用户数据_user/images/<boardId>/`，T59 才写入，表先建）。
 fn v3_create_boards(conn: &Connection) -> Result<()> {
     conn.execute_batch(
-        "CREATE TABLE boards (
+        "CREATE TABLE IF NOT EXISTS boards (
             id         TEXT PRIMARY KEY,
             title      TEXT NOT NULL,
             data_json  TEXT NOT NULL,
@@ -219,7 +221,7 @@ fn v3_create_boards(conn: &Connection) -> Result<()> {
             deleted_at TEXT
         );
 
-        CREATE TABLE board_assets (
+        CREATE TABLE IF NOT EXISTS board_assets (
             id         TEXT PRIMARY KEY,
             board_id   TEXT NOT NULL,
             sha256     TEXT NOT NULL,
@@ -237,7 +239,7 @@ fn v3_create_boards(conn: &Connection) -> Result<()> {
 /// 时连带删行（[`crate::decks`] trash 出口），软删/恢复不动它（恢复后参数还在）。
 fn v4_create_analysis_states(conn: &Connection) -> Result<()> {
     conn.execute_batch(
-        "CREATE TABLE analysis_states (
+        "CREATE TABLE IF NOT EXISTS analysis_states (
             deck_id     TEXT PRIMARY KEY,
             params_json TEXT NOT NULL,
             updated_at  TEXT NOT NULL
@@ -254,7 +256,7 @@ fn v4_create_analysis_states(conn: &Connection) -> Result<()> {
 /// purge 本轮不做，任务书口径）。缩略图不落列——按码派生存盘文件，读侧判存在性。
 fn v5_create_diy(conn: &Connection) -> Result<()> {
     conn.execute_batch(
-        "CREATE TABLE diy_cards (
+        "CREATE TABLE IF NOT EXISTS diy_cards (
             id                TEXT PRIMARY KEY,
             name              TEXT NOT NULL,
             english_name      TEXT NOT NULL DEFAULT '',
@@ -325,14 +327,14 @@ fn v5_create_diy(conn: &Connection) -> Result<()> {
             deleted_at        TEXT
         );
 
-        CREATE TABLE diy_codes (
+        CREATE TABLE IF NOT EXISTS diy_codes (
             code      TEXT PRIMARY KEY,
             card_id   TEXT NOT NULL,
             issued_at TEXT NOT NULL,
             note      TEXT
         );
 
-        CREATE TABLE diy_versions (
+        CREATE TABLE IF NOT EXISTS diy_versions (
             id          TEXT PRIMARY KEY,
             card_id     TEXT NOT NULL,
             version     INTEGER NOT NULL,
@@ -340,9 +342,9 @@ fn v5_create_diy(conn: &Connection) -> Result<()> {
             created_at  TEXT NOT NULL
         );
 
-        CREATE INDEX idx_diy_versions_card ON diy_versions(card_id, version);
+        CREATE INDEX IF NOT EXISTS idx_diy_versions_card ON diy_versions(card_id, version);
 
-        CREATE TABLE diy_templates (
+        CREATE TABLE IF NOT EXISTS diy_templates (
             id         TEXT PRIMARY KEY,
             kind       TEXT NOT NULL DEFAULT 'corner',
             name       TEXT NOT NULL,
@@ -356,7 +358,7 @@ fn v5_create_diy(conn: &Connection) -> Result<()> {
             updated_at TEXT NOT NULL
         );
 
-        CREATE TABLE diy_packs (
+        CREATE TABLE IF NOT EXISTS diy_packs (
             id             TEXT PRIMARY KEY,
             count          INTEGER NOT NULL,
             template_count INTEGER NOT NULL DEFAULT 0,
@@ -436,6 +438,20 @@ pub fn open_user_db(db_path: &Path, backups_dir: &Path) -> Result<OpenReport> {
                 p.push(suffix);
                 let _ = std::fs::remove_file(std::path::PathBuf::from(p));
             }
+            // 覆盖前把坏库原件改名保留（`{stem}-broken-{millis}.db`，同目录）：
+            // 最新坏数据永久可手工抢救（A1 审计 F1）；保留失败只记日志，恢复照常。
+            let millis = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis();
+            let stem = db_path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "user".to_owned());
+            let broken = db_path.with_file_name(format!("{stem}-broken-{millis}.db"));
+            if let Err(e) = std::fs::rename(db_path, &broken) {
+                tracing::warn!(error = %e, "坏库原件保留失败（恢复继续）");
+            }
             std::fs::copy(&src, db_path)?;
             match Store::open(db_path) {
                 Ok(store) => {
@@ -454,6 +470,8 @@ pub fn open_user_db(db_path: &Path, backups_dir: &Path) -> Result<OpenReport> {
 
 /// 一致性快照（`VACUUM INTO`，SQLite ≥3.27；bundled 0.40 远新于该版本）。
 /// 文件名带毫秒 + 进程内序号：同毫秒多次启动也不冲突（VACUUM INTO 目标必须不存在）。
+/// 落盘走 `.tmp` → 校验 → 原子换名（backup.rs 同款纪律，坑 #110；A1 审计 F2）：
+/// 半截副本绝不占正式名，永远不会被自愈选中去覆盖主库。
 fn make_safety_copy(store: &Store, backups_dir: &Path) -> Result<std::path::PathBuf> {
     std::fs::create_dir_all(backups_dir)?;
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -462,22 +480,39 @@ fn make_safety_copy(store: &Store, backups_dir: &Path) -> Result<std::path::Path
         .unwrap_or_default()
         .as_millis();
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dest = backups_dir.join(format!("safe-{millis}-{seq:04}.db"));
+    let name = format!("safe-{millis}-{seq:04}.db");
+    let dest = backups_dir.join(&name);
+    let tmp = backups_dir.join(format!("{name}.tmp"));
+    let _ = std::fs::remove_file(&tmp);
     store
         .conn()
-        .execute("VACUUM INTO ?1", [dest.to_string_lossy().as_ref()])?;
+        .execute("VACUUM INTO ?1", [tmp.to_string_lossy().as_ref()])?;
+    if !crate::backup::backup_valid(&tmp) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(Error::BadData("安全副本校验失败".to_owned()));
+    }
+    std::fs::rename(&tmp, &dest)?;
     Ok(dest)
 }
 
-/// 最新安全副本 = 文件名字典序最大（`safe-{millis}-{seq}` 天然时间有序）。
+/// 最新安全副本 = 文件名字典序最大（`safe-{millis}-{seq}` 天然时间有序）；
+/// 选中前过 [`crate::backup::backup_valid`]，无效（半截/损坏）取次新（A1 审计 F2）。
 fn latest_backup(backups_dir: &Path) -> Option<std::path::PathBuf> {
     let mut names: Vec<String> = list_backup_names(backups_dir);
-    names.pop().map(|n| backups_dir.join(n))
+    while let Some(n) = names.pop() {
+        let p = backups_dir.join(n);
+        if crate::backup::backup_valid(&p) {
+            return Some(p);
+        }
+    }
+    None
 }
 
 /// 滚动保留最近 [`BACKUP_KEEP`] 份；顺带忽略非 `safe-*` 文件（用户自留文件不碰）。
+/// 坏份不占保留名额也不参与轮换（backup.rs 同款纪律，坑 #110；A1 审计 F2）。
 fn prune_backups(backups_dir: &Path) {
     let mut names = list_backup_names(backups_dir);
+    names.retain(|n| crate::backup::backup_valid(&backups_dir.join(n)));
     while names.len() > BACKUP_KEEP {
         let oldest = names.remove(0);
         let _ = std::fs::remove_file(backups_dir.join(oldest));

@@ -225,6 +225,41 @@ fn backup_created_and_pruned_to_five() {
     assert_eq!(n, 5, "滚动保留 5 份");
 }
 
+/// F6 后半句回归（A1 审计）：轮换过滤只认 `before-pack-*.db`——用户自留的同前缀
+/// 其他文件（如 `before-pack-0笔记.txt`）不得被当轮换对象删掉。
+#[test]
+fn prune_pack_leaves_non_db_files_alone() {
+    let data = load_all();
+    let dir = temp_dir("pack-prune-userfile");
+    let mut a = Store::open(&dir.join("a.db")).expect("库");
+    a.deck_insert(&sample_deck(&new_deck_id(), "源套"))
+        .expect("插入");
+    let zip = a.pack_export(&data, false, |_| None).expect("导出");
+    let backups = dir.join("backups");
+    std::fs::create_dir_all(&backups).expect("backups 目录");
+    // 用户自留文件：字典序排在 millis 名之前（'0' < '1'），轮换时最先进入删除区。
+    let user_file = backups.join("before-pack-0用户笔记.txt");
+    std::fs::write(&user_file, b"my notes").unwrap();
+
+    let mut s = Store::open(&dir.join("b.db")).expect("库");
+    for _ in 0..6 {
+        s.pack_import(&data, &zip, "2026-12-15T02:00:00+00:00", &backups)
+            .expect("第 N 次导入");
+    }
+    assert!(user_file.exists(), "用户自留文件不得被轮换删掉");
+    let n = std::fs::read_dir(&backups)
+        .expect("backups 目录")
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.starts_with("before-pack-") && n.ends_with(".db")
+        })
+        .count();
+    assert_eq!(n, 5, "滚动保留 5 份照常");
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[test]
 fn garbage_bytes_rejected() {
     let data = load_all();

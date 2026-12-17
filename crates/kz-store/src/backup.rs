@@ -93,6 +93,28 @@ pub fn daily_backup_needed(backups_dir: &Path, today: &str) -> bool {
     !target.exists() || !backup_valid(&target)
 }
 
+/// 今天（UTC `YYYYMMDD`）是否还没有每日备份（完整口径，A1 审计 F5）：库份不存在
+/// 或无效 = 未备；库份有效且 `images_root` 非空时还要求同名 `.images.zip` 在——
+/// 图片包当天打包失败过则判「未备」，下次启动自动补做（旧 [`daily_backup_needed`]
+/// 只看库份，zip 失败当天零图片备份）。
+///
+/// 调用方应优先用本函数；`kz-app` 启动线程接线本函数属白名单外改动（fix-B1 在案）。
+pub fn daily_backup_needed_full(backups_dir: &Path, today: &str, images_root: &Path) -> bool {
+    let target = backups_dir.join(format!("daily-{today}.db"));
+    if !target.exists() || !backup_valid(&target) {
+        return true;
+    }
+    images_root_non_empty(images_root) && !images_zip_path(&target).exists()
+}
+
+/// 目录是否存在且至少有一个条目（顶层一眼判定；images_root 的图片都在子目录下）。
+fn images_root_non_empty(root: &Path) -> bool {
+    let Ok(rd) = std::fs::read_dir(root) else {
+        return false;
+    };
+    rd.filter_map(|e| e.ok()).next().is_some()
+}
+
 /// 今天（UTC `YYYYMMDD`）——每日判重入参（时间戳统一 store 层产生，同 [`crate::now_iso`] 纪律）。
 pub fn today_utc() -> String {
     let (day, _) = stamp_from_secs(unix_secs_now());

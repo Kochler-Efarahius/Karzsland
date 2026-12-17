@@ -16,8 +16,9 @@ pub mod packs;
 pub mod settings;
 
 pub use backup::{
-    backup_valid, create_backup, daily_backup_needed, images_zip_path, list_backups, prune_backups,
-    restore, today_utc, BackupItem, BackupKind, RestoreReport, BACKUP_KEEP,
+    backup_valid, create_backup, daily_backup_needed, daily_backup_needed_full, images_zip_path,
+    list_backups, prune_backups, restore, today_utc, BackupItem, BackupKind, RestoreReport,
+    BACKUP_KEEP,
 };
 pub use boards::{new_board_id, BoardAsset};
 pub use db::{now_iso, open_user_db, Error, OpenReport, Result, Store};

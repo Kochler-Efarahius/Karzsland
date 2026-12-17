@@ -337,6 +337,45 @@ fn coexists_with_startup_safety_copies() {
     b.cleanup();
 }
 
+/// F5 回归（A1 审计）：当日库份已备但图片 zip 缺失（打包失败过）→ 完整判重必须
+/// 视为「未备」，下次启动自动补做；images_root 为空时仅库份即算已备。
+/// 注：旧 [`daily_backup_needed`] 保持原签名不动（kz-app 兼容），接线本函数属
+/// kz-app 白名单外改动（fix-B1 在案）。
+#[test]
+fn daily_backup_needed_full_requires_images_zip() {
+    let b = Bench::new("daily-images-zip");
+    let store = Store::open(&b.db).unwrap();
+    let today = today_utc();
+    create_backup(&b.db, &b.images, &b.backups, BackupKind::Daily).unwrap();
+    // 图片目录为空 → 仅库份已足够。
+    assert!(
+        !kz_store::daily_backup_needed_full(&b.backups, &today, &b.images),
+        "images_root 空 = 仅数据库份已算已备"
+    );
+    // 模拟当日打包失败现场：zip 缺失（zip_images 失败不落正式名）。
+    std::fs::remove_file(kz_store::images_zip_path(
+        &b.backups.join(format!("daily-{today}.db")),
+    ))
+    .unwrap();
+    // 图片出现（白板贴图 / DIY 插画落盘）但当日 zip 缺失 → 未备，需重试。
+    std::fs::write(b.images.join("board1"), b"img").unwrap();
+    assert!(
+        kz_store::daily_backup_needed_full(&b.backups, &today, &b.images),
+        "当日 zip 缺失必须重试（旧判重只看库份，zip 失败当天零图片备份）"
+    );
+    // zip 补上 → 已备。
+    std::fs::write(
+        kz_store::images_zip_path(&b.backups.join(format!("daily-{today}.db"))),
+        b"zip",
+    )
+    .unwrap();
+    assert!(!kz_store::daily_backup_needed_full(
+        &b.backups, &today, &b.images
+    ));
+    drop(store);
+    b.cleanup();
+}
+
 // ───────── T85 收口批回归：三缺陷（0 字节 stray / prune 计入损坏件 / 同秒撞名自删） ─────────
 
 /// restore 到不存在的名字：400 拒绝且不在备份目录留 0 字节 stray
