@@ -237,8 +237,7 @@ pub struct App {
     pub perf_log: bool,
     pub perf_frame_count: u64,
     pub perf_last_report: Instant,
-    /// T23 内存方案（需求方拍板）：离开首页即驱逐轮播 6 图纹理（icons "home:"/"homeg:"
-    /// 前缀）。一次制——首页只出不进（#56），驱逐后本轮不会再现；启动直落功能页 = 空驱逐。
+    /// 离开首页释放轮播图。恢复备份回到首页时重新允许加载和驱逐。
     pub home_evicted: bool,
     /// T94 自动快照通道（仅 debug+dev-shot 读取，release 恒 None）：KARZS_DEV_SHOT
     /// 设定时主界面稳定后拍一张即退——模拟键盘会被用户前台活动抢断（坑 #21 本轮实证）。
@@ -1171,12 +1170,11 @@ impl App {
         self.board.pending_export_path = Some(path);
     }
 
-    /// 离开首页 → 驱逐轮播 6 图纹理（决策 #56 一次性；poll 的 failed-guard 挡 in-flight 回插）。
+    /// 只驱逐轮播图，卡牌库瓦片和国家图标保留（#65）。
     fn evict_home_icons_once(&mut self) {
-        // 离开首页 → 驱逐轮播 6 图纹理（精确限定 "home:"/"homeg:" 前缀——卡牌库图片走
-        // grid 池 / 国家图标 key 无此前缀，均不受影响，需求方批注口径）。poll 的
-        // failed-guard 挡住 in-flight job 回插；重启后自然重载。
-        if !self.home_evicted && self.route.current != pages::Page::Home {
+        if self.route.current == pages::Page::Home {
+            self.home_evicted = false;
+        } else if !self.home_evicted {
             self.media.evict_icons_prefixed("home:");
             self.media.evict_icons_prefixed("homeg:");
             self.home_evicted = true;

@@ -18,6 +18,11 @@ fn home_first_screen() {
         Some(PathBuf::from(".kittest-no-media")),
     );
     h.run();
+    with_app(&h, |a| {
+        assert_eq!(a.media.grid_pending() + a.media.grid_len(), 0);
+        assert_eq!(a.media.icon_keys_with_prefix("home"), 0);
+        assert_eq!(a.media.icon_keys_with_prefix("full:"), 0);
+    });
     h.snapshot_options("home_first_screen", &opts());
 }
 
@@ -313,14 +318,20 @@ fn home_evict_carousel_on_leave() {
         a.route.switch_to(kz_app::pages::Page::Cards, 1.0);
     }
     h.run();
-    let app = h.state().lock().unwrap();
-    let app = app.as_ref().expect("app");
-    assert!(app.home_evicted, "离页驱逐标记未置位");
-    assert_eq!(
-        app.media.icon_keys_with_prefix("home"),
-        0,
-        "轮播纹理驱逐后有残留"
-    );
+    with_app(&h, |app| {
+        assert!(app.home_evicted);
+        assert_eq!(app.media.icon_keys_with_prefix("home"), 0);
+    });
+    // T83 恢复备份会回到首页，旧请求取消后同一组图片须能重新请求。
+    with_app_mut(&h, |a| a.route.switch_to(kz_app::pages::Page::Home, 2.0));
+    h.run_steps(2);
+    with_app(&h, |a| {
+        assert!(!a.home_evicted);
+        assert!(a.media.icon_keys_with_prefix("home") >= 3);
+    });
+    goto_decks(&mut h);
+    h.run_steps(2);
+    with_app(&h, |a| assert_eq!(a.media.icon_keys_with_prefix("home"), 0));
     // 卡牌库通道不受影响：grid 池照常（瓦片非零即未误伤——media 完好可用）。
 }
 

@@ -433,7 +433,10 @@ pub(crate) fn wait_art(h: &mut Harness<'static, HeldApp>, min: usize) {
     for _ in 0..600 {
         h.run_steps(1);
         std::thread::sleep(std::time::Duration::from_millis(10));
-        if with_app(h, |a| a.media.art_len()) >= min {
+        // 清单 art 与候选卡走不同解码队列。两者都就绪才可对照真图金样。
+        if with_app(h, |a| {
+            a.media.art_len() >= min && a.media.grid_pending() == 0
+        }) {
             break;
         }
     }

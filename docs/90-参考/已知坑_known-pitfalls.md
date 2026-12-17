@@ -120,3 +120,5 @@
 | 109 | **egui ScrollArea 剔除视口外 widget**（T83）：kittest 在 794 高窗里点不到折叠区（备份列表/数据块在设置页底部）——交互测试要么加高窗口要么先滚动到位 | settings 页交互测试用 ≥1100 高窗（settings_backup.rs 已示范） |
 | 110 | **kz-store backup 三缺陷**（T85 curl 取证暴露，收口批已修）：①`backup_valid` 对缺失路径 `Connection::open` 自动建 0 字节 stray（restore 到不存在名污染备份目录）→ 先 `is_file()` 短路；②`prune_backups` 把损坏文件计入保留名额 → 有效份被提前挤掉（取证实测 6<7）→ 过滤后再轮换；③同秒撞名复用被轮换腾空的 plain 名时新份按时间序最旧会被本轮自删 → `exclude` 豁免刚建名 | 三者回归测试在 kz-store/tests/backup.rs（restore_missing/prune_corrupt/prune_exclude 三测） |
 | 111 | **恢复换库的 Windows 句柄纪律**（T85）：库文件被本进程连接持有（-wal/-shm）时 `fs::copy` 换库必失败——ApiState 侧 `Arc<Mutex<Option<Store>>>` 锁内 `take()` drop 连接再换、无论成败重开放回；GUI 侧 `store=None` 同构（T83 同口径）。keep `Option` 才能从锁内取出所有权 | 换库 = 关连接 → 换文件 → 重开 → 刷缓存，四步不可倒置 |
+| 112 | **首页延迟预取改变快照时序**。国家图标不再排在首页大图后面。编辑器清单 art 完成时，独立瓦片队列可能仍在解码。 | 原占位金样明确使用空图标目录，真实图标测试保留，真图快照同时等待清单和瓦片。备份恢复可重进首页，驱逐时取消旧请求，禁止永久屏蔽同名纹理。 |
+| 113 | **P4 复测 M10 现存差异**。分析六张、DIY 三张快照与本机旧程序输出一致，分别与金样差 2 和 12 像素。分析目标点击触发 kz-core 警告中的「抬」缺字。 | 后续字体维护核对 kz-core 中实际展示的文案与子集覆盖，独立核验快照。P4 未改金样或放宽阈值。 |

@@ -1,4 +1,4 @@
-//! kz-media · 卡图纹理池：后台 worker 池解码 → egui 纹理 + 内存 FIFO + 单文件 zip 缓存。
+//! kz-media · 卡图纹理池：后台 worker 池解码 → egui 纹理 + 内存 LRU + 单文件 zip 缓存。
 //!
 //! 源 = [`CardSource`]：容器 `data/cards.zip`（WebP 内容、条目 = imageRel）优先，
 //! 目录 `data/卡牌图片_images/` 回落（迁移期 / 容器缺失）；解码按内容嗅探
@@ -15,7 +15,7 @@ use std::fs::File;
 use std::io::{BufReader, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use egui::{Context, TextureHandle, TextureOptions};
 use image::ImageEncoder;
@@ -27,9 +27,12 @@ pub mod deck_image;
 /// DIY 卡面 1000×1404 渲染（T74 起步：默认空状态单位卡可行性验证路径）。
 pub mod diy_render;
 
-/// 内存 FIFO 缓存上限。
 /// grid 瓦片池上界（T23 内存拆账口径：160 × 瓦片纹理 ~244KB ≈ 39MB 上界）。
 pub const CACHE_MAX: usize = 160;
+/// 含排队、解码、已完成待收取。满时让后续帧按当前视口重试。
+const GRID_IN_FLIGHT: usize = 64;
+/// 合并一批解码完成通知，避免立即重绘让每张图多触发一帧。
+const UPLOAD_DELAY: std::time::Duration = std::time::Duration::from_millis(3);
 
 /// blurw:* 高斯模糊 sigma（首页卡牌墙模糊层，#60；半尺寸像素）。
 const BLUR_SIGMA: f32 = 2.5;
@@ -113,22 +116,22 @@ pub struct CardMedia {
     cache_zip_path: Option<PathBuf>,
     /// 预热完成后打开的只读缓存（None = 未预热 / 打开失败走源图路径）。
     cache_zip: Arc<Cache>,
-    grid: HashMap<String, TextureHandle>,
-    order: Vec<String>,
+    // 访问序号只在命中时原地更新，超限插入时才查找最旧的一张。
+    grid: HashMap<String, (TextureHandle, u64)>,
+    clock: u64,
     pending: HashSet<String>,
     failed: HashSet<String>,
-    /// 每 worker 一条私有队列，round-robin 分发（mpsc Receiver 不可 clone）。
-    txs: Vec<Sender<(String, String)>>,
-    next: usize,
+    grid_tx: Sender<(String, String)>,
     rx: Receiver<(String, Option<TextureHandle>)>,
     /// 小图标（国家旗等，T19）：常驻缓存不逐出、不进卡图 zip/FIFO；key = 文件名词干+变体。
     /// 失败集防缺文件每帧重发刷盘；T21 放大浮层全尺寸纹理同通道（key = full:{id}，单槽：换卡清旧）。
     icons: HashMap<String, TextureHandle>,
-    icons_pending: HashSet<String>,
+    // 只有仍在 pending 的同一次请求才可落地，驱逐后允许同名重载。
+    icons_pending: HashSet<Arc<str>>,
     icons_failed: HashSet<String>,
-    icon_txs: Vec<Sender<(String, IconJob)>>,
-    icon_next: usize,
-    rx_icons: Receiver<(String, Option<TextureHandle>)>,
+    full_key: Option<String>,
+    icon_tx: Sender<(Weak<str>, IconJob)>,
+    rx_icons: Receiver<(Arc<str>, Option<TextureHandle>)>,
     /// art:* 缩略的 FIFO 顺序（存于 icons 通道；超上限逐出最旧）。
     art_order: Vec<String>,
 }
@@ -137,39 +140,43 @@ impl CardMedia {
     /// 指定缩略缓存时校验后复用同一份中央目录。None 表示禁用缓存，保留源图尺寸。
     pub fn new(ctx: Context, source: Arc<CardSource>, cache_zip_path: Option<PathBuf>) -> Self {
         let (tx_done, rx) = channel::<(String, Option<TextureHandle>)>();
-        // worker 池：线程数 = 逻辑核数（不写死）；每 worker 私有 job 队列，round-robin 分发。
-        let workers = std::thread::available_parallelism()
-            .map_or(2, |n| n.get())
-            .max(2);
+        // 少量共享消费者，慢图不阻塞其他线程。总在途数由 pending 限制。
+        let workers = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 4));
         let thumbnails = cache_zip_path.is_some();
         let archive = cache_zip_path
             .as_deref()
             .and_then(|path| open_archive(path, THUMBS_VERSION_ENTRY));
         let cache_zip = Arc::new(Mutex::new(archive));
-        let mut txs = Vec::with_capacity(workers);
+        let (grid_tx, jobs) = channel::<(String, String)>();
+        let jobs = Arc::new(Mutex::new(jobs));
         for _ in 0..workers {
             let worker_ctx = ctx.clone();
             let tx_done = tx_done.clone();
             let cache_zip = cache_zip.clone();
             let source = source.clone();
-            let (tx, rx_job) = channel::<(String, String)>();
-            std::thread::spawn(move || {
-                while let Ok((id, rel)) = rx_job.recv() {
-                    let tex =
-                        decode_or_cache(&worker_ctx, &source, &rel, &id, &cache_zip, thumbnails);
-                    let _ = tx_done.send((id, tex));
+            let jobs = jobs.clone();
+            std::thread::spawn(move || loop {
+                // 只在取任务时持锁，解码过程中其他线程可以继续取任务。
+                let job = jobs.lock().ok().and_then(|rx| rx.recv().ok());
+                let Some((id, rel)) = job else { break };
+                let tex = decode_or_cache(&worker_ctx, &source, &rel, &id, &cache_zip, thumbnails);
+                if tx_done.send((id, tex)).is_err() {
+                    break;
                 }
+                worker_ctx.request_repaint_after(UPLOAD_DELAY);
             });
-            txs.push(tx);
         }
         // 小图标通道：条目 ≤ 32 张、单文件几十 KB，单 worker 足够（容量选择，非常量写死）。
-        let (tx_icons_done, rx_icons) = channel::<(String, Option<TextureHandle>)>();
+        let (tx_icons_done, rx_icons) = channel::<(Arc<str>, Option<TextureHandle>)>();
         let icon_ctx = ctx.clone();
-        let (icon_tx, icon_rx_job) = channel::<(String, IconJob)>();
+        let (icon_tx, icon_rx_job) = channel::<(Weak<str>, IconJob)>();
         let icon_cache_zip = cache_zip.clone();
         let icon_source = source.clone();
         std::thread::spawn(move || {
-            while let Ok((key, job)) = icon_rx_job.recv() {
+            while let Ok((request, job)) = icon_rx_job.recv() {
+                let Some(key) = request.upgrade() else {
+                    continue;
+                };
                 // key 前缀承载语义（"full:" 先例）：homeg:* = 首页宣传侧图（T22）落灰度
                 //（草图 grayscale(1) 口径）；home:* 同文件彩色版供中图；blurw:* =
                 // 首页卡牌墙高斯模糊版（#60：半尺寸+高斯——真模糊替代重影）；
@@ -197,6 +204,10 @@ impl CardMedia {
                         }
                     }
                 };
+                // 换卡或离页时，跳过已取消任务的像素转换与纹理分配。
+                if Arc::strong_count(&key) == 1 {
+                    continue;
+                }
                 let tex = loaded.map(|img| {
                     let img = if art {
                         art_of(&img)
@@ -216,11 +227,14 @@ impl CardMedia {
                     };
                     let color = egui::ColorImage::from_rgba_unmultiplied(
                         [img.width() as usize, img.height() as usize],
-                        img.to_rgba8().as_raw(),
+                        img.into_rgba8().as_raw(),
                     );
-                    icon_ctx.load_texture(key.clone(), color, TextureOptions::default())
+                    icon_ctx.load_texture(key.to_string(), color, TextureOptions::default())
                 });
-                let _ = tx_icons_done.send((key, tex));
+                if tx_icons_done.send((key, tex)).is_err() {
+                    break;
+                }
+                icon_ctx.request_repaint_after(UPLOAD_DELAY);
             }
         });
         Self {
@@ -228,17 +242,16 @@ impl CardMedia {
             cache_zip_path,
             cache_zip,
             grid: HashMap::new(),
-            order: Vec::new(),
+            clock: 0,
             pending: HashSet::new(),
             failed: HashSet::new(),
-            txs,
-            next: 0,
+            grid_tx,
             rx,
             icons: HashMap::new(),
             icons_pending: HashSet::new(),
             icons_failed: HashSet::new(),
-            icon_txs: vec![icon_tx],
-            icon_next: 0,
+            icon_tx,
+            full_key: None,
             rx_icons,
             art_order: Vec::new(),
         }
@@ -246,20 +259,37 @@ impl CardMedia {
 
     /// 确保瓦片纹理可用：命中返回 Some；未命中触发后台加载并返回 None（下一帧就绪）。
     pub fn grid_texture(&mut self, id: &str, image_rel: &str) -> Option<&TextureHandle> {
-        if self.grid.contains_key(id) {
-            self.touch(id);
-            return self.grid.get(id);
+        if let Some((tex, used)) = self.grid.get_mut(id) {
+            self.clock += 1;
+            *used = self.clock;
+            return Some(tex);
         }
-        if !self.pending.contains(id) && !self.failed.contains(id) {
+        if self.pending.len() < GRID_IN_FLIGHT
+            && !self.pending.contains(id)
+            && !self.failed.contains(id)
+            && self
+                .grid_tx
+                .send((id.to_owned(), image_rel.to_owned()))
+                .is_ok()
+        {
             self.pending.insert(id.to_owned());
-            let res =
-                self.txs[self.next % self.txs.len()].send((id.to_owned(), image_rel.to_owned()));
-            if res.is_err() {
-                eprintln!("[kz-media] job 发送失败（worker 全部退出）: {id}");
-            }
-            self.next = self.next.wrapping_add(1);
         }
         None
+    }
+
+    fn submit_icon(&mut self, key: &str, job: IconJob) {
+        let token = Arc::<str>::from(key);
+        let request = Arc::downgrade(&token);
+        self.icons_pending.insert(token);
+        if self.icon_tx.send((request, job)).is_err() {
+            self.icons_pending.remove(key);
+        }
+    }
+
+    fn forget_icon(&mut self, key: &str) {
+        self.icons.remove(key);
+        self.icons_pending.remove(key);
+        self.icons_failed.remove(key);
     }
 
     /// 放大浮层全尺寸纹理（T21）：单槽——换卡即清旧（key = full:{id}），原图 416×585 解码
@@ -267,78 +297,48 @@ impl CardMedia {
     /// （浮层先以半尺寸瓦片纹理放大显示，就绪后无缝替换）。
     pub fn full_texture(&mut self, id: &str, image_rel: &str) -> Option<&TextureHandle> {
         let key = format!("full:{id}");
-        let old: Vec<String> = self
-            .icons
-            .keys()
-            .filter(|k| k.starts_with("full:") && k.as_str() != key)
-            .cloned()
-            .collect();
-        for k in old {
-            // 评审 M-1：逐出同样判死（否则旧 key 在途 job 完成后回插常驻残留）。
-            self.icons.remove(&k);
-            self.icons_failed.insert(k);
-        }
-        self.icons_pending
-            .retain(|k| !(k.starts_with("full:") && k.as_str() != key));
-        self.icons_failed.remove(&key); // 换卡重试同一张也不受阻——单槽语义
-        if let Some(t) = self.icons.get(&key) {
-            return Some(t);
-        }
-        if !self.icons_pending.contains(&key) {
-            self.icons_pending.insert(key.clone());
-            let res = self.icon_txs[self.icon_next % self.icon_txs.len()]
-                .send((key, IconJob::Card(image_rel.to_owned())));
-            if res.is_err() {
-                eprintln!("[kz-media] 全尺寸 job 发送失败: full:{id}");
+        if self.full_key.as_deref() != Some(key.as_str()) {
+            if let Some(old) = self.full_key.replace(key.clone()) {
+                self.forget_icon(&old);
             }
-            self.icon_next = self.icon_next.wrapping_add(1);
         }
-        None
+        if !self.icons.contains_key(&key)
+            && !self.icons_pending.contains(key.as_str())
+            && !self.icons_failed.contains(&key)
+        {
+            self.submit_icon(&key, IconJob::Card(image_rel.to_owned()));
+        }
+        self.icons.get(&key)
     }
 
     /// 小图标纹理（T19）：`key` 必须唯一（文件名词干 + 变体，如 ger_k）；命中返回 Some，
     /// 未命中触发后台解码并返回 None（下一帧就绪）。常驻缓存（条目少、体积小，不逐出）；
     /// 换图标文件 = 重启生效（启动时读盘，验收口径「临时换图不改代码」）。
     pub fn icon_texture(&mut self, key: &str, path: &Path) -> Option<&TextureHandle> {
-        if let Some(t) = self.icons.get(key) {
-            return Some(t);
+        if !self.icons.contains_key(key)
+            && !self.icons_pending.contains(key)
+            && !self.icons_failed.contains(key)
+        {
+            self.submit_icon(key, IconJob::File(path.to_owned()));
         }
-        if !self.icons_pending.contains(key) && !self.icons_failed.contains(key) {
-            self.icons_pending.insert(key.to_owned());
-            let res = self.icon_txs[self.icon_next % self.icon_txs.len()]
-                .send((key.to_owned(), IconJob::File(path.to_path_buf())));
-            if res.is_err() {
-                eprintln!("[kz-media] 图标 job 发送失败: {key}");
-            }
-            self.icon_next = self.icon_next.wrapping_add(1);
-        }
-        None
+        self.icons.get(key)
     }
 
-    /// 纯卡图缩略（T39）：裁卡面中段插画（7%–93% × 14.5%–57.5%，原比例）→ 48×34 纹理。
-    /// 走图标通道（key = `art:{id}`，单 worker）；命中返回 Some，未命中触发加载返回 None。
-    /// FIFO 上限 [`ART_MAX`]：超限逐出最旧（清单行只用到当前卡组的几十张）。
+    /// 清单行纯卡图缩略，按请求顺序限制正在加载及已完成的总张数。
     pub fn art_texture(&mut self, id: &str, image_rel: &str) -> Option<&TextureHandle> {
         let key = format!("art:{id}");
-        if self.icons.contains_key(&key) {
-            return self.icons.get(&key);
-        }
-        if !self.icons_pending.contains(&key) && !self.icons_failed.contains(&key) {
-            while self.art_order.len() >= ART_MAX {
+        if !self.icons.contains_key(&key)
+            && !self.icons_pending.contains(key.as_str())
+            && !self.icons_failed.contains(&key)
+        {
+            if self.art_order.len() == ART_MAX {
                 let old = self.art_order.remove(0);
-                self.icons.remove(&old);
+                self.forget_icon(&old);
             }
             self.art_order.push(key.clone());
-            self.icons_pending.insert(key.clone());
-            if self.icon_txs[self.icon_next % self.icon_txs.len()]
-                .send((key, IconJob::Card(image_rel.to_owned())))
-                .is_err()
-            {
-                eprintln!("[kz-media] art job 发送失败: {id}");
-            }
-            self.icon_next = self.icon_next.wrapping_add(1);
+            self.submit_icon(&key, IconJob::Card(image_rel.to_owned()));
         }
-        None
+        self.icons.get(&key)
     }
 
     /// art 通道已就绪的张数（测试 / 取证用）。
@@ -352,8 +352,15 @@ impl CardMedia {
             self.pending.remove(&id);
             match tex {
                 Some(t) => {
-                    self.order.push(id.clone());
-                    self.grid.insert(id, t);
+                    if self.grid.len() == CACHE_MAX {
+                        if let Some((old, _)) = self.grid.iter().min_by_key(|(_, (_, used))| *used)
+                        {
+                            let old = old.clone();
+                            self.grid.remove(&old);
+                        }
+                    }
+                    self.clock += 1;
+                    self.grid.insert(id, (t, self.clock));
                 }
                 None => {
                     // 缺图不重试（避免每帧刷磁盘）；瓦片保持灰底。
@@ -361,48 +368,32 @@ impl CardMedia {
                 }
             }
         }
-        while self.order.len() > CACHE_MAX {
-            let evict = self.order.remove(0);
-            self.grid.remove(&evict);
-        }
         while let Ok((key, tex)) = self.rx_icons.try_recv() {
-            self.icons_pending.remove(&key);
-            if self.icons_failed.contains(&key) {
-                continue; // 已驱逐/已判死：本轮会话不再进缓存（重启后 failed 清零自然重载）
+            if !self
+                .icons_pending
+                .get(&key)
+                .is_some_and(|active| Arc::ptr_eq(active, &key))
+            {
+                continue;
             }
+            self.icons_pending.remove(&key);
             match tex {
                 Some(t) => {
-                    self.icons.insert(key, t);
+                    self.icons.insert(key.to_string(), t);
                 }
                 None => {
-                    // 解码失败入失败集：不重试（防每帧刷盘）；重启后重试。
-                    self.icons_failed.insert(key);
+                    self.icons_failed.insert(key.to_string());
                 }
             }
         }
     }
 
-    /// 按 key 前缀驱逐 icons 通道纹理（TextureHandle 全部引用消失时 egui/glow 回收显存）。
-    /// 语义 =「本轮会话不再进缓存」：命中项同时入 icons_failed——in-flight job 完成后被
-    /// poll 的 guard 丢弃。带冒号前缀调用（如 "home:" / "homeg:" = 首页轮播 6 图）与其他
-    /// key（国家图标 `{stem}{variant}` 等）天然隔离；卡牌库图片在 grid 池不受影响。
-    /// 重启后 failed 集清零，重新进入首页自然重载。
+    /// 取消指定前缀的在途请求并释放纹理。同名新请求拥有独立的身份。
     pub fn evict_icons_prefixed(&mut self, prefix: &str) {
-        let keys: Vec<String> = self
-            .icons
-            .keys()
-            .filter(|k| k.starts_with(prefix))
-            .cloned()
-            .collect();
-        for k in keys {
-            self.icons.remove(&k);
-            self.icons_failed.insert(k);
-        }
-        // pending 里的在途 key 同样判死（否则 worker 完成后 poll 回插——首测实证残留 1）。
-        for k in self.icons_pending.iter().filter(|k| k.starts_with(prefix)) {
-            self.icons_failed.insert(k.clone());
-        }
-        self.icons_pending.retain(|k| !k.starts_with(prefix));
+        self.icons.retain(|key, _| !key.starts_with(prefix));
+        self.icons_pending.retain(|key| !key.starts_with(prefix));
+        self.icons_failed.retain(|key| !key.starts_with(prefix));
+        self.art_order.retain(|key| !key.starts_with(prefix));
     }
 
     /// 池占用查询（T23 内存拆账打印用）。
@@ -424,6 +415,11 @@ impl CardMedia {
         ))
     }
 
+    /// 在途瓦片数（含待收取结果），供真图快照判断何时可以取帧。
+    pub fn grid_pending(&self) -> usize {
+        self.pending.len()
+    }
+
     pub fn grid_len(&self) -> usize {
         self.grid.len()
     }
@@ -435,7 +431,8 @@ impl CardMedia {
     pub fn icon_keys_with_prefix(&self, prefix: &str) -> usize {
         self.icons
             .keys()
-            .chain(self.icons_pending.iter())
+            .map(String::as_str)
+            .chain(self.icons_pending.iter().map(AsRef::as_ref))
             .filter(|k| k.starts_with(prefix))
             .count()
     }
@@ -468,13 +465,6 @@ impl CardMedia {
                 *g = zip;
             }
         });
-    }
-
-    fn touch(&mut self, id: &str) {
-        if let Some(pos) = self.order.iter().position(|x| x == id) {
-            let v = self.order.remove(pos);
-            self.order.push(v);
-        }
     }
 }
 
@@ -681,6 +671,95 @@ fn art_of(img: &image::DynamicImage) -> image::DynamicImage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_media() -> CardMedia {
+        CardMedia::new(
+            Context::default(),
+            Arc::new(CardSource::open(PathBuf::from(".kz-no-media"), None)),
+            None,
+        )
+    }
+
+    #[test]
+    fn grid_limits_in_flight_and_retries_after_poll() {
+        let mut media = test_media();
+        for id in 0..GRID_IN_FLIGHT + 20 {
+            media.grid_texture(&id.to_string(), "missing");
+        }
+        assert_eq!(media.grid_pending(), GRID_IN_FLIGHT);
+        let deferred = GRID_IN_FLIGHT.to_string();
+        assert!(!media.pending.contains(&deferred));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while media.grid_pending() > 0 {
+            assert!(std::time::Instant::now() < deadline);
+            media.poll();
+            std::thread::yield_now();
+        }
+        media.grid_texture("0", "missing");
+        assert_eq!(media.grid_pending(), 0, "真实缺图不反复读取");
+        media.grid_texture(&deferred, "missing");
+        assert_eq!(media.grid_pending(), 1, "因限流推迟的请求下一帧可重试");
+    }
+
+    #[test]
+    fn grid_evicts_least_recently_used() {
+        let mut media = test_media();
+        let ctx = Context::default();
+        let texture = ctx.load_texture(
+            "grid",
+            egui::ColorImage::filled([2, 2], egui::Color32::WHITE),
+            TextureOptions::default(),
+        );
+        let (tx, rx) = channel();
+        media.rx = rx;
+        for i in 0..CACHE_MAX {
+            tx.send((i.to_string(), Some(texture.clone()))).unwrap();
+        }
+        media.poll();
+        assert!(media.grid_texture("0", "").is_some());
+        tx.send(("new".into(), Some(texture))).unwrap();
+        media.poll();
+        assert_eq!(media.grid_len(), CACHE_MAX);
+        assert!(media.grid.contains_key("0"));
+        assert!(!media.grid.contains_key("1"));
+    }
+
+    #[test]
+    fn stale_icon_cannot_replace_new_request_or_resurrect_old_entry() {
+        let mut media = test_media();
+        let (tx, rx) = channel();
+        media.rx_icons = rx;
+        let (jobs, _rx) = channel();
+        media.icon_tx = jobs;
+        let token = |m: &CardMedia, key: &str| m.icons_pending.get(key).unwrap().clone();
+        media.full_texture("a", "");
+        let old = token(&media, "full:a");
+        media.full_texture("b", "");
+        let b = token(&media, "full:b");
+        media.full_texture("a", "");
+        let tex = Context::default().load_texture(
+            "a",
+            egui::ColorImage::filled([2, 2], egui::Color32::WHITE),
+            TextureOptions::default(),
+        );
+        tx.send((old, None)).unwrap();
+        tx.send((b, Some(tex.clone()))).unwrap();
+        media.poll();
+        assert_eq!(media.icon_keys_with_prefix("full:"), 1);
+        assert!(!media.icons_failed.contains("full:a"));
+        tx.send((token(&media, "full:a"), Some(tex.clone())))
+            .unwrap();
+        media.poll();
+        assert!(media.icon_loaded("full:a"));
+        for i in 0..=ART_MAX {
+            media.art_texture(&i.to_string(), "");
+            tx.send((token(&media, &format!("art:{i}")), Some(tex.clone())))
+                .unwrap();
+        }
+        media.poll();
+        assert_eq!(media.art_len(), ART_MAX);
+        assert!(!media.icon_loaded("art:0"));
+    }
 
     /// T59：图片字节按内容嗅探——尺寸/扩展名与内容一致（坑 #70：不认扩展名）。
     #[test]

@@ -413,18 +413,22 @@ impl HomePage {
         } else {
             1.0
         };
-        self.draw_carousel(
-            ui,
-            &p,
-            deps.media,
-            deps.shots_dir,
-            screen_rect(1.0),
-            &ctx,
-            enter,
-        );
+        // 开始向下滚动即加载轮播和今日一卡，保留入场动效的预取时间。
+        // 首屏静置不创建后续屏的纹理，也不响应屏外点击。
+        if s > 0.0 || self.snap.as_ref().is_some_and(|snap| snap.to > 0.0) {
+            self.draw_carousel(
+                ui,
+                &p,
+                deps.media,
+                deps.shots_dir,
+                screen_rect(1.0),
+                &ctx,
+                enter,
+            );
 
-        // ── 第三屏：今日一卡 + 分类词（吸附点③）──
-        self.draw_today(ui, &p, deps, screen_rect(2.0), &ctx, vh, total);
+            // ── 第三屏：今日一卡 + 分类词（吸附点③）──
+            self.draw_today(ui, &p, deps, screen_rect(2.0), &ctx, vh, total);
+        }
 
         // ── 第四屏：页底三列 + 数据条（吸附点④）──
         self.draw_footer(ui, &p, deps, screen_rect(3.0), &ctx);

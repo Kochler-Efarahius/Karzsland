@@ -3,6 +3,11 @@
 use crate::editor::editor_deck;
 use crate::harness::*;
 
+// 这些布局金样使用未加载的国家图标。真实图标由 decks_continue_card 等单独验证。
+fn placeholder_icons(h: &Harness<'static, HeldApp>) {
+    with_app_mut(h, |a| a.icon_dir = PathBuf::from(".kittest-no-media"));
+}
+
 /// 回归（A5）：双筛值相同 → 不建卡组。接口 `decks_create` 一直有这道守卫，GUI 没有；
 /// 筛选面板一接线就能建出 `AllyEqMain` 非法卡组并直接进编辑器。
 #[test]
@@ -74,6 +79,7 @@ fn decks_empty_grid() {
 #[test]
 fn decks_panel_expand() {
     let mut h = decks_harness_fast(egui::vec2(1440.0, 794.0), deck_sample(), "panel");
+    placeholder_icons(&h);
     goto_decks(&mut h);
     h.run();
     h.get_by_label("卡组 测试卡组 3").click();
@@ -238,6 +244,7 @@ fn decks_list_view_toggled() {
 #[test]
 fn decks_grid_1280() {
     let mut h = decks_harness(egui::vec2(1280.0, 794.0), deck_sample(), "1280");
+    placeholder_icons(&h);
     goto_decks(&mut h);
     h.run();
     h.snapshot("decks_grid_1280");
@@ -306,6 +313,7 @@ fn decks_continue_card_opens_last_edited() {
 #[test]
 fn deck_new_overlay() {
     let mut h = decks_harness(egui::vec2(1440.0, 794.0), deck_sample(), "deck-new");
+    placeholder_icons(&h);
     goto_decks(&mut h);
     {
         let mut g = h.state_mut().lock().unwrap();
@@ -318,6 +326,7 @@ fn deck_new_overlay() {
 #[test]
 fn decks_grid_1920() {
     let mut h = decks_harness(egui::vec2(1920.0, 1000.0), deck_sample(), "1920");
+    placeholder_icons(&h);
     goto_decks(&mut h);
     h.run();
     h.snapshot("decks_grid_1920");
@@ -330,6 +339,7 @@ fn decks_grid_1920() {
 #[test]
 fn decks_star_toggle_reorders_and_fades() {
     let mut h = store_harness("star", &deck_sample());
+    placeholder_icons(&h);
     // 启动即高亮在前：d3（彩蛋）/ d1（金条）同刻，保持库里新→旧的相对序。
     assert_eq!(deck_ids(&h), ["d3", "d1", "d6", "d5", "d4", "d2", "d0"]);
     h.run();
@@ -410,7 +420,7 @@ fn decks_star_toggle_reorders_and_fades() {
 fn decks_delete_confirm_flow() {
     let mut h = store_harness("delete", &deck_sample());
     // 确认层金样的背景是未解码占位框，固定资源目录，避免依赖异步完成时机。
-    with_app_mut(&h, |a| a.icon_dir = PathBuf::from(".kittest-no-media"));
+    placeholder_icons(&h);
     // 选中 + 定位同一套（搜索跳转后立刻删的场景）。
     with_app_mut(&h, |a| {
         a.decks_page.selected = Some("d2".into());
@@ -599,7 +609,7 @@ fn overlays_close_from_current_progress() {
 fn deck_new_pick_then_create_at_125() {
     let mut h = store_harness("deck-new-125", &deck_sample());
     // 这张金样检查选择态和描边，国家图标是占位框（坑 #51），不依赖解码时机。
-    with_app_mut(&h, |a| a.icon_dir = PathBuf::from(".kittest-no-media"));
+    placeholder_icons(&h);
     h.set_pixels_per_point(1.25);
     with_app_mut(&h, |a| a.decks_page.requested_new = true);
     h.run();
@@ -734,6 +744,7 @@ fn decks_clone_creates_numbered_copy() {
 #[test]
 fn decks_cover_overlay() {
     let mut h = decks_harness(egui::vec2(1440.0, 794.0), deck_sample(), "cover");
+    placeholder_icons(&h);
     goto_decks(&mut h);
     h.run();
     with_app_mut(&h, |a| {
@@ -829,6 +840,7 @@ fn decks_filter_hits_match_segments() {
 #[test]
 fn decks_filter_overlay() {
     let mut h = decks_harness(egui::vec2(1440.0, 794.0), deck_sample(), "filter-ui");
+    placeholder_icons(&h);
     goto_decks(&mut h);
     h.run();
     with_app_mut(&h, |a| {
@@ -857,6 +869,7 @@ fn decks_filter_overlay() {
 #[test]
 fn decks_trash_overlay() {
     let mut h = store_harness("trash-ui", &deck_sample());
+    placeholder_icons(&h);
     goto_decks(&mut h);
     h.run();
     // 先软删两套 → 回收站有内容（走真实删除链路，验证 trash 快照同步）。
@@ -881,6 +894,7 @@ fn decks_trash_overlay() {
 #[test]
 fn decks_trash_overlay_board_group() {
     let mut h = store_harness("trash-board-ui", &deck_sample());
+    placeholder_icons(&h);
     goto_decks(&mut h);
     h.run();
     with_app_mut(&h, |a| {

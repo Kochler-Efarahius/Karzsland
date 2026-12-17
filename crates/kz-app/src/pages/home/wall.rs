@@ -13,11 +13,9 @@ impl HomePage {
         s: f32,
         vh: f32,
     ) {
-        // 墙纹理预触发（#62）：首页任何屏都先把全部池卡的后台加载发出去——滚到
-        // 第三屏时通常已就绪（debug worker 慢，加载中途整片灰底被误读为「完全
-        // 相同的卡牌」）；pending 集合防重，每帧空查廉价。放 early-return 之前。
-        // 首屏先提交，下一帧再预取两屏之外的墙卡。可见墙卡仍由下方按需加载。
-        if ui.ctx().cumulative_frame_nr() > 0 {
+        // 接近第二屏时提前备好第三屏的卡牌墙（#62）。进入可见区后由下方按需请求，
+        // 不再每帧额外遍历整池，也不在首屏静置时分配 120 张纹理。
+        if s >= vh * 0.5 && s <= vh && vh > 0.0 {
             let (wall_cards, data, media) = (deps.wall_cards, &deps.data, &mut deps.media);
             for id in wall_cards {
                 if let Some(&i) = data.by_id.get(id) {
