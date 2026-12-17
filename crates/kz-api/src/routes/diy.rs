@@ -29,9 +29,29 @@ fn request_rng() -> kz_core::Rng {
     kz_core::Rng::new(nanos)
 }
 
-/// 请求体卡 JSON → 全模型：形状不符 = 400（boards `data` 同口径；DiyCardFull
-/// serde `default` 全字段补齐，最小 payload = `{"name":"…"}`）。
+/// HTTP 写入口卡必填集（fix-B6b-2 任务 3，需求方拍板 A；**推定最小集**——契约
+/// 文档未写明必填字段，取「卡名」+「卡的形态字段」`template`（unit / order /
+/// location / flash 的区分字段）；`DiyCardFull` 其余字段全有缺省值）。缺任一项 =
+/// 400 并列出缺的字段名。只闸 HTTP 入口，落库结构与界面 store 出口不动。
+const CARD_REQUIRED_FIELDS: [&str; 2] = ["name", "template"];
+
+/// 请求体卡 JSON → 全模型：形状不符 = 400（boards `data` 同口径）；缺必填字段 =
+/// 400 逐字段点名（旧版 `from_value` + 全字段 default 连 `{"name":"…"}` 都能建卡，
+/// A4 挂账拍板 A 收口）。
 fn card_model(card: Value) -> Result<DiyCardFull, ApiError> {
+    if let Some(obj) = card.as_object() {
+        let missing: Vec<&str> = CARD_REQUIRED_FIELDS
+            .iter()
+            .copied()
+            .filter(|k| obj.get(*k).is_none_or(Value::is_null))
+            .collect();
+        if !missing.is_empty() {
+            return Err(ApiError::BadRequest(format!(
+                "card 缺少必填字段：{}",
+                missing.join("、")
+            )));
+        }
+    }
     serde_json::from_value(card)
         .map_err(|e| ApiError::BadRequest(format!("card 不是合法 DIY 卡：{e}")))
 }
@@ -282,14 +302,47 @@ pub(crate) async fn diy_next_code(State(st): State<ApiState>) -> ApiResult<DiyNe
     Ok(Json(DiyNextCodeResponse { code }))
 }
 
-/// 请求体预设 JSON → 全模型：缺省字段补齐（界面「保存预设」payload 最小 =
-/// `{"name":"…"}`；id 空 = store 发 `t` 前缀 id——与 zip 导入同口径）。字段名 =
+/// `DiyTemplatePreset` serde 面的合法字段（kz-core 结构体序列化名，与
+/// `TPL_DEFAULTS` 同一套；结构演进时同步此表）。只作 HTTP 写端点的字段名闸——
+/// 结构体本身不加 `deny_unknown_fields`（同一 serde 面还要读用户库存的 JSON /
+/// zip 旧包，加严会读不了旧数据）。
+const TPL_KNOWN_FIELDS: [&str; 11] = [
+    "id",
+    "kind",
+    "name",
+    "image_rel",
+    "color_rgb",
+    "offset_x",
+    "offset_y",
+    "scale",
+    "text",
+    "created_at",
+    "updated_at",
+];
+
+/// 请求体预设 JSON → 全模型：未知字段 = 400 列出字段名（fix-B6b-2 任务 4，需求方
+/// 拍板 A——写端点字段名打错不静默）；缺省字段补齐（界面「保存预设」payload 最小
+/// = `{"name":"…"}`；id 空 = store 发 `t` 前缀 id——与 zip 导入同口径）。字段名 =
 /// `DiyTemplatePreset` serde 原样（snake_case，与 GET 列表同形；zip 包内的旧版
 /// camelCase 只在 import 端点换算）。
 fn template_model(template: Value, rng: &mut kz_core::Rng) -> Result<DiyTemplatePreset, ApiError> {
     const TPL_DEFAULTS: &str = r#"{"id":"","kind":"corner","name":"","image_rel":null,
         "color_rgb":null,"offset_x":0.0,"offset_y":0.0,"scale":1.0,"text":null,
         "created_at":"","updated_at":""}"#;
+    if let Some(obj) = template.as_object() {
+        let unknown: Vec<String> = obj
+            .keys()
+            .filter(|k| !TPL_KNOWN_FIELDS.contains(&k.as_str()))
+            .cloned()
+            .collect();
+        if !unknown.is_empty() {
+            return Err(ApiError::BadRequest(format!(
+                "template 含未知字段：{}（合法字段：{}）",
+                unknown.join("、"),
+                TPL_KNOWN_FIELDS.join("、")
+            )));
+        }
+    }
     let mut merged: Value = serde_json::from_str(TPL_DEFAULTS).expect("预设缺省 JSON 常量恒合法");
     if let (Some(dst), Some(src)) = (merged.as_object_mut(), template.as_object()) {
         for (k, v) in src {
@@ -342,9 +395,10 @@ pub(crate) async fn diy_templates_create(
     body: Result<Json<PutDiyTemplateRequest>, axum::extract::rejection::JsonRejection>,
 ) -> ApiResult<DiyTemplateDto> {
     let req = json_body(body)?;
-    let tpl = with_store(&st, |store| {
-        let mut rng = request_rng();
-        let tpl = template_model(req.template, &mut rng)?;
+    // 入口字段闸（未知字段 400）在锁外——坏请求不排队碰库。
+    let mut rng = request_rng();
+    let tpl = template_model(req.template, &mut rng)?;
+    let saved = with_store(&st, |store| {
         store
             .diy_template_save(&tpl, &kz_store::now_iso())
             .map_err(ApiError::from)?;
@@ -354,7 +408,7 @@ pub(crate) async fn diy_templates_create(
             .ok_or_else(|| ApiError::Store("预设保存后读回失败".into()))
     })?;
     Ok(Json(DiyTemplateDto {
-        template: serde_json::to_value(tpl).unwrap_or(Value::Null),
+        template: serde_json::to_value(saved).unwrap_or(Value::Null),
     }))
 }
 

@@ -174,14 +174,21 @@ impl AnalysisJobs {
         let mut m = self.lock();
         m.statuses.insert(id, JobStatus::Running);
         m.order.push_back(id);
-        // 滚动淘汰：超容量时从最老的开始删**已终结**任务（Running 不动）。
+        // 滚动淘汰：超容量时从队首找最老的**已终结**任务，就地出队删除
+        //（fix-B6b-2 任务 1，A4 F2：Running 不淘汰也**不弹出**——旧版先 pop_front
+        // 再对 Running continue，条目成了 order 外的孤儿；64 条并发全 Running 时
+        // order 被弹空，此后淘汰永久失效、任务表只增不减）。
         while m.statuses.len() > JOBS_CAP {
-            let Some(oldest) = m.order.pop_front() else {
-                break;
+            let Some(idx) = m
+                .order
+                .iter()
+                .position(|id| !matches!(m.statuses.get(id), Some(JobStatus::Running)))
+            else {
+                break; // 全在途：一条都不能丢（超容量到此为止，任务终结后恢复滚动）
             };
-            if matches!(m.statuses.get(&oldest), Some(JobStatus::Running)) {
-                continue; // 在途任务不淘汰（丢状态 = 结果无处安放）
-            }
+            let Some(oldest) = m.order.remove(idx) else {
+                break; // 不可达（idx 来自上面的扫描），防御式兜底
+            };
             m.statuses.remove(&oldest);
         }
     }
@@ -285,5 +292,91 @@ pub(crate) fn with_store_released<T>(
             result
         }
         Err(e) => Err(ApiError::Store(format!("恢复后重开用户库失败：{e}"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// fix-B6b-2 任务 1（A4 F2）：超容量滚动淘汰后，表大小回到上限以内、
+    /// 运行中的任务一个不丢、order 与 statuses 保持一致（无孤儿）。
+    #[test]
+    fn eviction_reclaims_cap_and_keeps_running() {
+        let jobs = AnalysisJobs::default();
+        // 塞满容量上限。
+        for id in 1..=(JOBS_CAP as u64) {
+            jobs.insert_running(id);
+        }
+        // 其中 62 个跑完（留 2 个 Running）。
+        for id in 1..=(JOBS_CAP as u64 - 2) {
+            jobs.finish(id, || Some(JobStatus::Done(Value::Null, 0.0)));
+        }
+        // 再提交 4 个 → 超容量 4 条 → 淘汰最老的 4 个已终结任务。
+        for id in (JOBS_CAP as u64 + 1)..=(JOBS_CAP as u64 + 4) {
+            jobs.insert_running(id);
+        }
+        let m = jobs.lock();
+        assert!(
+            m.statuses.len() <= JOBS_CAP,
+            "表大小 {} 应回到上限 {JOBS_CAP} 以内",
+            m.statuses.len()
+        );
+        // 运行中的任务不丢：旧表末尾 2 个 + 新提交 4 个都在。
+        for id in [63, 64, 65, 66, 67, 68] {
+            assert!(
+                matches!(m.statuses.get(&id), Some(JobStatus::Running)),
+                "Running 任务 {id} 不该被淘汰"
+            );
+        }
+        // 被淘汰的是最老的已终结任务（1–4）。
+        for id in 1..=4 {
+            assert!(
+                !m.statuses.contains_key(&id),
+                "最老的 Done 任务 {id} 应被淘汰"
+            );
+        }
+        // 不变量：order 与 statuses 一一对应（A4 F2 的病征 = Running 被弹出
+        // order 却留在 statuses，成孤儿后 order 耗尽、淘汰永久失效）。
+        assert_eq!(m.order.len(), m.statuses.len(), "order 与 statuses 失配");
+        for id in &m.order {
+            assert!(m.statuses.contains_key(id), "order 里的 {id} 不在 statuses");
+        }
+    }
+
+    /// fix-B6b-2 任务 1（A4 F2 极端版）：64 条全 Running 时超容量，不弹空 order、
+    /// 不出孤儿；待它们跑完后淘汰照常工作。
+    #[test]
+    fn all_running_overflow_does_not_drain_order() {
+        let jobs = AnalysisJobs::default();
+        for id in 1..=(JOBS_CAP as u64 + 1) {
+            jobs.insert_running(id);
+        }
+        {
+            let m = jobs.lock();
+            assert_eq!(m.statuses.len(), JOBS_CAP + 1, "全 Running 一条不能淘汰");
+            assert_eq!(
+                m.order.len(),
+                m.statuses.len(),
+                "order 被弹空 = 淘汰永久失效（A4 F2）"
+            );
+        }
+        // 全部跑完后再提交 1 个：最老的 2 条被淘汰，表回到上限。
+        for id in 1..=(JOBS_CAP as u64 + 1) {
+            jobs.finish(id, || Some(JobStatus::Cancelled));
+        }
+        let next = JOBS_CAP as u64 + 2;
+        jobs.insert_running(next);
+        let m = jobs.lock();
+        assert!(
+            m.statuses.len() <= JOBS_CAP,
+            "表大小 {} 应回到上限 {JOBS_CAP} 以内",
+            m.statuses.len()
+        );
+        assert!(
+            matches!(m.statuses.get(&next), Some(JobStatus::Running)),
+            "最新任务在表"
+        );
+        assert_eq!(m.order.len(), m.statuses.len(), "order 与 statuses 失配");
     }
 }

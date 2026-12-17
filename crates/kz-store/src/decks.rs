@@ -134,25 +134,10 @@ impl Store {
                 crate::diy::diy_trash_restore_in_tx(conn, id)?;
                 card.name
             } else {
-                let deck: Deck =
-                    serde_json::from_str(&payload).map_err(|e| Error::BadData(format!("{e}")))?;
                 // 恢复遇未删除同名卡组 → zip 导入同款 `unique_name` 改「(2)」
-                // （fix-B6a 任务 4，A7 挂账拍板 A：两条「进库」路径口径统一）。
+                //（fix-B6a 任务 4，A7 挂账拍板 A：两条「进库」路径口径统一）。
                 // 决策 #76「软删名号复用」只关于默认名编号，此处不动。
-                let mut taken: std::collections::BTreeSet<String> = {
-                    let mut stmt = conn
-                        .prepare("SELECT name FROM decks WHERE deleted_at IS NULL AND id <> ?1")?;
-                    let rows = stmt
-                        .query_map(params![id], |r| r.get::<_, String>(0))?
-                        .collect::<std::result::Result<Vec<_>, _>>()?;
-                    rows.into_iter().collect()
-                };
-                let name = kz_core::packs::unique_name(&deck.name, &mut taken);
-                conn.execute(
-                    "UPDATE decks SET deleted_at = NULL, name = ?2 WHERE id = ?1",
-                    params![id, name],
-                )?;
-                name
+                deck_trash_restore_in_tx(conn, id)?
             };
             conn.execute("DELETE FROM trash WHERE id = ?1", params![id])?;
             Ok(name)
@@ -198,7 +183,9 @@ impl Store {
     }
 
     /// 全部恢复（T50 / #101④；T61 起含白板、T81 起 DIY 卡）：处理条目数返回
-    /// （toast 报数用）。
+    /// （toast 报数用）。卡组条目与单条恢复走同一份同名改名（fix-B6b-2 任务 5，
+    /// fix-B6a 挂账的另一半）——批量内逐套过 [`deck_trash_restore_in_tx`]，
+    /// 同批多套同名一起恢复也逐套错开「(2)/(3)」，不再并存。
     pub fn trash_restore_all(&mut self) -> Result<usize> {
         let entries = self.trash_with_boards()?;
         self.write_tx(|conn| {
@@ -209,10 +196,7 @@ impl Store {
                         crate::diy::diy_trash_restore_in_tx(conn, &e.id)?;
                     }
                     None => {
-                        conn.execute(
-                            "UPDATE decks SET deleted_at = NULL WHERE id = ?1",
-                            params![e.id],
-                        )?;
+                        deck_trash_restore_in_tx(conn, &e.id)?;
                     }
                 }
                 conn.execute("DELETE FROM trash WHERE id = ?1", params![e.id])?;
@@ -425,6 +409,35 @@ pub(crate) fn insert_deck_in_tx(
 
 fn cards_json(deck: &Deck) -> Result<String> {
     serde_json::to_string(&deck.cards).map_err(|e| Error::BadData(e.to_string()))
+}
+
+/// trash 卡组行回活（事务内共用一份：[`Store::trash_restore`] 单条 +
+/// [`Store::trash_restore_all`] 批量——fix-B6a 任务 4 + fix-B6b-2 任务 5）：
+/// 快照解析成 Deck 校验（坏快照不写库）→ 收集活动同名（`deleted_at IS NULL`，
+/// 不含本行）→ zip 导入同款 [`kz_core::packs::unique_name`] 改「(2)」→
+/// `deleted_at` 复位 + 写回新名，返回恢复后的名字。批量路径逐套过这里：先恢复
+/// 进库的名立即出现在 `deleted_at IS NULL` 里，同批多套同名逐套错开不并存。
+pub(crate) fn deck_trash_restore_in_tx(conn: &rusqlite::Connection, id: &str) -> Result<String> {
+    let payload: String = conn.query_row(
+        "SELECT payload FROM trash WHERE id = ?1",
+        params![id],
+        |r| r.get(0),
+    )?;
+    let deck: Deck = serde_json::from_str(&payload).map_err(|e| Error::BadData(format!("{e}")))?;
+    let mut taken: std::collections::BTreeSet<String> = {
+        let mut stmt =
+            conn.prepare("SELECT name FROM decks WHERE deleted_at IS NULL AND id <> ?1")?;
+        let rows = stmt
+            .query_map(params![id], |r| r.get::<_, String>(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        rows.into_iter().collect()
+    };
+    let name = kz_core::packs::unique_name(&deck.name, &mut taken);
+    conn.execute(
+        "UPDATE decks SET deleted_at = NULL, name = ?2 WHERE id = ?1",
+        params![id, name],
+    )?;
+    Ok(name)
 }
 
 fn deck_from_row(r: &Row<'_>) -> rusqlite::Result<Deck> {

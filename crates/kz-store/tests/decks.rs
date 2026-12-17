@@ -316,3 +316,57 @@ fn trash_restore_renames_on_live_name_conflict() {
 
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// fix-B6b-2 任务 5（fix-B6a 任务 4 的另一半）：「全部恢复」也逐套走同一份
+/// 同名改名——删「X」→ 新建「X」→ 全部恢复 → 旧的变成「X (2)」；同批多套
+/// 同名一起恢复逐套错开 (2)/(3)，不并存。
+#[test]
+fn trash_restore_all_renames_on_live_name_conflict() {
+    let dir = temp_dir("trash-rename-all");
+    let mut s = Store::open(&dir.join("user.db")).expect("打开临时库");
+    fn name_of(s: &Store, id: &str) -> String {
+        s.deck_get(id)
+            .expect("查询")
+            .unwrap_or_else(|| panic!("{id} 应回活"))
+            .name
+    }
+
+    // 任务书场景：删「X」→ 新建「X」→ 全部恢复 → 旧的变成「X (2)」。
+    s.deck_insert(&deck("d0", "X", "2026-12-16T00:00:00Z"))
+        .expect("插入旧 X");
+    s.deck_delete("d0", "2026-12-16T00:01:00Z")
+        .expect("软删旧 X");
+    s.deck_insert(&deck("d1", "X", "2026-12-16T00:02:00Z"))
+        .expect("插入新 X");
+
+    let n = s.trash_restore_all().expect("全部恢复");
+    assert_eq!(n, 1, "处理条目数");
+    assert_eq!(name_of(&s, "d0"), "X (2)", "全部恢复遇同名改名 (2)");
+    assert_eq!(name_of(&s, "d1"), "X", "在库同名卡组不动");
+    assert!(s.trash_list().expect("列表").is_empty(), "trash 清空");
+
+    // 同批多套同名一起恢复（两个回收站「X」+ 活动「X」；删除时刻错开——
+    // trash_list 按 deleted_at 新→旧恢复，序即确定）：逐套错开 (2)/(3)，不并存。
+    // 注：改名走 zip 导入同款 `unique_name`——在整名后面接序号（回收站里本名就
+    // 叫「X (2)」的，恢复遇同名是「X (2) (2)」，与导入通道同口径）。
+    s.deck_insert(&deck("d3", "X", "2026-12-16T00:03:00Z"))
+        .expect("插入第三套 X");
+    s.deck_delete("d3", "2026-12-16T00:04:00Z")
+        .expect("软删第三套 X");
+    s.deck_insert(&deck("d4", "X", "2026-12-16T00:05:00Z"))
+        .expect("插入第四套 X");
+    s.deck_delete("d4", "2026-12-16T00:06:00Z")
+        .expect("软删第四套 X");
+
+    let n = s.trash_restore_all().expect("全部恢复第二批");
+    assert_eq!(n, 2, "处理条目数");
+    // 活动里已有 d1「X」+ d0「X (2)」占号：新删的 d4（00:06）先恢复占「X (3)」，
+    // d3（00:04）随后接「X (4)」——同批两套错开，谁也不与谁并存。
+    assert_eq!(name_of(&s, "d4"), "X (3)", "先恢复的占下一个空号");
+    assert_eq!(name_of(&s, "d3"), "X (4)", "后恢复的接下一个空号");
+    assert_eq!(name_of(&s, "d1"), "X", "在库同名卡组始终不动");
+    assert_eq!(name_of(&s, "d0"), "X (2)", "第一批恢复的占号不动");
+    assert!(s.trash_list().expect("列表").is_empty(), "trash 清空");
+
+    std::fs::remove_dir_all(&dir).ok();
+}

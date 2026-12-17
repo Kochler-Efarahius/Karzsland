@@ -624,7 +624,8 @@ pub struct DiyCardListResponse {
 }
 
 /// POST /diy/cards 请求体：`card` = 界面保存 payload 同形（kz-core `DiyCardFull`
-/// serde 面，缺省字段全补齐）；`code` 非空 = 400（新卡语义，覆盖走 PUT）。
+/// serde 面，缺省字段全补齐；**必填集 = `name` + `template`**，缺 = 400——
+/// fix-B6b-2 任务 3 推定最小集）；`code` 非空 = 400（新卡语义，覆盖走 PUT）。
 /// `client_code` = 16 位大写字母数字客户端码收编（可省 = 自动发号；被占用 = 409）。
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -635,7 +636,7 @@ pub struct SaveDiyCardRequest {
 }
 
 /// PUT /diy/cards/{id} 请求体：全量保存（界面 do_save 同一出口 kz-store
-/// `diy_card_save` PUT 语义）；body `card.code` 若给则必须与路径一致。
+/// `diy_card_save` PUT 语义；必填集同 POST）；body `card.code` 若给则必须与路径一致。
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PutDiyCardRequest {
@@ -689,7 +690,8 @@ pub struct DiyTemplateListResponse {
 
 /// POST /diy/templates 请求体：预设 JSON（kz-core `DiyTemplatePreset` serde 面
 /// snake_case，与 GET 列表同形；缺省字段补齐——`id` 空 = 自动生成 `t` 前缀 id，
-/// 已有 id = upsert 覆盖）。
+/// 已有 id = upsert 覆盖；未知字段 = 400 逐字段点名——fix-B6b-2 任务 4，写端点
+/// 专用闸，读侧不加严）。
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PutDiyTemplateRequest {

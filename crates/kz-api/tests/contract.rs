@@ -2286,9 +2286,10 @@ fn b64(bytes: &[u8]) -> String {
     out
 }
 
-/// 最小 DIY 卡请求体（`DiyCardFull` serde `default` 全字段补齐——名字即可保存）。
+/// 最小 DIY 卡请求体（fix-B6b-2 任务 3 起 HTTP 入口必填集 = `name` + `template`；
+/// 其余字段 `DiyCardFull` serde `default` 补齐）。
 fn diy_card_body(name: &str) -> String {
-    format!(r#"{{"card":{{"name":"{name}"}}}}"#)
+    format!(r#"{{"card":{{"name":"{name}","template":"unit"}}}}"#)
 }
 
 #[test]
@@ -2318,7 +2319,7 @@ fn diy_cards_crud_versions_revert_trash() {
         &r,
         "POST",
         "/api/v1/diy/cards",
-        Some(r#"{"card":{"name":"带码卡","code":"ABCDEFGH12345678"}}"#),
+        Some(r#"{"card":{"name":"带码卡","template":"unit","code":"ABCDEFGH12345678"}}"#),
     );
     expect_error(
         StatusCode::BAD_REQUEST,
@@ -2337,7 +2338,7 @@ fn diy_cards_crud_versions_revert_trash() {
     assert_eq!(detail["card"], created["card"]);
 
     // PUT 覆盖：名字 + 数值改动（版本 +1 在历史端点验）。
-    let put_body = r#"{"card":{"name":"契约卡改","cost":5}}"#.to_string();
+    let put_body = r#"{"card":{"name":"契约卡改","template":"unit","cost":5}}"#.to_string();
     let (status, updated) = send(
         &r,
         "PUT",
@@ -2353,7 +2354,7 @@ fn diy_cards_crud_versions_revert_trash() {
         &r,
         "PUT",
         "/api/v1/diy/cards/ZZZZZZZZZZZZZZ99",
-        Some(r#"{"card":{"name":"幽灵","code":"AAAAAAAAAAAAAAAA"}}"#),
+        Some(r#"{"card":{"name":"幽灵","template":"unit","code":"AAAAAAAAAAAAAAAA"}}"#),
     );
     expect_error(
         StatusCode::BAD_REQUEST,
@@ -2365,7 +2366,7 @@ fn diy_cards_crud_versions_revert_trash() {
         &r,
         "PUT",
         "/api/v1/diy/cards/ZZZZZZZZZZZZZZ99",
-        Some(r#"{"card":{"name":"幽灵"}}"#),
+        Some(r#"{"card":{"name":"幽灵","template":"unit"}}"#),
     );
     expect_error(
         StatusCode::NOT_FOUND,
@@ -2403,7 +2404,7 @@ fn diy_cards_crud_versions_revert_trash() {
         &r,
         "POST",
         "/api/v1/diy/cards",
-        Some(r#"{"card":{"name":"  "}}"#),
+        Some(r#"{"card":{"name":"  ","template":"unit"}}"#),
     );
     expect_error(
         StatusCode::CONFLICT,
@@ -2470,7 +2471,7 @@ fn diy_cards_crud_versions_revert_trash() {
         &r,
         "POST",
         "/api/v1/diy/cards",
-        Some(r#"{"card":{"name":"收编卡"},"client_code":"ABCDEFGH12345678"}"#),
+        Some(r#"{"card":{"name":"收编卡","template":"unit"},"client_code":"ABCDEFGH12345678"}"#),
     );
     assert_eq!(status, StatusCode::CREATED, "{adopted}");
     assert_eq!(adopted["card"]["code"], "ABCDEFGH12345678");
@@ -2478,7 +2479,7 @@ fn diy_cards_crud_versions_revert_trash() {
         &r,
         "POST",
         "/api/v1/diy/cards",
-        Some(r#"{"card":{"name":"撞码卡"},"client_code":"ABCDEFGH12345678"}"#),
+        Some(r#"{"card":{"name":"撞码卡","template":"unit"},"client_code":"ABCDEFGH12345678"}"#),
     );
     expect_error(
         StatusCode::CONFLICT,
@@ -2534,7 +2535,7 @@ fn diy_next_code_meta_and_templates() {
         "POST",
         "/api/v1/diy/cards",
         Some(&format!(
-            r#"{{"card":{{"name":"占号卡"}},"client_code":"{code}"}}"#
+            r#"{{"card":{{"name":"占号卡","template":"unit"}},"client_code":"{code}"}}"#
         )),
     );
     assert_eq!(status, StatusCode::CREATED, "预占号可直接收编 {adopted}");
@@ -2606,7 +2607,7 @@ fn diy_save_rejects_dirty_path_fields() {
         &r,
         "POST",
         "/api/v1/diy/cards",
-        Some(r#"{"card":{"name":"脏图卡","imagePath":"..\\secret.png"}}"#),
+        Some(r#"{"card":{"name":"脏图卡","template":"unit","imagePath":"..\\secret.png"}}"#),
     );
     expect_error(
         StatusCode::CONFLICT,
@@ -2620,7 +2621,7 @@ fn diy_save_rejects_dirty_path_fields() {
         &r,
         "PUT",
         "/api/v1/diy/cards/BBBBBBBBBBBB0001",
-        Some(r#"{"card":{"name":"脏图卡","typeImagePath":"diy/../x.png"}}"#),
+        Some(r#"{"card":{"name":"脏图卡","template":"unit","typeImagePath":"diy/../x.png"}}"#),
     );
     expect_error(
         StatusCode::CONFLICT,
@@ -2655,6 +2656,135 @@ fn diy_save_rejects_dirty_path_fields() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// fix-B6b-2 任务 3 / 4（A4 挂账拍板 A）：HTTP 写入口字段闸——卡缺必填字段
+/// （`name` + `template`，推定最小集）= 400 逐字段点名；模板未知字段 = 400
+/// 逐字段点名（snake_case serde 面之外的拼写也算未知）。既有用例的请求体已按
+/// 新规则补 `template`——原「只有 name 也能建卡」正是本次修掉的行为。
+#[test]
+fn diy_card_and_template_field_gates() {
+    let (st, dir) = state_with_store("diy-gates");
+    let r = router(st);
+
+    // 卡：缺 template / 缺 name / 全缺 / 字段为 null → 400，错误体点名缺的字段。
+    let (status, body) = send(
+        &r,
+        "POST",
+        "/api/v1/diy/cards",
+        Some(r#"{"card":{"name":"无模板卡"}}"#),
+    );
+    let msg = expect_error(
+        StatusCode::BAD_REQUEST,
+        "bad_request",
+        (status, body),
+        "缺 template",
+    );
+    assert!(msg.contains("template"), "错误体点名：{msg}");
+    let (status, body) = send(
+        &r,
+        "POST",
+        "/api/v1/diy/cards",
+        Some(r#"{"card":{"template":"unit"}}"#),
+    );
+    let msg = expect_error(
+        StatusCode::BAD_REQUEST,
+        "bad_request",
+        (status, body),
+        "缺 name",
+    );
+    assert!(msg.contains("name"), "错误体点名：{msg}");
+    let (status, body) = send(&r, "POST", "/api/v1/diy/cards", Some(r#"{"card":{}}"#));
+    let msg = expect_error(
+        StatusCode::BAD_REQUEST,
+        "bad_request",
+        (status, body),
+        "全缺",
+    );
+    assert!(
+        msg.contains("name") && msg.contains("template"),
+        "两个字段都点名：{msg}"
+    );
+    let (status, body) = send(
+        &r,
+        "POST",
+        "/api/v1/diy/cards",
+        Some(r#"{"card":{"name":"空值卡","template":null}}"#),
+    );
+    let msg = expect_error(
+        StatusCode::BAD_REQUEST,
+        "bad_request",
+        (status, body),
+        "template = null 视同缺",
+    );
+    assert!(msg.contains("template"), "{msg}");
+    // PUT 同闸（card_model 两端点共用）。
+    let (status, created) = send(
+        &r,
+        "POST",
+        "/api/v1/diy/cards",
+        Some(&diy_card_body("过闸卡")),
+    );
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let code = created["card"]["code"].as_str().expect("码").to_owned();
+    let (status, body) = send(
+        &r,
+        "PUT",
+        &format!("/api/v1/diy/cards/{code}"),
+        Some(r#"{"card":{"name":"改名缺模板"}}"#),
+    );
+    let msg = expect_error(
+        StatusCode::BAD_REQUEST,
+        "bad_request",
+        (status, body),
+        "PUT 缺 template",
+    );
+    assert!(msg.contains("template"), "{msg}");
+    // 必填齐 → 照常 201（其余字段缺省补齐，默认拍板不变）。
+    let (_status, list) = send(&r, "GET", "/api/v1/diy/cards", None);
+    assert_eq!(list["total"], 1);
+    assert_eq!(list["items"][0]["rarity"], "普通", "缺省拍板不受字段闸影响");
+
+    // 模板：未知字段 = 400 点名字段名；camelCase 拼写（不在 snake_case serde 面）也算未知。
+    let (status, body) = send(
+        &r,
+        "POST",
+        "/api/v1/diy/templates",
+        Some(r#"{"template":{"name":"错字段预设","kind":"corner","colour":"red"}}"#),
+    );
+    let msg = expect_error(
+        StatusCode::BAD_REQUEST,
+        "bad_request",
+        (status, body),
+        "模板未知字段",
+    );
+    assert!(msg.contains("colour"), "错误体点名未知字段：{msg}");
+    let (status, body) = send(
+        &r,
+        "POST",
+        "/api/v1/diy/templates",
+        Some(
+            r#"{"template":{"name":"驼峰预设","kind":"corner","imageRel":"diy/templates/x.png"}}"#,
+        ),
+    );
+    let msg = expect_error(
+        StatusCode::BAD_REQUEST,
+        "bad_request",
+        (status, body),
+        "驼峰 imageRel 不在 serde 面",
+    );
+    assert!(msg.contains("imageRel"), "{msg}");
+    // 已知字段 → 照常 200（upsert；缺省补齐不变）。
+    let (status, tpl) = send(
+        &r,
+        "POST",
+        "/api/v1/diy/templates",
+        Some(r#"{"template":{"name":"过闸预设","kind":"corner"}}"#),
+    );
+    assert_eq!(status, StatusCode::OK, "{tpl}");
+    assert_eq!(tpl["template"]["scale"], 1.0, "缺省补齐仍生效");
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[test]
 fn diy_export_import_roundtrip_report() {
     let (st, dir) = state_with_store("diy-pack");
@@ -2664,7 +2794,7 @@ fn diy_export_import_roundtrip_report() {
         &r,
         "POST",
         "/api/v1/diy/cards",
-        Some(r#"{"card":{"name":"包内一号"},"client_code":"BBBBBBBBBBBB0001"}"#),
+        Some(r#"{"card":{"name":"包内一号","template":"unit"},"client_code":"BBBBBBBBBBBB0001"}"#),
     );
     assert_eq!(status, StatusCode::CREATED, "{c1}");
     let (status, _) = send(

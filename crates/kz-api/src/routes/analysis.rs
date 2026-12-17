@@ -125,6 +125,28 @@ fn build_deck_spec<'a>(
     })
 }
 
+/// compute 包一层 `catch_unwind`（A4 挂账拍板 A）：计算在 `spawn_blocking` 里，
+/// kz-core 若 panic 会中止闭包、[`AnalysisJobs::finish`] 永不执行，任务永远停在
+/// running。这里接住 panic 折成 `Err("内部错误…")`（落 [`JobStatus::Failed`]），
+/// 引擎正常拒算（`AnalysisError`）原样穿透不受影响。
+fn compute_guarded(
+    f: impl FnOnce() -> Result<ComputeOutput, kz_core::analysis::AnalysisError>,
+) -> Result<ComputeOutput, String> {
+    // 闭包只借用调用方拥有的 spec/params， unwind 安全由 AssertUnwindSafe 背书
+    //（panic 后数据即弃，不跨 unwind 使用）。
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(out) => out.map_err(|e| e.to_string()),
+        Err(payload) => {
+            let why = payload
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_owned())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "未知 panic".into());
+            Err(format!("内部错误（计算线程 panic：{why}）"))
+        }
+    }
+}
+
 #[utoipa::path(
     post, path = "/api/v1/analysis/compute", tag = "analysis",
     request_body = ComputeRequest,
@@ -154,12 +176,12 @@ pub(crate) async fn analysis_compute(
     let jobs: AnalysisJobs = st.jobs.clone();
     tokio::task::spawn_blocking(move || {
         let t0 = Instant::now();
-        let out = kz_core::analysis::compute(&spec, &params);
+        let out = compute_guarded(|| kz_core::analysis::compute(&spec, &params));
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
         // 状态仍是 Running 才落结果；已取消 = 丢弃（T70 id 失配同语义）。
         jobs.finish(id, || match out {
             Ok(o) => Some(JobStatus::Done(result_json(&o, ms), ms)),
-            Err(e) => Some(JobStatus::Failed(e.to_string())),
+            Err(e) => Some(JobStatus::Failed(e)),
         });
     });
     Ok((
@@ -491,4 +513,38 @@ fn result_json(out: &ComputeOutput, ms: f64) -> Value {
         "warnings": out.warnings,
         "elapsed_ms": ms,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// fix-B6b-2 任务 2（A4 挂账拍板 A）：compute panic 被接住折成 Err「内部错误」，
+    /// 引擎正常拒算（AnalysisError）原样穿透、不误伤。
+    ///
+    /// 只能测到 guard 这一半：kz-core 生产 compute 无 unwrap/expect/panic（grep
+    /// 核过，panic! 只在测试模块），不改 kz-core（白名单外）就没有能从 HTTP 注入
+    /// panic 的输入——全链路（202 → failed「内部错误」）需要 kz-core 加测试钩子。
+    #[test]
+    fn compute_guarded_turns_panic_into_internal_error() {
+        // panic 路径：guard 接住 → Err，任务收尾落 Failed（内部错误）而非永 running。
+        let panicked = compute_guarded(|| panic!("boom"));
+        let why = panicked.expect_err("panic 应折成 Err");
+        assert!(why.contains("内部错误"), "失败原因含「内部错误」：{why}");
+        assert!(why.contains("boom"), "panic 载荷进原因便于排障：{why}");
+
+        // 引擎拒算路径：空目标 = NoTargets，走 Ok(Err(..)) 分支原样穿透。
+        let spec = DeckSpec {
+            m_default: 1,
+            targets: Vec::new(),
+        };
+        let rejected =
+            compute_guarded(|| kz_core::analysis::compute(&spec, &ComputeParams::default()));
+        match rejected {
+            Err(why) => {
+                assert!(!why.contains("内部错误"), "引擎原因不走 panic 分支：{why}");
+            }
+            Ok(_) => panic!("空目标应被引擎拒算"),
+        }
+    }
 }
