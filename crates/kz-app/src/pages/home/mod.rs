@@ -211,6 +211,9 @@ pub struct HomeDeps<'a> {
     pub official_version: &'a str,
     /// 数据条的卡组数（用户库里未删除的卡组，T33）。
     pub deck_count: usize,
+    /// 数据条的 DIY 卡牌数（T81：库内非软删 DIY 卡数——App.diy 索引缓存，G3 四
+    /// 勾选里 DIY 一项的首页现状口径；设置勾选随 M10）。
+    pub diy_count: usize,
     /// 动态列数据源（state.recents；机制先行——decks/board/analysis/diy 随 M3+ 接入）。
     pub recents: &'a std::collections::BTreeMap<String, RecentEntry>,
     /// 卡牌墙随机卡 id 池（App 构造抽好固定序，WALL_POOL 张；墙格循环取用）。

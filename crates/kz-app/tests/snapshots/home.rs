@@ -202,6 +202,88 @@ fn home_board_recent_entry() {
     h.snapshot_options("home_board_recent_entry", &opts());
 }
 
+/// T81 首页接入：动态列「diy」行显示上次编辑的 DIY 卡名（recents 直注——显示形态
+/// 锁在快照；数据写入路径由 app.rs 进 DIY 页 persisted 每帧回写，点击回跳见
+/// `home_diy_recent_click_jumps_to_diy`）。
+#[test]
+fn home_diy_recent_entry() {
+    let data = load_official().expect("测试加载官方数据失败");
+    let today = data.cards[0].id.clone();
+    let mut recents = std::collections::BTreeMap::new();
+    recents.insert(
+        "diy".to_owned(),
+        kz_app::state::RecentEntry {
+            object: Some("高原雄狮".to_owned()),
+            kind: "DIY 卡".to_owned(),
+        },
+    );
+    let state = AppState {
+        last_page: Some("home".into()),
+        recents,
+        ..AppState::default()
+    };
+    let mut h = harness(
+        egui::vec2(1440.0, 794.0),
+        data,
+        state,
+        Some(PathBuf::from(".kittest-no-media")),
+    );
+    {
+        let mut g = h.state_mut().lock().unwrap();
+        let a = g.as_mut().expect("app");
+        a.home.scroll = 2286.0; // 目标屏④（页底三列）
+        a.today_card = Some(today);
+        a.shots_dir = PathBuf::from(".kittest-no-shots");
+    }
+    h.run();
+    h.snapshot_options("home_diy_recent_entry", &opts());
+}
+
+/// T81 点击回跳：动态列 DIY 项（无障碍标签 = 卡名）点击 → 跳 DIY 编辑器
+/// （recents 直注 = 数据已存在的形态；载入该卡随 DIY 页公开载入接口落位，
+/// 本测试钉「跳页 + requested_from_recent 通道置位」的既有行为）。
+#[test]
+fn home_diy_recent_click_jumps_to_diy() {
+    let data = load_official().expect("测试加载官方数据失败");
+    let today = data.cards[0].id.clone();
+    let mut recents = std::collections::BTreeMap::new();
+    recents.insert(
+        "diy".to_owned(),
+        kz_app::state::RecentEntry {
+            object: Some("高原雄狮".to_owned()),
+            kind: "DIY 卡".to_owned(),
+        },
+    );
+    let state = AppState {
+        last_page: Some("home".into()),
+        recents,
+        ..AppState::default()
+    };
+    let mut h = harness(
+        egui::vec2(1440.0, 794.0),
+        data,
+        state,
+        Some(PathBuf::from(".kittest-no-media")),
+    );
+    {
+        let mut g = h.state_mut().lock().unwrap();
+        let a = g.as_mut().expect("app");
+        a.home.scroll = 2286.0; // 页底（动态列）
+        a.today_card = Some(today);
+        a.shots_dir = PathBuf::from(".kittest-no-shots");
+    }
+    h.run();
+    h.get_by_label("高原雄狮").click();
+    h.run();
+    with_app(&h, |a| {
+        assert_eq!(
+            a.route.current,
+            kz_app::pages::Page::Diy,
+            "点 DIY 项跳编辑器"
+        );
+    });
+}
+
 /// T23 内存方案点验（需求方拍板）：离开首页 → 轮播纹理驱逐干净（icons 通道
 /// home/homeg 前缀零残留）+ 一次制标记置位。纹理净占实测口径见 T23 验收文档。
 #[test]

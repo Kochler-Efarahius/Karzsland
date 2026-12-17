@@ -1,8 +1,9 @@
-//! 回收站浮层（T50 / 产品 40·95 / #101④；T61 起白板同场）：白底面板 = 标题
-//! 「回收站」+ 分组标题行（「卡组」「白板」——第一组与「全部恢复 / 全部删除」
-//! 同行）+ 名称 / 删除时间 / 按钮三列对齐；每行「恢复」「彻底删除」。动作只上报
-//! （`TrashAction`），落库与二次确认（彻底删除 / 全部删除）在 app.rs。DIY 类型
-//! 随 T81 接入（M9），分组按类型展开，不为单一类型写死布局。
+//! 回收站浮层（T50 / 产品 40·95 / #101④；T61 起白板、T81 起 DIY 卡同场）：白底
+//! 面板 = 标题「回收站」+ 分组标题行（「卡组」「白板」「DIY 卡」——第一组与
+//! 「全部恢复 / 全部删除」同行）+ 名称 / 删除时间 / 按钮三列对齐；每行「恢复」
+//! 「彻底删除」。动作只上报（`TrashAction`），落库与二次确认（彻底删除 / 全部
+//! 删除）在 app.rs（store 按 kind 分流，DIY purge 连带码派生文件）。分组按类型
+//! 展开，不为单一类型写死布局。
 
 use egui::{Align2, FontId, Id, Pos2, Rect, Sense, Stroke, Vec2};
 use kz_store::TrashEntry;
@@ -76,12 +77,19 @@ impl DeckTrashPage {
         }
         let ppp = ui.ctx().pixels_per_point();
 
-        // ── 分组（T61）：kind = board → 白板，其余 → 卡组；只列非空组（卡组在前）。──
-        let decks: Vec<&TrashEntry> = self.entries.iter().filter(|e| e.kind != "board").collect();
+        // ── 分组（T61 白板 / T81 DIY）：kind = diy → DIY 卡、board → 白板、
+        //    其余（deck）→ 卡组；只列非空组（卡组 → 白板 → DIY 卡在前在后固定）。──
+        let decks: Vec<&TrashEntry> = self
+            .entries
+            .iter()
+            .filter(|e| e.kind != "board" && e.kind != "diy")
+            .collect();
         let boards: Vec<&TrashEntry> = self.entries.iter().filter(|e| e.kind == "board").collect();
+        let diys: Vec<&TrashEntry> = self.entries.iter().filter(|e| e.kind == "diy").collect();
         let groups: Vec<(&'static str, &Vec<&TrashEntry>)> = [
             (!decks.is_empty()).then_some(("卡组", &decks)),
             (!boards.is_empty()).then_some(("白板", &boards)),
+            (!diys.is_empty()).then_some(("DIY 卡", &diys)),
         ]
         .into_iter()
         .flatten()
@@ -249,10 +257,18 @@ impl DeckTrashPage {
                                 );
                                 let cy = row.center().y;
                                 let p = ui.painter();
+                                // DIY 行（T81）名称列带码——「名称 · 码」（码 = 回收站
+                                // 条目 id；缩略不进本浮层：与卡组 / 白板行同版式，
+                                // 无纹理依赖）。
+                                let name = if e.kind == "diy" {
+                                    format!("{} · {}", e.name, e.id)
+                                } else {
+                                    e.name.clone()
+                                };
                                 p.text(
                                     Pos2::new(row.left() + 4.0, cy),
                                     Align2::LEFT_CENTER,
-                                    &e.name,
+                                    name,
                                     FontId::proportional(12.0),
                                     style::INK,
                                 );

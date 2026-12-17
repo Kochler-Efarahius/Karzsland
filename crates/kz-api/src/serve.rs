@@ -36,6 +36,11 @@ use crate::routes::decks::{
     decks_add_card, decks_clone, decks_create, decks_delete, decks_detail, decks_list,
     decks_set_cover, decks_stats, decks_update,
 };
+use crate::routes::diy::{
+    diy_card_revert, diy_card_versions, diy_cards_create, diy_cards_delete, diy_cards_detail,
+    diy_cards_list, diy_cards_update, diy_export, diy_import, diy_meta, diy_next_code,
+    diy_templates_create, diy_templates_delete, diy_templates_list,
+};
 use crate::routes::export::{decks_export, decks_import};
 use crate::routes::packs::{packs_export, packs_import};
 use crate::routes::settings::{settings_get, settings_list, settings_put};
@@ -107,6 +112,29 @@ pub fn router(state: ApiState) -> Router {
                 .put(analysis_state_put)
                 .delete(analysis_state_delete),
         )
+        // 第 7 册（T81）：DIY——卡增删改查（软删）/ 版本与回滚 / 发号 / 模板预设 /
+        // zip 导入导出 / meta。zip base64 走全局 8MB 桩口径（膨胀后有效 zip ≈ 6MB）。
+        .route(
+            "/api/v1/diy/cards",
+            get(diy_cards_list).post(diy_cards_create),
+        )
+        .route(
+            "/api/v1/diy/cards/{id}",
+            get(diy_cards_detail)
+                .put(diy_cards_update)
+                .delete(diy_cards_delete),
+        )
+        .route("/api/v1/diy/cards/{id}/versions", get(diy_card_versions))
+        .route("/api/v1/diy/cards/{id}/revert", post(diy_card_revert))
+        .route("/api/v1/diy/codes/next", get(diy_next_code))
+        .route(
+            "/api/v1/diy/templates",
+            get(diy_templates_list).post(diy_templates_create),
+        )
+        .route("/api/v1/diy/templates/{id}", delete(diy_templates_delete))
+        .route("/api/v1/diy/import", post(diy_import))
+        .route("/api/v1/diy/export", get(diy_export))
+        .route("/api/v1/diy/meta", get(diy_meta))
         // SwaggerUi `.url()` 同时注册 /api/v1/openapi.json 与 /swagger-ui 页（勿重复注册）。
         .merge(SwaggerUi::new("/swagger-ui").url("/api/v1/openapi.json", ApiDoc::openapi()))
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024)) // 桩定稿口径

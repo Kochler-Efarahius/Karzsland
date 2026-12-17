@@ -85,12 +85,13 @@ impl HomePage {
         // ── 数据条 ──
         let buildable = deps.data.cards.iter().filter(|c| c.buildable()).count();
         let bar = format!(
-            "官方库版本 {} · {} 卡 · {} 关系 · {} 可构筑 · {} 卡组",
+            "官方库版本 {} · {} 卡 · {} 关系 · {} 可构筑 · {} 卡组 · {} DIY 卡牌",
             deps.official_version,
             crate::widgets::text::fmt_thousands(deps.data.cards.len()),
             crate::widgets::text::fmt_thousands(deps.data.relations.len()),
             crate::widgets::text::fmt_thousands(buildable),
             crate::widgets::text::fmt_thousands(deps.deck_count),
+            crate::widgets::text::fmt_thousands(deps.diy_count),
         );
         p.text(
             Pos2::new(cx, screen.bottom() - DATABAR_BOTTOM - 7.0),

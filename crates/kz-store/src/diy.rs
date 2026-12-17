@@ -6,7 +6,9 @@
 //! - 缩略图 / 插画 / 种类图 / 角标图落 db 父目录 / `diy`（tech-design §9.2 M9 行
 //!   「用户数据_user/diy/」），文件名 = 码派生，列里只存相对路径；解码与魔数校验
 //!   在 kz-core 纯函数，本层只落盘；
-//! - 软删只置 deleted_at；回收站快照与 purge 随 T81 接入（任务书口径）；
+//! - 软删置 deleted_at + 回收站快照（kind = [`TRASH_KIND_DIY`]，T81；恢复 / 彻底
+//!   删除在 [`crate::decks`] 的 trash 出口按 kind 分流，purge 三清 = diy_cards 行 +
+//!   diy_codes 行 + `用户数据_user/diy/{code}.*` 码派生文件）；
 //! - 发号 = kz-core [`kz_core::diy::next_code`] 纯函数 + diy_cards.id ∪
 //!   diy_codes.code 双表判重（含软删行——码永不复用）。
 
@@ -25,6 +27,11 @@ use kz_core::diy::{
 use kz_core::Rng;
 
 use crate::db::{now_iso, Error, Result, Store};
+
+/// 回收站 `kind` 值：DIY 卡（T81；卡组 = `'deck'` 见 [`crate::decks`]，白板 =
+/// [`crate::boards::TRASH_KIND_BOARD`]）。写侧 = [`Store::diy_card_soft_delete`] 的
+/// upsert，读侧 = decks.rs trash 出口按 kind 分流。
+pub(crate) const TRASH_KIND_DIY: &str = "diy";
 
 /// diy_versions 行（T78 版本历史列表 / 测试断言用；快照内容按需另读 fields_json）。
 #[derive(Debug, Clone, PartialEq)]
@@ -110,6 +117,52 @@ impl Store {
             .parent()
             .map(|p| p.join("diy"))
             .unwrap_or_else(|| PathBuf::from("diy"))
+    }
+
+    /// 清 DIY 卡的码派生文件（T81 回收站彻底删除：事务提交后调用，boards 图片目录
+    /// 整删同款纪律）。五类 = 插画 `{code}.{ext}` / 缩略 `{code}_thumb.*` / 种类
+    /// `{code}_type.*` / 角标 `{code}_corner.*`（扩展随落盘格式 png/jpg/webp）。
+    /// 按**词干精确比对**——码是 16 位定长，前缀匹配会误删 `{code}…` 开头的他卡文件；
+    /// 失败仅日志不阻断（同 [`remove_prefixed`] 纪律）。
+    pub fn remove_diy_card_files(&self, code: &str) {
+        let stems = [
+            code.to_owned(),
+            format!("{code}_thumb"),
+            format!("{code}_type"),
+            format!("{code}_corner"),
+        ];
+        let Ok(rd) = std::fs::read_dir(self.diy_root()) else {
+            return;
+        };
+        for entry in rd.flatten() {
+            if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some((stem, _)) = name.rsplit_once('.') else {
+                continue;
+            };
+            if stems.iter().any(|s| *s == stem) {
+                if let Err(e) = std::fs::remove_file(entry.path()) {
+                    tracing::warn!(error = %e, file = %entry.path().display(), "DIY 文件清理失败");
+                }
+            }
+        }
+    }
+
+    /// zip base64 整包导入（T81 接口第 7 册 `POST /diy/import` 的 store 出口）：
+    /// 请求体 = `{"zip_base64": …}`（严格标准字母表，[`zip_base64_decode`]）；解码
+    /// 失败 → [`Error::BadData`]（接口侧 400），其余走 [`Store::diy_zip_import`]。
+    pub fn diy_zip_import_base64(
+        &mut self,
+        zip_base64: &str,
+        note: &str,
+        rng: &mut Rng,
+        now: &str,
+    ) -> Result<DiyImportReport> {
+        let bytes = zip_base64_decode(zip_base64)
+            .ok_or_else(|| Error::BadData("zip base64 非法".into()))?;
+        self.diy_zip_import(&bytes, note, rng, now)
     }
 
     // ========================================================================
@@ -226,21 +279,48 @@ impl Store {
         Ok(out)
     }
 
-    /// 软删（deleted_at 置时刻，旧库 delete_card 同口径；回收站快照随 T81 接入，
-    /// 本轮不动 trash 表；不动图片文件——恢复后图不丢，boards 同口径）。
+    /// 软删（deleted_at 置时刻，旧库 delete_card 同口径）+ 回收站快照（T81：同事务
+    /// 写 trash，kind = [`TRASH_KIND_DIY`]，卡组 / 白板行结构同款；不动图片文件——
+    /// 恢复后图不丢，boards 同口径；彻底删除才清，见 [`Store::remove_diy_card_files`]）。
     pub fn diy_card_soft_delete(&mut self, code: &str, now: &str) -> Result<()> {
+        let card = self
+            .diy_card_get(code)?
+            .ok_or_else(|| Error::NotFound(format!("DIY 卡 {code}")))?;
+        let payload = serde_json::to_string(&card).map_err(|e| Error::BadData(e.to_string()))?;
         let n = self.write_tx(|conn| {
-            Ok(conn.execute(
+            let n = conn.execute(
                 "UPDATE diy_cards SET deleted_at = ?2, updated_at = ?2 \
                  WHERE id = ?1 AND deleted_at IS NULL",
                 params![code, now],
-            )?)
+            )?;
+            conn.execute(
+                "INSERT INTO trash(id, kind, name, payload, deleted_at)
+                 VALUES(?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(id) DO UPDATE SET
+                   kind=?2, name=?3, payload=?4, deleted_at=?5",
+                params![code, TRASH_KIND_DIY, card.name, payload, now],
+            )?;
+            Ok(n)
         })?;
         if n == 0 {
             return Err(Error::NotFound(format!("DIY 卡 {code}")));
         }
-        tracing::info!(code, at = %now, "diy card deleted");
+        tracing::info!(code, name = %card.name, at = %now, "diy card deleted");
         Ok(())
+    }
+
+    /// 全部软删卡（T81 接口 `GET /diy/cards?deleted=true` 用；同 list 序）。
+    pub fn diy_card_list_deleted(&self) -> Result<Vec<DiyCardFull>> {
+        let mut stmt = self.conn().prepare(
+            "SELECT * FROM diy_cards WHERE deleted_at IS NOT NULL \
+             ORDER BY updated_at DESC, created_at DESC, id",
+        )?;
+        let rows = stmt.query_map([], diy_card_from_row)?;
+        let mut out: Vec<DiyCardFull> = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        for card in &mut out {
+            self.fill_thumb(card);
+        }
+        Ok(out)
     }
 
     /// DIY 卡版本历史（版本降序；历史永不删——旧库 list_versions 同口径）。
@@ -650,7 +730,7 @@ impl Store {
         let manifest_bytes = bytes_of(&manifest)?;
         let cards_bytes = bytes_of(&serde_json::Value::Array(payload))?;
         let tpl_bytes = bytes_of(&serde_json::Value::Array(tpl_payload))?;
-        let nations_bytes = bytes_of(&nations_table())?;
+        let nations_bytes = bytes_of(&diy_nations_table())?;
         let keywords_bytes = bytes_of(&serde_json::json!(kz_core::diy::DIY_KEYWORDS.to_vec()))?;
         let readme = diy_pack_readme(count, tpl_count);
 
@@ -1323,6 +1403,30 @@ fn card_write_in_conn(
     Ok(())
 }
 
+/// 回收站·DIY 卡恢复（T81，事务内，[`crate::decks::Store::trash_restore`] 按 kind
+/// 分流；boards 同款形态）：清 deleted_at。行不存在 = [`Error::NotFound`]（trash
+/// 有快照但 diy_cards 行被手工清掉的手改库防护）。
+pub(crate) fn diy_trash_restore_in_tx(conn: &rusqlite::Connection, code: &str) -> Result<()> {
+    let n = conn.execute(
+        "UPDATE diy_cards SET deleted_at = NULL WHERE id = ?1",
+        params![code],
+    )?;
+    if n == 0 {
+        return Err(Error::NotFound(format!("DIY 卡 {code}")));
+    }
+    Ok(())
+}
+
+/// 回收站·DIY 卡彻底删除（T81，事务内，[`crate::decks::Store::trash_purge`] 按 kind
+/// 分流）：diy_cards 行 + diy_codes 行 + diy_versions 历史快照一起删（码派生文件
+/// 由调用方在事务提交后清，boards 图片目录同款纪律）。
+pub(crate) fn diy_trash_purge_in_tx(conn: &rusqlite::Connection, code: &str) -> Result<()> {
+    conn.execute("DELETE FROM diy_cards WHERE id = ?1", params![code])?;
+    conn.execute("DELETE FROM diy_codes WHERE code = ?1", params![code])?;
+    conn.execute("DELETE FROM diy_versions WHERE card_id = ?1", params![code])?;
+    Ok(())
+}
+
 /// zip 导入跳过条目（旧版 API `skipped` 数组同构：码 + 中文原因）。
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiySkipped {
@@ -1355,8 +1459,9 @@ struct ZipCardPlan {
 }
 
 /// nations.json 内容（旧库 diy.py `NATIONS` 原样 11 行；旧版 Web UI 消费字段，
-/// 中立 short/icon = "neutral"——icons/ 内文件名对齐此表）。
-fn nations_table() -> serde_json::Value {
+/// 中立 short/icon = "neutral"——icons/ 内文件名对齐此表）。T81 起接口
+/// `GET /diy/meta` 与 zip 导出共用同一份（界面词表零漂移）。
+pub fn diy_nations_table() -> serde_json::Value {
     serde_json::json!([
         { "code": "01德国", "name": "德国", "short": "ger", "icon": "ger" },
         { "code": "02英国", "name": "英国", "short": "eng", "icon": "eng" },
@@ -1408,6 +1513,48 @@ fn diy_dir_names(root: &std::path::Path) -> Vec<String> {
         .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect()
+}
+
+/// 标准 base64 解码（T81 接口第 7 册 import 请求体用；零依赖 ~35 行，决策 #25
+/// 同款不引 base64 crate）。严格校验 = kz-core `diy::base64_decode` 同口径（旧库
+/// `validate=True`）：非字母表字符（含空白）、中间 `=`、长度非 4 倍数、`=` 超过
+/// 2 个一律 None。kz-core 那份是私有 fn 且 kz-core 非本轮可写面，故此处按同算法
+/// 复刻，测试对拍标准向量（含 kz-core 测试用例同款三组）。
+pub(crate) fn zip_base64_decode(s: &str) -> Option<Vec<u8>> {
+    if !s.len().is_multiple_of(4) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(s.len() / 4 * 3);
+    let mut acc: u32 = 0;
+    let mut bits: u32 = 0;
+    let mut pad = 0usize;
+    for ch in s.chars() {
+        let v = match ch {
+            'A'..='Z' => ch as u32 - 'A' as u32,
+            'a'..='z' => ch as u32 - 'a' as u32 + 26,
+            '0'..='9' => ch as u32 - '0' as u32 + 52,
+            '+' => 62,
+            '/' => 63,
+            '=' => {
+                pad += 1;
+                continue;
+            }
+            _ => return None,
+        };
+        if pad > 0 {
+            return None; // `=` 之后不允许再出现字母表字符
+        }
+        acc = (acc << 6) | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((acc >> bits) & 0xFF) as u8);
+        }
+    }
+    if pad > 2 {
+        return None;
+    }
+    Some(out)
 }
 
 /// zip 错误 → 中文可读信息（packs::zip_err 同款）。
@@ -1830,6 +1977,147 @@ mod tests {
             store.diy_card_soft_delete(&saved.code, "t").unwrap_err(),
             Error::NotFound(_)
         ));
+    }
+
+    /// T81 回收站链路：软删写 trash 快照（kind=diy）→ 恢复清 deleted_at + 删 trash
+    /// 行 → 再软删 → 彻底删除三清（diy_cards / diy_codes / diy_versions 行 +
+    /// trash 行；码随 diy_codes 行删除回收——purge 后该码可再发，全 wiped 口径）。
+    #[test]
+    fn trash_soft_delete_restore_and_purge_rows() {
+        let tmp = TempDb::new("trash");
+        let mut store = tmp.store();
+        let mut rng = Rng::new(31);
+        let saved = store
+            .diy_card_save(
+                &make_card("回收站卡"),
+                None,
+                &mut rng,
+                "2026-12-17T10:00:00Z",
+            )
+            .unwrap();
+        let code = saved.code.clone();
+        store
+            .diy_card_soft_delete(&code, "2026-12-17T10:05:00Z")
+            .unwrap();
+        // trash 快照行（kind=diy，名称与时刻在）
+        let entries = store.trash_list().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].kind, super::TRASH_KIND_DIY);
+        assert_eq!(entries[0].id, code);
+        assert_eq!(entries[0].name, "回收站卡");
+        assert_eq!(entries[0].deleted_at, "2026-12-17T10:05:00Z");
+        // 软删过滤视图有它
+        assert_eq!(store.diy_card_list_deleted().unwrap().len(), 1);
+        // 恢复：deleted_at 清 + trash 行删
+        store.trash_restore(&code).unwrap();
+        assert!(store.trash_list().unwrap().is_empty());
+        assert_eq!(store.diy_card_list().unwrap().len(), 1);
+        assert!(store.diy_card_get(&code).unwrap().is_some());
+        assert!(store.diy_card_list_deleted().unwrap().is_empty());
+        // 再软删 → 彻底删除：三清行断言
+        store
+            .diy_card_soft_delete(&code, "2026-12-17T10:06:00Z")
+            .unwrap();
+        store.trash_purge(&code).unwrap();
+        assert!(store.trash_list().unwrap().is_empty(), "trash 行删");
+        assert!(
+            store.diy_card_get_any(&code).unwrap().is_none(),
+            "diy_cards 行删"
+        );
+        assert!(
+            store.diy_card_versions(&code).unwrap().is_empty(),
+            "diy_versions 快照连带删（不留孤儿历史）"
+        );
+        assert!(
+            !store.diy_taken_codes().unwrap().contains(&code),
+            "diy_codes 行删（purge 后码回收）"
+        );
+        // trash 里已不存在的条目恢复 / 彻底删除 = NotFound
+        assert!(matches!(
+            store.trash_restore(&code).unwrap_err(),
+            Error::NotFound(_)
+        ));
+        assert!(matches!(
+            store.trash_purge(&code).unwrap_err(),
+            Error::NotFound(_)
+        ));
+    }
+
+    /// T81 purge 文件清理：五类码派生文件按词干精确清（含换扩展变体），他卡文件
+    /// 与预设图不动；软删 / 恢复不动文件（boards 同口径）。
+    #[test]
+    fn trash_purge_removes_code_files_only() {
+        let tmp = TempDb::new("purge-files");
+        let mut store = tmp.store();
+        let mut rng = Rng::new(32);
+        let png = [0x89u8, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        let a = store
+            .diy_card_save(&make_card("清文件卡"), None, &mut rng, "t")
+            .unwrap();
+        let b = store
+            .diy_card_save(&make_card("他卡"), None, &mut rng, "t")
+            .unwrap();
+        // A 卡四类 + 换扩展变体；B 卡一枚缩略（不应被误删——词干精确比对）；
+        // 预设图在 templates/ 子目录（purge 只清 diy 根，模板删除另有出口）。
+        store.diy_image_put(&a.code, &data_url(&png)).unwrap();
+        store.diy_thumb_put(&a.code, &data_url(&png)).unwrap();
+        store
+            .diy_side_image_put(&a.code, DiySideImage::Type, &data_url(&png))
+            .unwrap();
+        store
+            .diy_side_image_put(
+                &a.code,
+                DiySideImage::Corner,
+                &data_url(&[0xFFu8, 0xD8, 0xFF, 0xE0]),
+            )
+            .unwrap();
+        store.diy_thumb_put(&b.code, &data_url(&png)).unwrap();
+        store
+            .diy_template_image_put("tpurge", &data_url(&png))
+            .unwrap();
+        let dir = tmp.diy_dir();
+        assert!(dir.join(format!("{}.png", a.code)).exists());
+        // 软删 / 恢复：文件不动
+        store.diy_card_soft_delete(&a.code, "t1").unwrap();
+        assert!(dir.join(format!("{}.png", a.code)).exists());
+        store.trash_restore(&a.code).unwrap();
+        store.diy_card_soft_delete(&a.code, "t2").expect("再软删");
+        store.trash_purge(&a.code).unwrap();
+        // A 卡五类文件全清（png/jpg 变体都在词干口径内）
+        for f in [
+            format!("{}.png", a.code),
+            format!("{}_thumb.png", a.code),
+            format!("{}_type.png", a.code),
+            format!("{}_corner.jpg", a.code),
+            format!("{}.webp", a.code), // 不存在也安全
+        ] {
+            assert!(!dir.join(&f).exists(), "{f} 应被清");
+        }
+        // 他卡文件与预设图完好
+        assert!(dir.join(format!("{}_thumb.png", b.code)).exists());
+        assert!(dir.join("templates/tpurge.png").exists());
+    }
+
+    /// zip_base64_decode（T81 接口 import 请求体）：标准向量 + 严格拒收口径
+    /// （非字母表 / 中间 `=` / 长度非 4 倍数 / pad>2），与 kz-core 解码器同算法。
+    #[test]
+    fn zip_base64_decode_strict_vectors() {
+        assert_eq!(zip_base64_decode(&b64(b"Hello")), Some(b"Hello".to_vec()));
+        assert_eq!(zip_base64_decode(&b64(b"a")), Some(b"a".to_vec()));
+        assert_eq!(zip_base64_decode(&b64(&[0, 0, 4])), Some(vec![0, 0, 4]));
+        // 手写向量（RFC 4648）
+        assert_eq!(zip_base64_decode("SGVsbG8="), Some(b"Hello".to_vec()));
+        assert_eq!(zip_base64_decode(""), Some(Vec::new()));
+        // 拒收口径
+        assert_eq!(zip_base64_decode("A"), None, "长度非 4 倍数");
+        assert_eq!(zip_base64_decode("AB="), None, "长度非 4 倍数");
+        assert_eq!(zip_base64_decode("A==="), None, "pad > 2");
+        assert_eq!(zip_base64_decode("AB=C"), None, "`=` 后又出字母表字符");
+        assert_eq!(zip_base64_decode("AB C="), None, "空白按非字母表拒");
+        assert_eq!(zip_base64_decode("AB-C"), None, "非法字符");
+        // zip 头字节经测试编码器往返
+        let zip = [0x50u8, 0x4b, 0x03, 0x04, 0xff, 0xd8];
+        assert_eq!(zip_base64_decode(&b64(&zip)), Some(zip.to_vec()));
     }
 
     #[test]

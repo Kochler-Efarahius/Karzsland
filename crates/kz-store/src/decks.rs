@@ -106,9 +106,10 @@ impl Store {
         Ok(rows)
     }
 
-    /// 恢复（T50 卡组、T61 起含白板）：按 kind 分流回原表 + trash 行删除（同事务；
-    /// id 唯一不冲突）。快照先解析成原类型校验（坏快照不写库）；白板行回活走
-    /// [`crate::boards::board_trash_restore_in_tx`]。
+    /// 恢复（T50 卡组、T61 起含白板、T81 起 DIY 卡）：按 kind 分流回原表 + trash 行
+    /// 删除（同事务；id 唯一不冲突）。快照先解析成原类型校验（坏快照不写库）；
+    /// 白板行回活走 [`crate::boards::board_trash_restore_in_tx`]，DIY 行回活走
+    /// [`crate::diy::diy_trash_restore_in_tx`]。
     pub fn trash_restore(&mut self, id: &str) -> Result<()> {
         let (kind, payload): (String, String) = self
             .conn()
@@ -125,6 +126,11 @@ impl Store {
                     serde_json::from_str(&payload).map_err(|e| Error::BadData(format!("{e}")))?;
                 crate::boards::board_trash_restore_in_tx(conn, &board)?;
                 board.title
+            } else if kind == crate::diy::TRASH_KIND_DIY {
+                let card: kz_core::diy::DiyCardFull =
+                    serde_json::from_str(&payload).map_err(|e| Error::BadData(format!("{e}")))?;
+                crate::diy::diy_trash_restore_in_tx(conn, id)?;
+                card.name
             } else {
                 let deck: Deck =
                     serde_json::from_str(&payload).map_err(|e| Error::BadData(format!("{e}")))?;
@@ -141,9 +147,11 @@ impl Store {
         Ok(())
     }
 
-    /// 彻底删除（T50 卡组、T61 起含白板）：原表行 + trash 行一起删（调用方先二次
-    /// 确认）。白板分支连 board_assets 行一起删，事务提交后整删图片目录
-    /// （[`crate::boards::remove_board_images_dir`]，失败仅日志）。
+    /// 彻底删除（T50 卡组、T61 起含白板、T81 起 DIY 卡）：原表行 + trash 行一起删
+    /// （调用方先二次确认）。白板分支连 board_assets 行一起删，事务提交后整删图片
+    /// 目录（[`crate::boards::remove_board_images_dir`]，失败仅日志）；DIY 分支连
+    /// diy_codes / diy_versions 行一起删（[`crate::diy::diy_trash_purge_in_tx`]），
+    /// 事务提交后清码派生文件（[`crate::diy::Store::remove_diy_card_files`]）。
     /// 卡组分支连带删 analysis_states 行（T71——彻底删除不留孤儿参数行）。
     pub fn trash_purge(&mut self, id: &str) -> Result<()> {
         let kind: String = self
@@ -156,6 +164,8 @@ impl Store {
         self.write_tx(|conn| {
             if kind == crate::boards::TRASH_KIND_BOARD {
                 crate::boards::board_trash_purge_in_tx(conn, id)?;
+            } else if kind == crate::diy::TRASH_KIND_DIY {
+                crate::diy::diy_trash_purge_in_tx(conn, id)?;
             } else {
                 conn.execute("DELETE FROM decks WHERE id = ?1", params![id])?;
                 crate::Store::analysis_state_delete_in_tx(conn, id)?;
@@ -166,17 +176,24 @@ impl Store {
         if kind == crate::boards::TRASH_KIND_BOARD {
             crate::boards::remove_board_images_dir(self.images_root(), id);
         }
+        if kind == crate::diy::TRASH_KIND_DIY {
+            self.remove_diy_card_files(id);
+        }
         tracing::info!(entry_id = %id, %kind, "trash purged");
         Ok(())
     }
 
-    /// 全部恢复（T50 / #101④；T61 起含白板）：处理条目数返回（toast 报数用）。
+    /// 全部恢复（T50 / #101④；T61 起含白板、T81 起 DIY 卡）：处理条目数返回
+    /// （toast 报数用）。
     pub fn trash_restore_all(&mut self) -> Result<usize> {
         let entries = self.trash_with_boards()?;
         self.write_tx(|conn| {
             for (e, board) in &entries {
                 match board {
                     Some(b) => crate::boards::board_trash_restore_in_tx(conn, b)?,
+                    None if e.kind == crate::diy::TRASH_KIND_DIY => {
+                        crate::diy::diy_trash_restore_in_tx(conn, &e.id)?;
+                    }
                     None => {
                         conn.execute(
                             "UPDATE decks SET deleted_at = NULL WHERE id = ?1",
@@ -191,14 +208,17 @@ impl Store {
         Ok(entries.len())
     }
 
-    /// 全部彻底删除（T50 / #101④；T61 起含白板）：调用方先二次确认。白板的图片
-    /// 目录在事务提交后整删（失败仅日志）。卡组分支连带删 analysis_states 行（T71）。
+    /// 全部彻底删除（T50 / #101④；T61 起含白板、T81 起 DIY 卡）：调用方先二次确认。
+    /// 白板的图片目录 / DIY 卡的码派生文件在事务提交后清（失败仅日志）。卡组分支
+    /// 连带删 analysis_states 行（T71）。
     pub fn trash_purge_all(&mut self) -> Result<usize> {
         let entries = self.trash_list()?;
         self.write_tx(|conn| {
             for e in &entries {
                 if e.kind == crate::boards::TRASH_KIND_BOARD {
                     crate::boards::board_trash_purge_in_tx(conn, &e.id)?;
+                } else if e.kind == crate::diy::TRASH_KIND_DIY {
+                    crate::diy::diy_trash_purge_in_tx(conn, &e.id)?;
                 } else {
                     conn.execute("DELETE FROM decks WHERE id = ?1", params![e.id])?;
                     crate::Store::analysis_state_delete_in_tx(conn, &e.id)?;
@@ -212,6 +232,12 @@ impl Store {
             .filter(|e| e.kind == crate::boards::TRASH_KIND_BOARD)
         {
             crate::boards::remove_board_images_dir(self.images_root(), &e.id);
+        }
+        for e in entries
+            .iter()
+            .filter(|e| e.kind == crate::diy::TRASH_KIND_DIY)
+        {
+            self.remove_diy_card_files(&e.id);
         }
         Ok(entries.len())
     }

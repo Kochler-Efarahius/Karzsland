@@ -1779,6 +1779,23 @@ impl App {
                 // （发号 / 保存），国家图标走 media。
                 self.diy_editor
                     .show(ui, self.store.as_mut(), &mut self.media, &self.icon_dir);
+                // 动态列（T81）：DIY「上一次编辑的卡」→ state.recents——只在
+                // persisted（载入的卡 / 已保存的卡）时记，默认「新制卡」不算；
+                // 同 cards/decks/board 的每帧回写式（落盘在 on_exit）。
+                if self.diy_editor.persisted {
+                    let card = &self.diy_editor.st.card;
+                    let entry = self
+                        .state
+                        .recents
+                        .entry("diy".to_owned())
+                        .or_insert_with(|| state::RecentEntry {
+                            object: None,
+                            kind: "DIY 卡".to_owned(),
+                        });
+                    if entry.object.as_deref() != Some(card.name.as_str()) {
+                        entry.object = Some(card.name.clone());
+                    }
+                }
                 // 页内提示（复制码 / 保存结果 / 发号失败）：取走并 toast。
                 if let Some((kind, msg)) = self.diy_editor.notice.take() {
                     self.toast.show(ctx, kind, msg);
@@ -1813,6 +1830,7 @@ impl App {
                     today_card: self.today_card.as_deref(),
                     official_version: &self.official_version,
                     deck_count: self.decks.len(),
+                    diy_count: self.diy.len(),
                     recents: &self.state.recents,
                     wall_cards: &self.wall_cards,
                 };

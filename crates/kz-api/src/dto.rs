@@ -591,3 +591,135 @@ pub struct AnalysisStateDto {
     pub state: Value,
     pub updated_at: String,
 }
+
+// ── 第 7 册（T81）：DIY 卡 / 发号 / 版本 / 模板 / 包 / meta ───────────────
+
+/// DIY 卡对象（第 7 册契约面 = kz-core `DiyCardFull` 的 serde 序列化原样：camelCase、
+/// `type` 显式命名、`imagePath`/`typeImagePath`/`cornerImagePath` 三个路径字段、
+/// 版式字段 flatten 平铺；字段演进随 kz-core 版本迁移，契约面不锁内部字段——
+/// boards `data` 同口径）。`version` / `created_at` / `updated_at` / 缩略图为
+/// store 管理字段（serde skip），不在契约面——时间戳走版本历史端点。
+#[derive(Serialize, ToSchema)]
+pub struct DiyCardResponse {
+    #[schema(value_type = Object)]
+    pub card: Value,
+}
+
+/// DIY 卡列表回体：`items` = 卡 JSON 数组（形状 = [`DiyCardResponse`] 的 `card`）。
+#[derive(Serialize, ToSchema)]
+pub struct DiyCardListResponse {
+    pub total: usize,
+    #[schema(value_type = Vec<Object>)]
+    pub items: Vec<Value>,
+}
+
+/// POST /diy/cards 请求体：`card` = 界面保存 payload 同形（kz-core `DiyCardFull`
+/// serde 面，缺省字段全补齐）；`code` 非空 = 400（新卡语义，覆盖走 PUT）。
+/// `client_code` = 16 位大写字母数字客户端码收编（可省 = 自动发号；被占用 = 409）。
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SaveDiyCardRequest {
+    #[schema(value_type = Object)]
+    pub card: Value,
+    pub client_code: Option<String>,
+}
+
+/// PUT /diy/cards/{id} 请求体：全量保存（界面 do_save 同一出口 kz-store
+/// `diy_card_save` PUT 语义）；body `card.code` 若给则必须与路径一致。
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PutDiyCardRequest {
+    #[schema(value_type = Object)]
+    pub card: Value,
+}
+
+/// DIY 版本历史条目（diy_versions 行轻量面；快照内容按需另走 revert 回写）。
+#[derive(Serialize, ToSchema)]
+pub struct DiyVersionDto {
+    pub id: String,
+    pub card_id: String,
+    pub version: u32,
+    pub created_at: String,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct DiyVersionListResponse {
+    pub total: usize,
+    pub items: Vec<DiyVersionDto>,
+}
+
+/// POST /diy/cards/{id}/revert 请求体：回滚到哪个版本（产生更高新版本，历史不删）。
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RevertDiyCardRequest {
+    pub version: u32,
+}
+
+/// GET /diy/codes/next 回体（预占号给表单——调用方保存时以 client_code 提回；
+/// 未提回也不冲突：发号判重含 diy_codes 占用表）。
+#[derive(Serialize, ToSchema)]
+pub struct DiyNextCodeResponse {
+    pub code: String,
+}
+
+/// 模板预设对象（第 7 册契约面 = kz-core `DiyTemplatePreset` 序列化原样；
+/// `colorRgb` = `[r,g,b]` 数组、`kind` ∈ corner/nation/keyword/bar）。
+#[derive(Serialize, ToSchema)]
+pub struct DiyTemplateDto {
+    #[schema(value_type = Object)]
+    pub template: Value,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct DiyTemplateListResponse {
+    pub total: usize,
+    #[schema(value_type = Vec<Object>)]
+    pub items: Vec<Value>,
+}
+
+/// POST /diy/templates 请求体：预设 JSON（kz-core `DiyTemplatePreset` serde 面
+/// snake_case，与 GET 列表同形；缺省字段补齐——`id` 空 = 自动生成 `t` 前缀 id，
+/// 已有 id = upsert 覆盖）。
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PutDiyTemplateRequest {
+    #[schema(value_type = Object)]
+    pub template: Value,
+}
+
+/// POST /diy/import 请求体：整包 zip 的 base64（严格标准字母表；图片字段在包内
+/// `images/`，与界面导入同一出口 kz-store `diy_zip_import`）。
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DiyImportRequest {
+    pub zip_base64: String,
+}
+
+/// zip 导入跳过条目（`kz_store::diy::DiySkipped` 契约面：码 + 中文原因）。
+#[derive(Serialize, ToSchema)]
+pub struct DiySkippedDto {
+    pub code: String,
+    pub reason: String,
+}
+
+/// zip 导入七字段报告（`kz_store::diy::DiyImportReport` 契约面；旧版 import_zip
+/// 返回形状同构——`mapping`{旧:新}、`reasons`{旧码:原因}、`partial` = 有跳过/失败）。
+#[derive(Serialize, ToSchema)]
+pub struct DiyImportReportDto {
+    pub imported: usize,
+    pub mapping: BTreeMap<String, String>,
+    pub reasons: BTreeMap<String, String>,
+    pub skipped: Vec<DiySkippedDto>,
+    pub templates_imported: usize,
+    pub template_failures: usize,
+    pub partial: bool,
+}
+
+/// GET /diy/meta 回体：国家表（旧库 `NATIONS` 11 行原样）+ 词条表
+/// （kz-core `DIY_KEYWORDS` 15 条——界面左栏同源词表）。
+#[derive(Serialize, ToSchema)]
+pub struct DiyMetaResponse {
+    #[schema(value_type = Object)]
+    pub nations: Value,
+    pub keywords: Vec<String>,
+}

@@ -2206,3 +2206,575 @@ fn openapi_contains_sixth_book() {
         );
     }
 }
+
+// ── 第 7 册（T81）：DIY 卡 / 发号 / 版本 / 模板 / zip 包 / meta ───────────────
+
+/// 测试用 base64 编码器（严格标准字母表——kz-core / kz-store 解码器的反方向；
+/// 生产无编码需求，仅测试构造 import 请求体）。
+fn b64(bytes: &[u8]) -> String {
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
+        let pad = 3 - chunk.len();
+        let chars: String = (0..4 - pad)
+            .map(|i| T[((n >> (18 - i * 6)) & 63) as usize] as char)
+            .collect();
+        out.push_str(&chars);
+        for _ in 0..pad {
+            out.push('=');
+        }
+    }
+    out
+}
+
+/// 最小 DIY 卡请求体（`DiyCardFull` serde `default` 全字段补齐——名字即可保存）。
+fn diy_card_body(name: &str) -> String {
+    format!(r#"{{"card":{{"name":"{name}"}}}}"#)
+}
+
+#[test]
+fn diy_cards_crud_versions_revert_trash() {
+    let (st, dir) = state_with_store("diy-crud");
+    let r = router(st);
+
+    // POST 新卡：201 + 自动发 16 位码。
+    let (status, created) = send(
+        &r,
+        "POST",
+        "/api/v1/diy/cards",
+        Some(&diy_card_body("契约卡")),
+    );
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let code = created["card"]["code"].as_str().expect("码").to_owned();
+    assert_eq!(code.len(), 16, "自动发号 16 位");
+    assert_eq!(created["card"]["name"], "契约卡");
+    assert_eq!(created["card"]["rarity"], "普通", "默认拍板");
+    assert!(
+        created["card"].get("created_at").is_none(),
+        "store 管理字段不出契约面"
+    );
+
+    // POST 带码 = 400（新卡语义，覆盖走 PUT）。
+    let (status, body) = send(
+        &r,
+        "POST",
+        "/api/v1/diy/cards",
+        Some(r#"{"card":{"name":"带码卡","code":"ABCDEFGH12345678"}}"#),
+    );
+    expect_error(
+        StatusCode::BAD_REQUEST,
+        "bad_request",
+        (status, body),
+        "POST 带码",
+    );
+
+    // 列表：items = card JSON 同形；GET 详情 = 同一形状。
+    let (status, list) = send(&r, "GET", "/api/v1/diy/cards", None);
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["total"], 1);
+    assert_eq!(list["items"][0], created["card"]);
+    let (status, detail) = send(&r, "GET", &format!("/api/v1/diy/cards/{code}"), None);
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["card"], created["card"]);
+
+    // PUT 覆盖：名字 + 数值改动（版本 +1 在历史端点验）。
+    let put_body = r#"{"card":{"name":"契约卡改","cost":5}}"#.to_string();
+    let (status, updated) = send(
+        &r,
+        "PUT",
+        &format!("/api/v1/diy/cards/{code}"),
+        Some(&put_body),
+    );
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    assert_eq!(updated["card"]["code"], code.as_str(), "PUT 回同一码");
+    assert_eq!(updated["card"]["name"], "契约卡改");
+    assert_eq!(updated["card"]["cost"], 5);
+    // PUT 码与路径不一致 = 400；PUT 不存在的卡 = 404；形状坏 = 400。
+    let (status, body) = send(
+        &r,
+        "PUT",
+        "/api/v1/diy/cards/ZZZZZZZZZZZZZZ99",
+        Some(r#"{"card":{"name":"幽灵","code":"AAAAAAAAAAAAAAAA"}}"#),
+    );
+    expect_error(
+        StatusCode::BAD_REQUEST,
+        "bad_request",
+        (status, body),
+        "PUT 码不一致",
+    );
+    let (status, body) = send(
+        &r,
+        "PUT",
+        "/api/v1/diy/cards/ZZZZZZZZZZZZZZ99",
+        Some(r#"{"card":{"name":"幽灵"}}"#),
+    );
+    expect_error(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        (status, body),
+        "PUT 幽灵码",
+    );
+    let (status, body) = send(
+        &r,
+        "PUT",
+        &format!("/api/v1/diy/cards/{code}"),
+        Some(r#"{"card":"坏形状"}"#),
+    );
+    expect_error(
+        StatusCode::BAD_REQUEST,
+        "bad_request",
+        (status, body),
+        "PUT 形状坏",
+    );
+    // 非 JSON 请求体 = 415；硬校验（空名）= 409 rule_rejected。
+    let (status, body) = send_ct(
+        &r,
+        "POST",
+        "/api/v1/diy/cards",
+        Some("text/plain"),
+        "not json",
+    );
+    expect_error(
+        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        "unsupported_media_type",
+        (status, body),
+        "415",
+    );
+    let (status, body) = send(
+        &r,
+        "POST",
+        "/api/v1/diy/cards",
+        Some(r#"{"card":{"name":"  "}}"#),
+    );
+    expect_error(
+        StatusCode::CONFLICT,
+        "rule_rejected",
+        (status, body),
+        "空名 409",
+    );
+
+    // 版本历史：两次保存两条，新在前、带时刻。
+    let (status, vs) = send(
+        &r,
+        "GET",
+        &format!("/api/v1/diy/cards/{code}/versions"),
+        None,
+    );
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(vs["total"], 2);
+    assert_eq!(vs["items"][0]["version"], 2);
+    assert_eq!(vs["items"][1]["version"], 1);
+    assert!(
+        vs["items"][0]["created_at"].as_str().is_some(),
+        "历史带时刻"
+    );
+    // 版本端点：从未存在的码 = 404。
+    let (status, _) = send(
+        &r,
+        "GET",
+        "/api/v1/diy/cards/ZZZZZZZZZZZZZZ99/versions",
+        None,
+    );
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // 回滚 v1 → 新版本 v3；回滚不存在的版本 = 404。
+    let (status, reverted) = send(
+        &r,
+        "POST",
+        &format!("/api/v1/diy/cards/{code}/revert"),
+        Some(r#"{"version":1}"#),
+    );
+    assert_eq!(status, StatusCode::OK, "{reverted}");
+    assert_eq!(reverted["card"]["name"], "契约卡", "回到 v1 内容");
+    let (_status, vs) = send(
+        &r,
+        "GET",
+        &format!("/api/v1/diy/cards/{code}/versions"),
+        None,
+    );
+    assert_eq!(vs["items"][0]["version"], 3, "回滚产生 v3");
+    let (status, body) = send(
+        &r,
+        "POST",
+        &format!("/api/v1/diy/cards/{code}/revert"),
+        Some(r#"{"version":9}"#),
+    );
+    expect_error(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        (status, body),
+        "回滚 v9",
+    );
+
+    // 客户端码收编：未占用 → 采用；再收同码 = 409（码永不复用）。
+    let (status, adopted) = send(
+        &r,
+        "POST",
+        "/api/v1/diy/cards",
+        Some(r#"{"card":{"name":"收编卡"},"client_code":"ABCDEFGH12345678"}"#),
+    );
+    assert_eq!(status, StatusCode::CREATED, "{adopted}");
+    assert_eq!(adopted["card"]["code"], "ABCDEFGH12345678");
+    let (status, body) = send(
+        &r,
+        "POST",
+        "/api/v1/diy/cards",
+        Some(r#"{"card":{"name":"撞码卡"},"client_code":"ABCDEFGH12345678"}"#),
+    );
+    expect_error(
+        StatusCode::CONFLICT,
+        "rule_rejected",
+        (status, body),
+        "撞收编码",
+    );
+
+    // 软删：DELETE 204 → 列表消失、deleted=true 过滤视图出现、GET 404。
+    let (status, _) = send(&r, "DELETE", &format!("/api/v1/diy/cards/{code}"), None);
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = send(&r, "GET", &format!("/api/v1/diy/cards/{code}"), None);
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_status, list) = send(&r, "GET", "/api/v1/diy/cards", None);
+    assert_eq!(list["total"], 1, "软删后活动列表剩收编卡");
+    let (_status, trashed) = send(&r, "GET", "/api/v1/diy/cards?deleted=true", None);
+    assert_eq!(trashed["total"], 1);
+    assert_eq!(trashed["items"][0]["code"], code.as_str());
+    // 二次软删 = 404；未知 deleted 参数 = 400。
+    let (status, body) = send(&r, "DELETE", &format!("/api/v1/diy/cards/{code}"), None);
+    expect_error(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        (status, body),
+        "二次软删",
+    );
+    let (status, body) = send(&r, "GET", "/api/v1/diy/cards?deleted=maybe", None);
+    expect_error(
+        StatusCode::BAD_REQUEST,
+        "bad_request",
+        (status, body),
+        "deleted 非法",
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn diy_next_code_meta_and_templates() {
+    let (st, dir) = state_with_store("diy-code-tpl");
+    let r = router(st);
+
+    // 发号：16 位大写字母数字；收编后 next 不再吐同码。
+    let (status, next) = send(&r, "GET", "/api/v1/diy/codes/next", None);
+    assert_eq!(status, StatusCode::OK, "{next}");
+    let code = next["code"].as_str().expect("code").to_owned();
+    assert_eq!(code.len(), 16);
+    assert!(code
+        .chars()
+        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()));
+    let (status, adopted) = send(
+        &r,
+        "POST",
+        "/api/v1/diy/cards",
+        Some(&format!(
+            r#"{{"card":{{"name":"占号卡"}},"client_code":"{code}"}}"#
+        )),
+    );
+    assert_eq!(status, StatusCode::CREATED, "预占号可直接收编 {adopted}");
+    let (_status, next2) = send(&r, "GET", "/api/v1/diy/codes/next", None);
+    assert_ne!(next2["code"], code.as_str(), "已占码不再发");
+
+    // meta：国家表 11 行 + 词条 15 条（界面同源词表）；只读装配也可用（无库依赖）。
+    let (status, meta) = send(&r, "GET", "/api/v1/diy/meta", None);
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(meta["nations"].as_array().map(Vec::len), Some(11));
+    assert_eq!(meta["nations"][0]["name"], "德国");
+    assert_eq!(meta["keywords"].as_array().map(Vec::len), Some(15));
+
+    // 模板：POST（缺省补齐 + 自动 t 前缀 id）→ 列表 → 空名 409 → 删 → 204 → 404。
+    let (status, tpl) = send(
+        &r,
+        "POST",
+        "/api/v1/diy/templates",
+        Some(r#"{"template":{"name":"国标一号","kind":"corner"}}"#),
+    );
+    assert_eq!(status, StatusCode::OK, "{tpl}");
+    let tid = tpl["template"]["id"].as_str().expect("预设 id").to_owned();
+    assert!(tid.starts_with('t'), "自动 id = t 前缀（store 发号）");
+    assert_eq!(tpl["template"]["scale"], 1.0, "缺省 scale");
+    let (status, list) = send(&r, "GET", "/api/v1/diy/templates", None);
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["total"], 1);
+    let (status, body) = send(
+        &r,
+        "POST",
+        "/api/v1/diy/templates",
+        Some(r#"{"template":{"name":"  "}}"#),
+    );
+    expect_error(
+        StatusCode::CONFLICT,
+        "rule_rejected",
+        (status, body),
+        "空预设名",
+    );
+    let (status, _) = send(&r, "DELETE", &format!("/api/v1/diy/templates/{tid}"), None);
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, body) = send(&r, "DELETE", &format!("/api/v1/diy/templates/{tid}"), None);
+    expect_error(StatusCode::NOT_FOUND, "not_found", (status, body), "删两次");
+
+    // 只读装配（没接用户库）：用户库端点 503、meta 照常。
+    let r2 = router(state());
+    let (status, body) = send(&r2, "GET", "/api/v1/diy/cards", None);
+    expect_error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "store_unavailable",
+        (status, body),
+        "503",
+    );
+    let (status, _) = send(&r2, "GET", "/api/v1/diy/meta", None);
+    assert_eq!(status, StatusCode::OK, "meta 无库依赖");
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn diy_export_import_roundtrip_report() {
+    let (st, dir) = state_with_store("diy-pack");
+    let r = router(st);
+    // 建两卡（一张收编码）+ 一预设 → 导出 zip。
+    let (status, c1) = send(
+        &r,
+        "POST",
+        "/api/v1/diy/cards",
+        Some(r#"{"card":{"name":"包内一号"},"client_code":"BBBBBBBBBBBB0001"}"#),
+    );
+    assert_eq!(status, StatusCode::CREATED, "{c1}");
+    let (status, _) = send(
+        &r,
+        "POST",
+        "/api/v1/diy/cards",
+        Some(&diy_card_body("包内二号")),
+    );
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, tpl) = send(
+        &r,
+        "POST",
+        "/api/v1/diy/templates",
+        Some(r#"{"template":{"name":"包内预设","kind":"bar"}}"#),
+    );
+    assert_eq!(status, StatusCode::OK, "{tpl}");
+
+    // 导出：application/zip + Content-Disposition（响应非 JSON，走 get_raw）。
+    let res = rt().block_on(async {
+        r.clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/api/v1/diy/export")
+                    .body(Body::empty())
+                    .expect("请求构造"),
+            )
+            .await
+            .expect("oneshot")
+    });
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()["content-type"], "application/zip");
+    assert!(
+        res.headers()["content-disposition"]
+            .to_str()
+            .expect("header")
+            .contains("karzsland-diy.zip"),
+        "attachment 文件名"
+    );
+    let zip = rt()
+        .block_on(async { axum::body::to_bytes(res.into_body(), 32 * 1024 * 1024).await })
+        .expect("zip 字节");
+    assert!(zip.starts_with(&[0x50, 0x4b]), "PK 头");
+
+    // 导入到第二份装配（全新库）：base64 body → 七字段报告。
+    let (st2, dir2) = state_with_store("diy-pack-in");
+    let r2 = router(st2);
+    let body = format!(r#"{{"zip_base64":"{}"}}"#, b64(&zip));
+    let (status, report) = send(&r2, "POST", "/api/v1/diy/import", Some(&body));
+    assert_eq!(status, StatusCode::OK, "{report}");
+    for key in [
+        "imported",
+        "mapping",
+        "reasons",
+        "skipped",
+        "templates_imported",
+        "template_failures",
+        "partial",
+    ] {
+        assert!(report.get(key).is_some(), "七字段报告缺 {key}");
+    }
+    assert_eq!(report["imported"], 2);
+    assert_eq!(report["templates_imported"], 1);
+    assert_eq!(report["partial"], false);
+    assert_eq!(
+        report["mapping"]["BBBBBBBBBBBB0001"], "BBBBBBBBBBBB0001",
+        "未改号保留码也入 mapping（旧版同口径全量）"
+    );
+    // 导入侧列表 + 模板真的有货。
+    let (_status, list) = send(&r2, "GET", "/api/v1/diy/cards", None);
+    assert_eq!(list["total"], 2);
+    let (_status, tpls) = send(&r2, "GET", "/api/v1/diy/templates", None);
+    assert_eq!(tpls["total"], 1);
+
+    // 坏 base64 = 400；坏 zip = 400；非 JSON = 415。
+    let (status, body) = send(
+        &r2,
+        "POST",
+        "/api/v1/diy/import",
+        Some(r#"{"zip_base64":"AB=C not-base64!!"}"#),
+    );
+    expect_error(
+        StatusCode::BAD_REQUEST,
+        "bad_request",
+        (status, body),
+        "坏 base64",
+    );
+    let (status, body) = send(
+        &r2,
+        "POST",
+        "/api/v1/diy/import",
+        Some(&format!(r#"{{"zip_base64":"{}"}}"#, b64(b"not a zip"))),
+    );
+    expect_error(
+        StatusCode::BAD_REQUEST,
+        "bad_request",
+        (status, body),
+        "坏 zip",
+    );
+    let (status, body) = send_ct(
+        &r2,
+        "POST",
+        "/api/v1/diy/import",
+        Some("application/zip"),
+        "raw",
+    );
+    expect_error(
+        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        "unsupported_media_type",
+        (status, body),
+        "415",
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::remove_dir_all(&dir2).ok();
+}
+
+#[test]
+fn diy_trash_entry_restore_and_purge_files() {
+    let (st, dir) = state_with_store("diy-trash");
+    let r = router(st);
+    let (status, c) = send(
+        &r,
+        "POST",
+        "/api/v1/diy/cards",
+        Some(&diy_card_body("回收卡")),
+    );
+    assert_eq!(status, StatusCode::CREATED, "{c}");
+    let code = c["card"]["code"].as_str().expect("码").to_owned();
+    // 手工放一枚码派生文件（purge 文件清理断言用——真实落盘在界面渲染链，接口侧
+    // 只验 store 清理语义）。
+    let diy_dir = dir.join("diy");
+    std::fs::create_dir_all(&diy_dir).expect("diy 目录");
+    let art = diy_dir.join(format!("{code}.png"));
+    std::fs::write(&art, b"\x89PNG\r\n\x1a\n").expect("写文件");
+
+    // DELETE（软删）→ trash 出 kind=diy 条目（与卡组 / 白板并排的统一回收站）。
+    let (status, _) = send(&r, "DELETE", &format!("/api/v1/diy/cards/{code}"), None);
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, trash) = send(&r, "GET", "/api/v1/trash", None);
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(trash["total"], 1);
+    assert_eq!(trash["items"][0]["kind"], "diy", "kind 扩 DIY");
+    assert_eq!(trash["items"][0]["name"], "回收卡");
+    let tid = trash["items"][0]["id"]
+        .as_str()
+        .expect("条目 id")
+        .to_owned();
+    assert_eq!(tid, code, "DIY 条目 id = 卡码");
+
+    // 恢复：卡回活动列表 + trash 清空 + 文件不动（软删期文件保留，boards 同口径）。
+    let (status, back) = send(&r, "POST", &format!("/api/v1/trash/{tid}/restore"), None);
+    assert_eq!(status, StatusCode::OK, "{back}");
+    assert_eq!(back["name"], "回收卡");
+    let (_status, list) = send(&r, "GET", "/api/v1/diy/cards", None);
+    assert_eq!(list["total"], 1, "恢复回活动列表");
+    assert!(art.exists(), "恢复 / 软删不动文件");
+
+    // 再软删 → 彻底删除：trash 清 + 卡全清 + 码派生文件清。
+    let (status, _) = send(&r, "DELETE", &format!("/api/v1/diy/cards/{code}"), None);
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = send(&r, "DELETE", &format!("/api/v1/trash/{tid}"), None);
+    assert_eq!(status, StatusCode::OK);
+    let (_status, trash) = send(&r, "GET", "/api/v1/trash", None);
+    assert_eq!(trash["total"], 0, "trash 行删");
+    let (status, _) = send(&r, "GET", &format!("/api/v1/diy/cards/{code}"), None);
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(!art.exists(), "purge 清码派生文件");
+    // 未知回收站条目：恢复 / 彻底删除 404。
+    let (status, body) = send(&r, "POST", "/api/v1/trash/nope/restore", None);
+    expect_error(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        (status, body),
+        "恢复未知条目",
+    );
+    let (status, body) = send(&r, "DELETE", "/api/v1/trash/nope", None);
+    expect_error(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        (status, body),
+        "purge 未知条目",
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn openapi_contains_seventh_book() {
+    let r = router(state());
+    let (_, doc) = get(&r, "/api/v1/openapi.json");
+    for p in [
+        "/api/v1/diy/cards",
+        "/api/v1/diy/cards/{id}",
+        "/api/v1/diy/cards/{id}/versions",
+        "/api/v1/diy/cards/{id}/revert",
+        "/api/v1/diy/codes/next",
+        "/api/v1/diy/templates",
+        "/api/v1/diy/templates/{id}",
+        "/api/v1/diy/import",
+        "/api/v1/diy/export",
+        "/api/v1/diy/meta",
+    ] {
+        assert!(doc["paths"].get(p).is_some(), "openapi 缺第 7 册路径 {p}");
+    }
+    for s in [
+        "DiyCardResponse",
+        "DiyCardListResponse",
+        "SaveDiyCardRequest",
+        "PutDiyCardRequest",
+        "DiyVersionDto",
+        "DiyVersionListResponse",
+        "RevertDiyCardRequest",
+        "DiyNextCodeResponse",
+        "DiyTemplateDto",
+        "DiyTemplateListResponse",
+        "PutDiyTemplateRequest",
+        "DiyImportRequest",
+        "DiySkippedDto",
+        "DiyImportReportDto",
+        "DiyMetaResponse",
+    ] {
+        assert!(
+            doc["components"]["schemas"].get(s).is_some(),
+            "缺 schema {s}"
+        );
+    }
+}
