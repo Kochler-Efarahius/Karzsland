@@ -207,6 +207,94 @@ enum PendingConfirm {
     BackupNow,
     /// T83：恢复备份（携带备份主文件名）。
     RestoreBackup(String),
+    /// fix-B8：卡组 zip 导入确认（>1 GiB 才挂起；携带待导入包路径，
+    /// 确认 → [`App::import_deck_zip_at`]）。
+    ImportDeckZip(PathBuf),
+    /// fix-B8：DIY zip 导入确认（>1 GiB 才挂起；携带待导入包路径，
+    /// 确认 → [`App::run_diy_zip_import`]）。
+    ImportDiyZip(PathBuf),
+}
+
+/// fix-B8 导入确认浮层文案（卡组包）：(标题, 正文行)。正文 = 文件名、套数
+/// （清点不出给原因行）、解压后约体积。独立纯函数：快照测试注入探测值直接
+/// 驱动，不必造 >1 GiB 真包。
+pub fn deck_import_confirm_text(
+    probe: &kz_store::PackProbe,
+    file_name: &str,
+) -> (String, Vec<String>) {
+    let mut lines = vec![format!("文件：{file_name}")];
+    lines.push(match probe.deck_count {
+        Some(n) => format!("卡组：{n} 套"),
+        None => "卡组：未能清点".to_owned(),
+    });
+    if let Some(note) = probe.deck_note.as_deref() {
+        lines.push(confirm_note_line(note));
+    }
+    lines.push(format!("解压后约：{}", human_bytes(probe.total_bytes)));
+    ("导入卡组包".to_owned(), lines)
+}
+
+/// fix-B8 导入确认浮层文案（DIY 包）：(标题, 正文行)。正文 = 文件名、卡数、
+/// 预设数（各自清点不出给原因行）、解压后约体积。
+pub fn diy_import_confirm_text(
+    probe: &kz_store::DiyZipProbe,
+    file_name: &str,
+) -> (String, Vec<String>) {
+    let mut lines = vec![format!("文件：{file_name}")];
+    lines.push(match probe.card_count {
+        Some(n) => format!("卡牌：{n} 张"),
+        None => "卡牌：未能清点".to_owned(),
+    });
+    if let Some(note) = probe.card_note.as_deref() {
+        lines.push(confirm_note_line(note));
+    }
+    lines.push(match probe.template_count {
+        Some(n) => format!("预设：{n} 条"),
+        None => "预设：未能清点".to_owned(),
+    });
+    if let Some(note) = probe.template_note.as_deref() {
+        lines.push(confirm_note_line(note));
+    }
+    lines.push(format!("解压后约：{}", human_bytes(probe.total_bytes)));
+    ("导入 DIY 包".to_owned(), lines)
+}
+
+/// fix-B8：确认浮层清点原因行（探测的中文备注；面板宽 360、左起 28px，一行
+/// 约 24 个全角字——超长截断加省略号，全文在导入失败 / 结果路径仍可见）。
+fn confirm_note_line(note: &str) -> String {
+    const MAX_CHARS: usize = 24;
+    if note.chars().count() <= MAX_CHARS {
+        format!("· {note}")
+    } else {
+        let cut: String = note.chars().take(MAX_CHARS).collect();
+        format!("· {cut}…")
+    }
+}
+
+/// fix-B8：解压后体积人类可读（二进制单位，阈值 1 GiB = 2³0 同族）：
+/// ≥1 GiB 两位小数、≥1 MB 一位、≥1 KB 一位、其余整字节。
+fn human_bytes(total: u64) -> String {
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = 1024.0 * KIB;
+    const GIB: f64 = 1024.0 * MIB;
+    let b = total as f64;
+    if b >= GIB {
+        format!("{:.2} GiB", b / GIB)
+    } else if b >= MIB {
+        format!("{:.1} MB", b / MIB)
+    } else if b >= KIB {
+        format!("{:.1} KB", b / KIB)
+    } else {
+        format!("{total} B")
+    }
+}
+
+/// fix-B8：浮层文件名行取文件名（取不到 = 显示完整路径）。
+fn import_file_name(path: &std::path::Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |s| s.to_string_lossy().into_owned(),
+    )
 }
 
 /// App 状态（T95 起字段 pub：bin 与测试驱动同一份结构——测试直接设 route / 卡牌库
@@ -1036,7 +1124,33 @@ impl App {
 
     /// T79 整包导入（后台线程）：Store 随线程迁出（Connection 单写者随迁），
     /// 完成经信道归还；在途画进度浮层挡交互。测试直调本方法（绕 rfd）。
+    /// fix-B8：先只读探测（`kz_store::diy_zip_probe`），解压后总体积 >
+    /// [`kz_store::IMPORT_CONFIRM_BYTES`]（1 GiB）先弹确认浮层，确认 →
+    /// [`Self::run_diy_zip_import`]；≤ 阈值或探测失败（错误仍由执行段按旧
+    /// 口径报）→ 直接导入，旧交互不变。
     pub fn begin_diy_zip_import(&mut self, ctx: &egui::Context, path: std::path::PathBuf) {
+        if self.diy_import_rx.is_some() {
+            self.toast
+                .show(ctx, widgets::toast::Kind::Warn, "已有导入在进行");
+            return;
+        }
+        if let Some(probe) = kz_store::diy_zip_probe(&path)
+            .ok()
+            .filter(|p| kz_store::import_needs_confirm(p.total_bytes))
+        {
+            let (title, lines) = diy_import_confirm_text(&probe, &import_file_name(&path));
+            self.pending_confirm = PendingConfirm::ImportDiyZip(path);
+            self.confirm
+                .ask_detail(ctx.time(), title, "", lines, "确认导入");
+            return;
+        }
+        self.run_diy_zip_import(ctx, path);
+    }
+
+    /// DIY zip 导入执行段（原 `begin_diy_zip_import` 主体，T79）：读文件 →
+    /// 后台线程整包导入。fix-B8 起由确认闸（[`Self::begin_diy_zip_import`]）
+    /// 或浮层确认直接调；在途闸保留（确认浮层开着时理论上无并发入口，双保险）。
+    fn run_diy_zip_import(&mut self, ctx: &egui::Context, path: std::path::PathBuf) {
         if self.diy_import_rx.is_some() {
             self.toast
                 .show(ctx, widgets::toast::Kind::Warn, "已有导入在进行");
@@ -2191,6 +2305,9 @@ impl App {
                 PendingConfirm::TrashPurgeAll => self.trash_purge_everything(ctx),
                 PendingConfirm::BackupNow => self.backup_now(ctx),
                 PendingConfirm::RestoreBackup(name) => self.restore_backup(ctx, &name),
+                // fix-B8：导入确认 → 执行段直接导入（路径在挂起时已探测过，不再二次探测）。
+                PendingConfirm::ImportDeckZip(path) => self.import_deck_zip_at(ctx, path),
+                PendingConfirm::ImportDiyZip(path) => self.run_diy_zip_import(ctx, path),
             }
         }
 
@@ -3412,6 +3529,30 @@ impl App {
         else {
             return; // 用户取消
         };
+        self.confirm_then_import_deck_zip(ctx, path);
+    }
+
+    /// fix-B8 导入确认闸（卡组包）：只读探测 zip 中央目录（不解压、不写库），
+    /// 解压后总体积 > [`kz_store::IMPORT_CONFIRM_BYTES`]（1 GiB）先弹确认浮层，
+    /// 确认 → [`Self::import_deck_zip_at`]；≤ 阈值或探测失败（错误仍由导入
+    /// 执行段按旧口径报，浮层不吞）→ 直接导入，旧交互不变。
+    fn confirm_then_import_deck_zip(&mut self, ctx: &egui::Context, path: std::path::PathBuf) {
+        if let Some(probe) = kz_store::pack_probe(&path)
+            .ok()
+            .filter(|p| kz_store::import_needs_confirm(p.total_bytes))
+        {
+            let (title, lines) = deck_import_confirm_text(&probe, &import_file_name(&path));
+            self.pending_confirm = PendingConfirm::ImportDeckZip(path);
+            self.confirm
+                .ask_detail(ctx.time(), title, "", lines, "确认导入");
+            return;
+        }
+        self.import_deck_zip_at(ctx, path);
+    }
+
+    /// 导入执行段（原 `import_zip` 主体，T51）：读文件 → 备份 + 整包事务导入。
+    /// fix-B8 起由确认闸（[`Self::confirm_then_import_deck_zip`]）或浮层确认直接调。
+    fn import_deck_zip_at(&mut self, ctx: &egui::Context, path: std::path::PathBuf) {
         let bytes = match std::fs::read(&path) {
             Ok(b) => b,
             Err(e) => {
@@ -4047,5 +4188,93 @@ mod b4b_paste_and_trash {
         app.settings_after_show(&ctx);
         assert!(!app.deck_trash.active(), "无库不应打开回收站浮层");
         assert_eq!(app.toast.last_text(), Some("用户库未打开，无法打开回收站"));
+    }
+}
+
+/// fix-B8（2026-12-18）：导入确认浮层文案纯函数（阈值判断本体在 kz-store 已测，
+/// 这里锁 GUI 侧文案拼装——需求方批草图字段：文件名、套数 / 卡数与预设数、
+/// 解压后约体积；清点不出给「未能清点」+ 截断原因行）。
+#[cfg(test)]
+mod b8_import_confirm_text {
+    use super::*;
+
+    #[test]
+    fn human_bytes_units_and_precision() {
+        assert_eq!(human_bytes(0), "0 B");
+        assert_eq!(human_bytes(512), "512 B");
+        assert_eq!(human_bytes(1024), "1.0 KB");
+        assert_eq!(human_bytes(5 << 20), "5.0 MB");
+        assert_eq!(human_bytes(1 << 30), "1.00 GiB");
+        // 需求口径：> 1 GiB 才确认（判断本体 kz-store 已测），这里锁显示精度。
+        assert_eq!(human_bytes((1 << 30) + (512 << 20)), "1.50 GiB");
+    }
+
+    #[test]
+    fn deck_confirm_text_lists_file_decks_and_size() {
+        let probe = kz_store::PackProbe {
+            total_bytes: (3 << 30) + (512 << 20),
+            deck_count: Some(12),
+            deck_note: None,
+        };
+        let (title, lines) = deck_import_confirm_text(&probe, "大战役全家桶.zip");
+        assert_eq!(title, "导入卡组包");
+        assert_eq!(
+            lines,
+            vec![
+                "文件：大战役全家桶.zip".to_owned(),
+                "卡组：12 套".to_owned(),
+                "解压后约：3.50 GiB".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn diy_confirm_text_lists_cards_templates_and_size() {
+        let probe = kz_store::DiyZipProbe {
+            total_bytes: 1 << 30,
+            card_count: Some(48),
+            card_note: None,
+            template_count: Some(6),
+            template_note: None,
+        };
+        let (title, lines) = diy_import_confirm_text(&probe, "试作包.zip");
+        assert_eq!(title, "导入 DIY 包");
+        assert_eq!(
+            lines,
+            vec![
+                "文件：试作包.zip".to_owned(),
+                "卡牌：48 张".to_owned(),
+                "预设：6 条".to_owned(),
+                "解压后约：1.00 GiB".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn unreadable_counts_report_notes_truncated() {
+        let probe = kz_store::PackProbe {
+            total_bytes: 2 << 30,
+            deck_count: None,
+            deck_note: Some(
+                "decks.json 解压后 20000000 字节，超过清点上限 16777216 字节，未数卡组套数"
+                    .to_owned(),
+            ),
+        };
+        let (_title, lines) = deck_import_confirm_text(&probe, "怪包.zip");
+        assert_eq!(lines[1], "卡组：未能清点");
+        let note = &lines[2];
+        assert!(note.starts_with("· decks.json 解压后"));
+        assert!(note.ends_with('…'), "超长原因行应截断加省略号：{note}");
+        assert!(note.chars().count() <= 28, "原因行超面板一行宽：{note}");
+        // 短原因不截断。
+        let (_t, lines2) = deck_import_confirm_text(
+            &kz_store::PackProbe {
+                total_bytes: 2 << 30,
+                deck_count: None,
+                deck_note: Some("zip 缺少 decks.json".to_owned()),
+            },
+            "怪包.zip",
+        );
+        assert_eq!(lines2[2], "· zip 缺少 decks.json");
     }
 }

@@ -564,6 +564,55 @@ fn decks_delete_without_confirm_setting() {
     assert_eq!(deck_ids(&h), ["d3", "d1", "d6", "d5", "d4", "d2"]);
 }
 
+/// fix-B8：卡组 zip 导入确认浮层（解压后 > 1 GiB 才弹，需求方拍板 2026-12-18）
+/// 金样 + 取消 / Esc 语义。探测结果直接注入文案纯函数
+/// `deck_import_confirm_text`（阈值判断本体在 kz-store 已测），不造真 1 GiB 包；
+/// 弹层走既有 confirm 外壳（遮罩 / × / Esc 同删除确认）。
+#[test]
+fn decks_import_confirm_overlay() {
+    let mut h = store_harness("import-confirm", &deck_sample());
+    // 金样背景 = 未解码占位框（同 decks_delete_confirm 口径，免异步时机抖动）。
+    placeholder_icons(&h);
+    with_app_mut(&h, |a| {
+        let probe = kz_store::PackProbe {
+            total_bytes: (3 << 30) + (512 << 20),
+            deck_count: Some(12),
+            deck_note: None,
+        };
+        let (title, lines) = kz_app::app::deck_import_confirm_text(&probe, "大战役全家桶.zip");
+        a.confirm.ask_detail(0.0, title, "", lines, "确认导入");
+    });
+    // 走完 M-06 入场动画再拍（run() = settle 到动画走完）。
+    h.run();
+    assert!(
+        with_app(&h, |a| a.confirm.active()),
+        "注入探测结果没弹导入确认浮层"
+    );
+    h.snapshot("decks_import_confirm");
+    // 取消钮：关浮层，无任何导入动作（本测试未挂起待导入路径，库零变化）。
+    h.get_by_label("取消").click();
+    h.run();
+    assert!(!with_app(&h, |a| a.confirm.active()), "取消没关浮层");
+    assert_eq!(deck_ids(&h).len(), 7, "取消后不应有导入副作用");
+    // Esc：同关（M-06 三出口同一套）。
+    with_app_mut(&h, |a| {
+        let probe = kz_store::PackProbe {
+            total_bytes: 1 << 30,
+            deck_count: None,
+            deck_note: None,
+        };
+        let (title, lines) = kz_app::app::deck_import_confirm_text(&probe, "怪包.zip");
+        a.confirm.ask_detail(0.0, title, "", lines, "确认导入");
+    });
+    h.run();
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(
+        !with_app(&h, |a| a.confirm.active()),
+        "Esc 没关导入确认浮层"
+    );
+}
+
 // ===== T31 从卡牌库「加入卡组」 =====
 
 /// 决策 #73 防复发：1.25 缩放下浮层面板顶边 1px 描边必须恰占 1 行物理像素。
