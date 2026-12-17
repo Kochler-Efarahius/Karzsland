@@ -2,6 +2,63 @@
 
 use crate::harness::*;
 
+/// 固定同一张卡和卡墙，复核文字、星标及入口在两档 DPI 下的实际排版。
+#[test]
+#[ignore = "首页与卡组网格局部取证，仅写入本地 shots"]
+fn home_grid_evidence() {
+    let dir = Path::new("../../docs/07-验收/shots");
+    std::fs::create_dir_all(dir).expect("截图目录");
+    for (width, height, scale) in [(1440, 794, 100), (1440, 794, 125), (1024, 576, 125)] {
+        let mut decks = deck_sample();
+        decks[0].name = "苏联卡组 1".into();
+        decks[1].name = "测试卡组 2026 超长名称 123456789".into();
+        decks[2].name = "测试卡组 3 超长名称 123456789".into();
+        let mut h = harness_with(
+            egui::vec2(width as f32, height as f32) * (scale as f32 / 100.0),
+            load_official().expect("官方数据"),
+            AppState {
+                last_page: Some("home".into()),
+                last_edited_deck: Some("d2".into()),
+                ..Default::default()
+            },
+            Some(decks),
+            None,
+            None,
+            None,
+            None,
+        );
+        h.set_pixels_per_point(scale as f32 / 100.);
+        with_app_mut(&h, |a| {
+            a.wall_cards = a
+                .data
+                .cards
+                .iter()
+                .take(120)
+                .map(|c| c.id.clone())
+                .collect();
+            a.today_card = Some(a.data.cards[0].id.clone());
+        });
+        for (i, screen) in ["hero", "carousel", "today", "footer", "grid"]
+            .iter()
+            .enumerate()
+        {
+            if i == 4 {
+                goto_decks(&mut h);
+            } else {
+                with_app_mut(&h, |a| a.home.scroll = (height - 32) as f32 * i as f32);
+            }
+            for _ in 0..100 {
+                h.run_steps(1);
+                std::thread::sleep(std::time::Duration::from_millis(12));
+            }
+            h.render()
+                .expect("渲染")
+                .save(dir.join(format!("ui-v1-{width}-{scale}-{screen}.png")))
+                .expect("写图");
+        }
+    }
+}
+
 /// 首页第一屏（T22-②）：白底 hero 终态（KARZSLAND + 卡兹大陆）+ 白顶栏；入场动效
 /// 默认终态（bin 启动才播 M-19——快照确定性不随时钟漂移）。基线随三屏内容演进更新。
 #[test]

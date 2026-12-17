@@ -50,15 +50,28 @@ impl HomePage {
                 }
             }
             // 外侧渐隐（css mask 62% 点）：黑底渐变 mesh 覆盖外侧 38% 带。
-            fade_mesh(p, rect, sign, SIDE_FADE_FRAC);
-            // 页名小字（白 50%）。
-            p.text(
-                Pos2::new(rect.left() + 8.0, rect.bottom() - 4.0),
-                egui::Align2::LEFT_BOTTOM,
-                page.label(),
+            // sign 是换页索引方向，位置公式带负号。渐隐和文字按实际画面侧别排列。
+            let side = (rect.center().x - cx).signum();
+            fade_mesh(p, rect, side, SIDE_FADE_FRAC);
+            // 只在侧图露出的外沿排字，窄窗时跟随视口，避免右侧页名被中图盖住。
+            let visible = rect.intersect(screen).shrink2(Vec2::new(12.0, 8.0));
+            let (pos, align) = if side < 0.0 {
+                (visible.left_bottom(), egui::Align2::LEFT_BOTTOM)
+            } else {
+                (visible.right_bottom(), egui::Align2::RIGHT_BOTTOM)
+            };
+            let label = p.layout_no_wrap(
+                page.label().into(),
                 style::label(),
                 fade_pm(style::DIMW, side_e),
             );
+            if (cx - pos.x).abs() >= CENTER_W / 2.0 + label.size().x + 8.0 {
+                p.galley(
+                    align.anchor_size(pos, label.size()).min,
+                    label,
+                    style::ON_INK,
+                );
+            }
             let resp = ui.allocate_rect(rect, Sense::click());
             if resp.clicked() {
                 self.prev_center_idx = Some(self.center_idx);
@@ -120,14 +133,19 @@ impl HomePage {
             ),
             egui::StrokeKind::Inside,
         );
-        // 页名小字（白 85%，左下）。
-        p.text(
-            Pos2::new(center_rect.left() + 12.0, center_rect.bottom() - 8.0),
-            egui::Align2::LEFT_BOTTOM,
-            center_page.label(),
+        // 实际截图常有白底，局部黑底保证浅色页名可读。
+        let label = p.layout_no_wrap(
+            center_page.label().into(),
             style::label(),
-            Color32::from_white_alpha((217.0 * mid_e).round() as u8),
+            fade_pm(style::ON_INK, mid_e),
         );
+        let pos = center_rect.left_bottom() + Vec2::new(12.0, -8.0 - label.size().y);
+        p.rect_filled(
+            Rect::from_min_size(pos, label.size()).expand2(Vec2::new(6.0, 3.0)),
+            0.0,
+            fade_pm(style::DIM, mid_e),
+        );
+        p.galley(pos, label, style::ON_INK);
         // M-21 反色蒙版 +「跳转至 xx」；点击跳页。
         let resp = ui.allocate_rect(center_rect, Sense::click());
         invert_mask::gray_overlay(

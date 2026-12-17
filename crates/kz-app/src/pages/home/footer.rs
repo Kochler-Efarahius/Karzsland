@@ -13,17 +13,24 @@ impl HomePage {
         ctx: &Context,
     ) {
         let cx = screen.center().x;
-        let col_w = (FOOTER_COLS_W - FOOTER_GAP * 2.0) / 3.0;
-        let left = cx - FOOTER_COLS_W / 2.0;
+        let width = FOOTER_COLS_W.min((screen.width() - 24.0).max(0.0));
+        let gap = FOOTER_GAP.min(width / 12.0);
+        let col_w = (width - gap * 2.0) / 3.0;
+        let left = cx - width / 2.0;
         let head_cy = screen.top() + FOOTER_TOP + COL_HEAD_PX / 2.0;
 
         // ── 三列列头（「更 多」式字距 + 列宽全宽白底线，.fcol .cat）──
         let head_font = FontId::new(COL_HEAD_PX, egui::FontFamily::Name(style::MEDIUM.into()));
         for (ci, head) in ["更多", "功能", "动态"].iter().enumerate() {
-            let col_left = left + (col_w + FOOTER_GAP) * ci as f32;
+            let col_left = left + (col_w + gap) * ci as f32;
             spaced_text(
                 p,
-                Pos2::new(col_left + COL_HEAD_SPACING / 2.0, head_cy),
+                Pos2::new(
+                    col_left
+                        + ITEM_PAD_X
+                        + spaced_width(p, head, &head_font, COL_HEAD_SPACING) / 2.0,
+                    head_cy,
+                ),
                 head,
                 head_font.clone(),
                 COL_HEAD_SPACING,
@@ -45,7 +52,7 @@ impl HomePage {
             self.footer_item(ui, p, ctx, item_rect, label, FooterAction::External(url));
         }
         // ── 功能（6 页跳页面开头）──
-        let col2 = left + col_w + FOOTER_GAP;
+        let col2 = left + col_w + gap;
         for (i, page) in Page::ALL.iter().enumerate() {
             let item_rect = item_rect(col2, head_cy, col_w, i as f32);
             self.footer_item(
@@ -61,7 +68,7 @@ impl HomePage {
         let new_rect = item_rect(col2, head_cy, col_w, Page::ALL.len() as f32);
         self.footer_item(ui, p, ctx, new_rect, "新建卡组", FooterAction::NewDeck);
         // ── 动态（各页「上一次」对象名；设置=账号设置隐藏 → 5 项）──
-        let col3 = left + (col_w + FOOTER_GAP) * 2.0;
+        let col3 = left + (col_w + gap) * 2.0;
         let max_item_w = col_w - ITEM_PAD_X * 2.0;
         for (i, (key, verb, fallback)) in RECENT_PAGES.iter().enumerate() {
             let name = deps.recents.get(*key).and_then(|e| e.object.clone());
@@ -69,7 +76,8 @@ impl HomePage {
             let (text, page) = match (&name, page) {
                 (Some(n), Some(pg)) => {
                     // 过长 → 「继续{动词}」（按渲染宽度实测，自适应字体/列宽）。
-                    let gal = p.layout_no_wrap(n.clone(), style::label(), Color32::WHITE);
+                    let gal =
+                        p.layout_no_wrap(n.clone(), FontId::proportional(ITEM_PX), style::ON_INK);
                     if gal.size().x > max_item_w {
                         (format!("继续{verb}"), Some(pg))
                     } else {

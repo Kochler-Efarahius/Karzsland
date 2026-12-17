@@ -17,11 +17,15 @@ impl HomePage {
         total: f32,
     ) {
         let cx = screen.center().x;
-        // ── 今日一卡卡底（top 40，#59 回调——垂直居中试行一轮撤销）──
-        let card_rect = Rect::from_min_size(
-            Pos2::new(cx - TODAY_W / 2.0, screen.top() + TODAY_TOP),
-            Vec2::new(TODAY_W, TODAY_H),
-        );
+        // 矮窗给说明、按钮和底部分类词留出空间，常规窗口仍用原 84px 上距。
+        const CAP_H: f32 = 20.0;
+        const BUTTON_GAP: f32 = 10.0;
+        const BUTTON_H: f32 = 26.0;
+        let button_bottom = TODAY_CAP_GAP + CAP_H + BUTTON_GAP + BUTTON_H;
+        let available = (vh - button_bottom - CAT_BOTTOM - CAT_PX_HOVER - 16.0).max(1.0);
+        let top = TODAY_TOP.min((available - TODAY_H).max(0.0));
+        let size = Vec2::new(TODAY_W, TODAY_H) * (available / TODAY_H).min(1.0);
+        let card_rect = Rect::from_min_size(Pos2::new(cx - size.x / 2.0, screen.top() + top), size);
         let mut card_clicked = false;
         if let Some(id) = deps.today_card {
             // full_texture（原图 416×585，单槽换卡清旧）——瓦片半尺寸放大到 259 会糊。
@@ -55,21 +59,29 @@ impl HomePage {
             if let Some(&i) = deps.data.by_id.get(id) {
                 let c = &deps.data.cards[i];
                 let cap = format!(
-                    "{}k {}{}{} {}",
+                    "{}k  {}{}{}",
                     c.cost.unwrap_or(0),
                     kz_core::nation_label(c.nation),
                     kz_core::rarity_label(c.rarity),
                     type_label(&c.card_type),
-                    c.name
                 );
-                p.text(
-                    Pos2::new(cx, card_rect.bottom() + TODAY_CAP_GAP + 9.0),
-                    egui::Align2::CENTER_CENTER,
-                    cap,
-                    // .today .cap 15px（草图 css；非 style::label 12.5）。
-                    FontId::new(15.0, egui::FontFamily::Proportional),
-                    Color32::from_white_alpha(255),
+                let mut job = egui::text::LayoutJob::default();
+                job.append(
+                    &cap,
+                    0.0,
+                    egui::TextFormat::simple(FontId::proportional(15.0), style::ON_INK),
                 );
+                job.append(
+                    &c.name,
+                    12.0,
+                    egui::TextFormat::simple(style::medium_font(15.0), style::ON_INK),
+                );
+                job.wrap.max_width = (screen.width() - 32.0).max(1.0);
+                job.wrap.max_rows = 1;
+                job.wrap.break_anywhere = true;
+                let text = p.layout_job(job);
+                let center = Pos2::new(cx, card_rect.bottom() + TODAY_CAP_GAP + CAP_H / 2.0);
+                p.galley(center - text.size() / 2.0, text, style::ON_INK);
             }
         }
         if card_clicked {
@@ -85,11 +97,8 @@ impl HomePage {
             let font = FontId::new(14.0, egui::FontFamily::Proportional);
             let gal = p.layout_no_wrap(label.to_owned(), font.clone(), Color32::WHITE);
             let btn = Rect::from_center_size(
-                Pos2::new(
-                    cx,
-                    card_rect.bottom() + TODAY_CAP_GAP + 9.0 + 10.0 + 6.0 + 13.0,
-                ),
-                Vec2::new(gal.size().x + 28.0, 26.0),
+                Pos2::new(cx, card_rect.bottom() + button_bottom - BUTTON_H / 2.0),
+                Vec2::new(gal.size().x + 28.0, BUTTON_H),
             );
             let id = ui.make_persistent_id(("home_today_send", btn.left() as i64));
             let resp = ui.allocate_rect(btn, Sense::click());

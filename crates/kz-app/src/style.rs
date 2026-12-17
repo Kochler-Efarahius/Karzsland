@@ -27,6 +27,9 @@ pub const ROW_ALLY: Color32 = LINE_SOFT;
 pub const ON_INK: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
 /// 卡组库高亮金条 #D4AF37（决策 #69 示意值，需求方可调）。
 pub const DECK_GOLD: Color32 = Color32::from_rgb(0xD4, 0xAF, 0x37);
+/// 卡组信息条辅助字，黑底浅灰、金底深色。
+pub const DECK_ON_BLACK: Color32 = Color32::from_gray(188);
+pub const DECK_ON_GOLD: Color32 = Color32::from_black_alpha(180);
 /// 警示红（浮层关闭 × 等；需求方 2026-12-13「× 换成红色」）——与彩蛋红同值、分开命名，
 /// 以后调彩蛋不连累警示色。
 pub const DANGER: Color32 = Color32::from_rgb(0xC8, 0x10, 0x2E);
@@ -176,6 +179,11 @@ pub fn row_font_strong() -> FontId {
 /// 11px（A.css `--fs-11`）辅助小字（紧凑列表池标记行等）。
 pub fn label_small() -> FontId {
     FontId::new(11.0, FontFamily::Proportional)
+}
+
+/// 局部强调沿用已有 Medium 字族，不改动正文的字号。
+pub fn medium_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(MEDIUM.into()))
 }
 
 /// 12.5px Medium——区题、选中态、强调。

@@ -25,7 +25,7 @@ use kz_core::deck::{is_soviet_flag_egg, nation_line, DECK_CAP_TOTAL};
 use kz_core::{deck_cover_pick, Deck, DiyCard, Nation, OfficialData};
 
 use crate::style;
-use crate::widgets::anim;
+use crate::widgets::{anim, browse::elided};
 
 /// 网格列数上限（决策 #69②：全屏 10 列贴合留白禁止线，几何 = (MAX+2)·W + (MAX−1)·GAP = 全宽）。
 const COLS: usize = 10;
@@ -1065,37 +1065,31 @@ fn paint_deck_card(
 
     // 文字配色：金条 = 黑字；黑条 = 白字（#69⑥）。
     let (txt_hi, txt_lo) = if gold {
-        (style::INK, style::DIM)
+        (style::INK, style::DECK_ON_GOLD)
     } else {
-        (style::ON_INK, style::DIMW)
+        (style::ON_INK, style::DECK_ON_BLACK)
     };
     let pad = 6.0;
-    let name_font = FontId::proportional(11.5);
-    let galley = painter.layout_no_wrap(deck.name.clone(), name_font, txt_hi);
+    // 标题、国家、数量三行中心分别为 10 / 26 / 42。星标只占标题行右端。
+    let name_w = meta.width() - pad * 2.0 - if gold { 22.0 } else { 0.0 };
+    let galley = elided(ui, &deck.name, style::medium_font(11.5), txt_hi, name_w);
     painter.galley(
-        Pos2::new(meta.left() + pad, meta.top() + 4.0),
+        Pos2::new(meta.left() + pad, meta.top() + 10.0 - galley.size().y / 2.0),
         galley,
         txt_hi,
     );
-    // 悬停看全名（10 列窄卡名称过长省略——任务卡步骤 2；彩蛋卡无任何信息除外）。
+    // 在浮层绘制全名，避免被相邻卡组盖住。
     if resp.hovered() {
-        if let Some(pos) = ui.ctx().input(|i| i.pointer.latest_pos()) {
-            painter.text(
-                pos + Vec2::new(8.0, -18.0),
-                Align2::LEFT_BOTTOM,
-                &deck.name,
-                FontId::proportional(12.0),
-                style::INK,
-            );
-        }
+        resp.show_tooltip_text(&deck.name);
     }
-    let row_y = meta.top() + 22.0; // 国家行；名称 4 / 国家 22 / 计数 38——全 top 起算，不越条
+    let row_y = meta.top() + 26.0;
     let mut x = meta.left() + pad;
     // 国家行：主国图标恒保留 + 盟国图标（#45）；文本默认双名（样机口径），
     // 筛选主国后的单名条件态随 T49（nation_line 的 only_ally 参数就绪）。
     for n in [deck.main_nation, deck.ally_nation] {
-        let icon_rect = Rect::from_min_size(Pos2::new(x, row_y - 2.0), Vec2::splat(16.0));
-        if let Some(tex) = crate::widgets::nation_grid::stem_of(n, icon_dir, "_k", media) {
+        let icon_rect = Rect::from_min_size(Pos2::new(x, row_y - 7.0), Vec2::splat(14.0));
+        let variant = if gold { "_k" } else { "_w" };
+        if let Some(tex) = crate::widgets::nation_grid::stem_of(n, icon_dir, variant, media) {
             painter.image(
                 tex.id(),
                 icon_rect,
@@ -1103,11 +1097,11 @@ fn paint_deck_card(
                 Color32::WHITE,
             );
         }
-        x += 18.0;
+        x += 16.0;
     }
     let line = nation_line(deck.main_nation, deck.ally_nation, false);
     painter.text(
-        Pos2::new(x, row_y + 5.0),
+        Pos2::new(x, row_y),
         Align2::LEFT_CENTER,
         line,
         FontId::proportional(10.0),
@@ -1116,8 +1110,8 @@ fn paint_deck_card(
     if gold {
         // 高亮★黑色加大（#69⑥，约条高 40%）；普通黑条与彩蛋不画星。
         painter.text(
-            Pos2::new(meta.right() - pad, meta.top() + 6.0),
-            Align2::RIGHT_TOP,
+            Pos2::new(meta.right() - pad, meta.top() + 10.0),
+            Align2::RIGHT_CENTER,
             "★",
             FontId::proportional(20.0),
             style::INK,
@@ -1125,20 +1119,15 @@ fn paint_deck_card(
     }
     // n / 40（DECK_CAP_TOTAL）+ 日期（ISO8601 截日期段）。
     // 计数 galley 锚点 = 左上，按自身高回退半行与「/ 40」基线对齐。
-    let count_str = deck.total_count().to_string();
-    let count_g = painter.layout_no_wrap(count_str.clone(), FontId::proportional(11.0), txt_hi);
-    let count_h = count_g.size().y;
-    painter.galley(
-        Pos2::new(meta.left() + pad, row_y + 16.0 - count_h * 0.5),
-        count_g,
+    let count = painter.text(
+        Pos2::new(meta.left() + pad, row_y + 16.0),
+        Align2::LEFT_CENTER,
+        deck.total_count().to_string(),
+        style::medium_font(11.0),
         txt_hi,
     );
-    let cw = painter
-        .layout_no_wrap(count_str, FontId::proportional(11.0), txt_hi)
-        .size()
-        .x;
     painter.text(
-        Pos2::new(meta.left() + pad + cw + 2.0, row_y + 16.0),
+        Pos2::new(count.right() + 2.0, row_y + 16.0),
         Align2::LEFT_CENTER,
         format!("/ {}", DECK_CAP_TOTAL),
         FontId::proportional(10.0),
@@ -1169,25 +1158,25 @@ fn paint_new_card(ui: &mut egui::Ui, rect: Rect, resp: &egui::Response, subtitle
     dashed_rect(painter, rect.shrink(1.0), color, 6.0, 5.0);
     let cx = rect.center();
     painter.text(
-        Pos2::new(cx.x, cx.y - 16.0),
+        Pos2::new(cx.x, cx.y - 22.0),
         Align2::CENTER_CENTER,
         "+",
         FontId::proportional(26.0),
         color,
     );
     painter.text(
-        Pos2::new(cx.x, cx.y + 10.0),
+        Pos2::new(cx.x, cx.y + 4.0),
         Align2::CENTER_CENTER,
         "新建卡组",
-        FontId::proportional(12.0),
+        style::medium_font(12.0),
         style::INK,
     );
     painter.text(
-        Pos2::new(cx.x, cx.y + 28.0),
+        Pos2::new(cx.x, cx.y + 23.0),
         Align2::CENTER_CENTER,
         subtitle,
         FontId::proportional(10.0),
-        style::DIM,
+        style::MUTED,
     );
     resp.clicked()
 }
@@ -1250,9 +1239,9 @@ fn paint_continue_card(
     );
     dashed_rect(painter, rect.shrink(1.0), color, 6.0, 5.0);
     let cx = rect.center();
-    // 图标位 = 新建卡的「+」（26px 字在 cy−16）；有上次编辑才画，否则留空。
+    // 与新建卡的加号同一中线，无上次编辑时留空。
     if let Some(d) = last {
-        let icon = Rect::from_center_size(Pos2::new(cx.x, cx.y - 16.0), Vec2::splat(22.0));
+        let icon = Rect::from_center_size(Pos2::new(cx.x, cx.y - 22.0), Vec2::splat(22.0));
         if let Some(tex) =
             crate::widgets::nation_grid::stem_of(d.main_nation, icon_dir, "_k", media)
         {
@@ -1266,24 +1255,29 @@ fn paint_continue_card(
         }
     }
     painter.text(
-        Pos2::new(cx.x, cx.y + 10.0),
+        Pos2::new(cx.x, cx.y + 4.0),
         Align2::CENTER_CENTER,
         if enabled {
             "上次编辑"
         } else {
             "继续编辑"
         },
-        FontId::proportional(12.0),
+        style::medium_font(12.0),
         if enabled { style::INK } else { style::DIM },
     );
     let subtitle = last.map_or("暂无上次编辑", |d| d.name.as_str());
-    painter.text(
-        Pos2::new(cx.x, cx.y + 28.0),
-        Align2::CENTER_CENTER,
+    let color = if enabled { style::MUTED } else { style::MUTED2 };
+    let text = elided(
+        ui,
         subtitle,
         FontId::proportional(10.0),
-        if enabled { style::DIM } else { style::MUTED2 },
+        color,
+        rect.width() - 12.0,
     );
+    if enabled && text.elided && resp.hovered() {
+        resp.show_tooltip_text(subtitle);
+    }
+    painter.galley(cx + Vec2::new(0.0, 23.0) - text.size() / 2.0, text, color);
     if let Some(d) = last {
         resp.widget_info(|| {
             egui::WidgetInfo::labeled(
