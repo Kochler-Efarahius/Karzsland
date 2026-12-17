@@ -10,11 +10,22 @@ jobs:
       CARGO_INCREMENTAL: "0"
       CARGO_BUILD_JOBS: "2"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - run: pwsh -NoProfile -File ./脚本_scripts/工作流_workflow/check-sync.ps1
       - run: rustup target add aarch64-linux-android
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace
       - run: cargo check --locked --target aarch64-linux-android -p kz-core -p kz-store -p kz-media
       - uses: taiki-e/install-action@nextest
-      - run: cargo nextest run --locked --workspace -j 2 --no-fail-fast
+      - name: Workspace tests
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'nextest.txt'
+          cargo nextest run --locked --workspace -j 2 --no-fail-fast --color never 2>&1 | Tee-Object -FilePath $log
+          $result = $LASTEXITCODE
+          if ($result -ne 0) {
+            $failures = Select-String -Path $log -Pattern '^\s*(FAIL|TIMEOUT|ABORT|LEAK-FAIL)\s+\[|^\s*Summary \[|^error\[E\d+\]|Image did not match snapshot|[Nn]o suitable adapter' |
+              ForEach-Object { $_.Line.Trim() } | Select-Object -Unique -First 24
+            foreach ($line in $failures) { Write-Output "::error::$line" }
+          }
+          exit $result
