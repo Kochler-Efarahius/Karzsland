@@ -5,7 +5,7 @@
 //! 焦点纪律（输入中全局单键不触发；Esc / 点框外收下拉）、框内右端淡字提示当前快捷键。
 
 use super::pixel;
-use egui::{Align2, Color32, Id, Key};
+use egui::{Align2, Color32, Id, Key, Pos2};
 use kz_core::{search_hits, OfficialData};
 use kz_media::CardMedia;
 
@@ -138,8 +138,33 @@ pub struct TopBarOutput {
     pub deck_pick: Option<String>,
 }
 
+/// 顶栏四统计（T84 / 产品 §3.10「顶栏统计四项勾选」）：值 + 勾选（`shown` 顺序 =
+/// kz-core `TOPBAR_STAT_KEYS`：cards / diy / decks / boards）。数据源在 app.rs
+/// 每帧装配（官方卡 / DIY 缓存 / 卡组缓存 / 库 board_count）——勾选改动即时生效
+/// 由 App 缓存同步（settings_after_show），这里只管画。
+pub struct TopBarStats {
+    pub cards: usize,
+    pub diy: usize,
+    pub decks: usize,
+    pub boards: usize,
+    /// 四项各自显示与否（kz-core `topbar_stats_or` 读侧装配）。
+    pub shown: [bool; 4],
+}
+
+/// 旧版 live.js `TSTAT_DEFS` 同表：统计项 key → 中文标签（渲染序随 TOPBAR_STAT_KEYS）。
+const STAT_LABELS: [&str; 4] = ["总卡牌数", "DIY 卡牌数", "卡组数", "白板数"];
+
+impl TopBarStats {
+    fn value(&self, i: usize) -> usize {
+        [self.cards, self.diy, self.decks, self.boards][i]
+    }
+}
+
 pub struct TopBar {
     pub expanded: bool,
+    /// 收起/展开钮点击后的新状态（T84：App 取走落 `topbar_collapsed` 键——旧版
+    /// live.js「切换即 save」口径）。None = 本帧未点。
+    pub collapsed_toggled: Option<bool>,
     pub search_buf: String,
     /// Ctrl+S 置位 → 本帧对搜索框 request_focus，用后自清。
     pub focus_search: bool,
@@ -166,6 +191,7 @@ impl TopBar {
     pub fn new() -> Self {
         Self {
             expanded: true,
+            collapsed_toggled: None,
             search_buf: String::new(),
             focus_search: false,
             search_open: false,
@@ -187,7 +213,8 @@ impl TopBar {
     }
 
     /// 画顶栏。`colors`：配色（决策 #56② 反相——app.rs 按屏区分发，Home 黑屏区传 INVERTED）。
-    #[allow(clippy::too_many_arguments)] // 顶栏输入即这九样，包 struct 反增间接
+    /// `stats`：四统计（T84，展开行计数区按勾选渲染）。
+    #[allow(clippy::too_many_arguments)] // 顶栏输入即这十样，包 struct 反增间接
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -199,6 +226,7 @@ impl TopBar {
         media: &mut CardMedia,
         hotkey_hint: &str,
         colors: &BarColors,
+        stats: &TopBarStats,
     ) -> TopBarOutput {
         let ctx = ui.ctx().clone();
         // M-02：展开度 0..1（高度与内容透明度共用一条进度，中档 300/180）。
@@ -238,17 +266,22 @@ impl TopBar {
             + 24.0 * crate::pages::Page::ALL.len() as f32; // 每项前后 add_space(12)
         let fold_w = text_w(ui, "收起", &label_font) + 9.0 + 20.0;
         let search_w = SEARCH_W + 8.0 + 12.0;
+        // T84 统计区宽（与 stats_row 同一副尺，见 stats_row_w）。
+        let stats_w = stats_row_w(ui, stats);
         let avail = ui.available_width() - 24.0;
-        // 展开态：全显 → 超则藏搜索（T3）→ 再超藏导航（T2）。
-        let hide_search = nav_w + search_w + fold_w > avail;
+        // 展开态：全显 → 超则藏统计（T84 辅助信息最先降级，先于 T6 品牌）→ 再藏搜索（T3）→ 再藏导航（T2）。
+        let over = stats_w + nav_w + search_w + fold_w > avail;
+        let hide_stats = over;
+        let hide_search = over && nav_w + search_w + fold_w > avail;
         let hide_nav = hide_search && nav_w + fold_w > avail;
         // 品牌（T6）：导航右缘与右区左缘之间的空隙装不下品牌 + 安全距 → 藏。
         let left_end = 12.0 + if hide_nav { 0.0 } else { nav_w };
-        let right_w = if hide_search {
-            fold_w
-        } else {
-            search_w + fold_w
-        };
+        let right_w = (if hide_stats { 0.0 } else { stats_w })
+            + if hide_search {
+                fold_w
+            } else {
+                search_w + fold_w
+            };
         let right_start = ui.available_width() - 12.0 - right_w;
         let brand_w = text_w(ui, "KARZSLAND  卡兹大陆", &style::brand());
         // 顺序制（决策 #56⑥）：一旦进入降级（藏搜索/导航）品牌必先隐——T6 < T3 < T2。
@@ -285,8 +318,10 @@ impl TopBar {
                         media,
                         hotkey_hint,
                         colors,
+                        hide_stats,
                         hide_search,
                         hide_nav,
+                        stats,
                     );
                     row_center_y = resp.response.rect.center().y;
                     out.page = resp.inner;
@@ -329,7 +364,9 @@ impl TopBar {
         out
     }
 
-    /// 展开行：6 导航（X1，无框文字钮）｜弹性空间｜搜索框｜收起（painter ∧，X3）。
+    /// 展开行：6 导航（X1，无框文字钮）｜弹性空间｜四统计（T84 勾选）｜搜索框｜收起（painter ∧，X3）。
+    /// 统计区落位照旧版现行（scheme D `tstats + tsearch`：统计贴搜索框左侧）——
+    /// 设置页草图副题「统计显示在顶栏收起前的计数区」同口径。
     #[allow(clippy::too_many_arguments)]
     fn expanded_row(
         &mut self,
@@ -340,8 +377,10 @@ impl TopBar {
         media: &mut CardMedia,
         hotkey_hint: &str,
         colors: &BarColors,
+        hide_stats: bool,
         hide_search: bool,
         hide_nav: bool,
+        stats: &TopBarStats,
     ) -> egui::InnerResponse<Option<crate::pages::Page>> {
         let mut clicked = None;
         let resp = ui.horizontal(|ui| {
@@ -379,13 +418,21 @@ impl TopBar {
                     ui.add_space(12.0);
                 }
             } // !hide_nav（T2 整级隐藏——当前页名在收起态仍可达，全局搜索兜底）
-              // 弹性空间：把「搜索框｜收起」推到贴右（坑 #15 规避）；T3 藏搜索时只剩收起钮。
-            let right_w = if hide_search {
+              // 弹性空间：把「统计｜搜索框｜收起」推到贴右（坑 #15 规避）；降级后只剩剩余件。
+            let right_w = (if hide_stats {
+                0.0
+            } else {
+                stats_row_w(ui, stats)
+            }) + if hide_search {
                 64.0
             } else {
                 SEARCH_W + 8.0 + 64.0
             };
             ui.add_space((ui.available_width() - right_w).max(8.0));
+            if !hide_stats {
+                stats_row(ui, stats, colors);
+                ui.add_space(16.0);
+            }
             if !hide_search {
                 if let Some(pick) = self.search_shell(ui, data, decks, media, hotkey_hint, colors) {
                     self.pending_pick = Some(pick);
@@ -396,6 +443,7 @@ impl TopBar {
             ui.add_space(8.0);
             if Self::tri_button(ui, "收起", true, colors) {
                 self.expanded = false;
+                self.collapsed_toggled = Some(true);
             }
         });
         egui::InnerResponse {
@@ -414,6 +462,11 @@ impl TopBar {
         let tri_w = 9.0;
         let size = egui::vec2(gal_muted.size().x + tri_w, gal_muted.size().y.max(16.0));
         let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+        // 无障碍名 = 面文（T84：kittest 按名点收起/展开顶栏；读屏同源）。
+        let label = text.to_owned();
+        resp.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, label.clone())
+        });
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
@@ -501,7 +554,87 @@ impl TopBar {
             ui.add_space(8.0);
             if Self::tri_button(ui, "展开顶栏", false, colors) {
                 self.expanded = true;
+                self.collapsed_toggled = Some(false);
             }
         })
+    }
+}
+
+/// 统计区总宽（量宽与 [`stats_row`] 同一副尺——布局预算用；隐藏项不计）。
+fn stats_row_w(ui: &egui::Ui, stats: &TopBarStats) -> f32 {
+    let label_font = style::label();
+    let num_font = style::label_strong();
+    let shown = STAT_LABELS
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| stats.shown[*i])
+        .collect::<Vec<_>>();
+    let pairs: f32 = shown
+        .iter()
+        .map(|(i, label)| {
+            text_w(
+                ui,
+                &crate::widgets::text::fmt_thousands(stats.value(*i)),
+                &num_font,
+            ) + 4.0
+                + text_w(ui, label, &label_font)
+        })
+        .sum();
+    pairs + 16.0 * shown.len().saturating_sub(1) as f32
+}
+
+/// 四统计行（T84）：数（粗）+ 标签（淡）成对；旧版 live.js `.kz-tstat` 的行内版
+/// （b=13px 数字 + 灰标签）。allocate_exact_size 占位（painter 文本不进布局流）；
+/// 整区注册一个 Label 无障碍节点（坑 #36：painter 画的文本不进树，读屏与
+/// kittest 靠它）。
+fn stats_row(ui: &mut egui::Ui, stats: &TopBarStats, colors: &BarColors) {
+    let label_font = style::label();
+    let num_font = style::label_strong();
+    let w = stats_row_w(ui, stats);
+    let mut a11y = Vec::new();
+    let shown = STAT_LABELS
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| stats.shown[*i])
+        .collect::<Vec<_>>();
+    for (i, label) in &shown {
+        a11y.push(format!(
+            "{label} {}",
+            crate::widgets::text::fmt_thousands(stats.value(*i))
+        ));
+    }
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 16.0), egui::Sense::hover());
+    let joined = a11y.join("，");
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::accesskit::Role::Label,
+            true,
+            format!("顶栏统计 {joined}"),
+        )
+    });
+    let p = ui.painter().clone();
+    let cy = rect.center().y;
+    let mut x = rect.left();
+    for (n, (i, label)) in shown.iter().enumerate() {
+        if n > 0 {
+            x += 16.0;
+        }
+        let num = crate::widgets::text::fmt_thousands(stats.value(*i));
+        p.text(
+            Pos2::new(x, cy),
+            egui::Align2::LEFT_CENTER,
+            &num,
+            num_font.clone(),
+            colors.text,
+        );
+        x += text_w(ui, &num, &num_font) + 4.0;
+        p.text(
+            Pos2::new(x, cy),
+            egui::Align2::LEFT_CENTER,
+            *label,
+            label_font.clone(),
+            colors.text_dim,
+        );
+        x += text_w(ui, label, &label_font);
     }
 }

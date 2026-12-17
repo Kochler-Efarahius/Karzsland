@@ -156,6 +156,9 @@ fn restore_via_ui_returns_data_to_backup_point() {
     let images = temp.join("images");
     std::fs::create_dir_all(&images).unwrap();
     let mut store = kz_store::Store::open(&db).expect("打开临时用户库");
+    // T84：预置今日每日备份——启动后台线程判重即退，避免每日事件竞写
+    // recents["backup"] 干扰恢复事件断言。
+    kz_store::create_backup(&db, &images, &backups, kz_store::BackupKind::Daily).unwrap();
     let survivor = deck("deck-a", "要回来的套", "2026-12-12T00:00:00Z");
     store.deck_insert(&survivor).unwrap();
     let item =
@@ -198,6 +201,11 @@ fn restore_via_ui_returns_data_to_backup_point() {
         .filter(|b| b.kind == kz_store::BackupKind::Manual)
         .count();
     assert_eq!(manuals, 2, "恢复前应自动生成安全副本");
+    // 最近动态备份事件（T84）：恢复完成记一条（kind 恢复，对象 = 恢复到的份）。
+    let entry = with_app(&h, |a| a.state.recents.get("backup").cloned())
+        .expect("恢复完成应写 recents 备份事件");
+    assert_eq!(entry.kind, "恢复");
+    assert_eq!(entry.object.as_deref(), Some(item.name.as_str()));
     drop(h);
     std::fs::remove_dir_all(&temp).ok();
 }

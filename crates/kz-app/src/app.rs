@@ -294,6 +294,17 @@ pub struct App {
     /// 精确输入开关（T82c / 产品 90：PRECISE_INPUT 缓存，每帧喂
     /// `num_field::set_precise_input` 写 ctx data——NumField 簇读同一 Context）。
     pub precise_input: bool,
+    /// 顶栏四统计勾选缓存（T84 / TOPBAR_STATS，顺序 = kz-core `TOPBAR_STAT_KEYS`）：
+    /// 启动读一次；设置页勾选即时同步（settings_after_show）、恢复后随库重读。
+    pub topbar_stats_shown: [bool; 4],
+    /// 启动窗口尺寸（T84 / WINDOW_SIZE 键 `[宽, 高]` 逻辑像素；None = 程序默认）：
+    /// sw 宿主建窗后应用，仍过 #55④ 钳制。
+    pub start_window_size: Option<[u32; 2]>,
+    /// 每日备份完成回传（T84 recents 备份事件）：后台线程建份成功 → 备份名经信道
+    /// 回传，主线程每帧取走写 state.recents（App 状态不跨线程——线程安全路径）。
+    daily_backup_rx: Option<std::sync::mpsc::Receiver<String>>,
+    /// 退出窗口尺寸已落键闸（T84：CloseRequested 与 exiting 兜底双路径只写一次）。
+    window_size_saved: bool,
     /// 系统剪贴板（T47 粘贴导入读侧；写侧走 egui `copy_text` 平台出口）。
     clipboard: egui_winit::clipboard::Clipboard,
     /// DIY zip 导入后台回传（T79）：线程搬走 Store（Connection 单写者随迁），
@@ -363,7 +374,14 @@ pub fn build_app_ctx(
     // 目录回落 `root.join(rel)` 对绝对路径整体替换，官方容器 / 目录链路不受影响。
     let diy = load_diy_index(store.as_ref());
     let media = CardMedia::new(ctx.clone(), source, thumbs_zip);
-    let cards = pages::cards::CardsPage::new(&data);
+    let mut cards = pages::cards::CardsPage::new(&data);
+    // 卡牌列表默认形式（T84 / CARDS_LIST_FORM / 产品 13「设置可选默认形式」）：
+    // 键只定初始值，会话内侧栏手动切换仍内存态、不回写键。
+    if let Some(s) = store.as_ref() {
+        if let Ok(Some(raw)) = s.setting_get(kz_core::settings::keys::CARDS_LIST_FORM) {
+            cards.set_default_list_form(kz_core::settings::cards_list_form_or(Some(&raw)));
+        }
+    }
     // 启动落点（决策 #56）：上次退出页；首次运行 / 键失效 → Home（新默认落点页）。
     let landing = state
         .last_page
@@ -428,8 +446,10 @@ pub fn build_app_ctx(
     // 每日自动备份（T83 / 产品 93）：每天第一次启动建一份（含图片包）。后台线程
     // 不挡首帧（决策 #67 响应红线；P3 冷启动优化不回退）——create_backup 自带
     // 独立连接，不搬 Store（单写者不受影响，WAL 多连接读一致）；失败只留日志
-    // （备份是保险不是门槛，T26 安全副本同口径）。
-    if let Some(s) = store.as_ref() {
+    // （备份是保险不是门槛，T26 安全副本同口径）。T84：建份成功经信道回传备份名，
+    // 主线程写 state.recents 备份事件（App 状态不跨线程）。
+    let daily_backup_rx = store.as_ref().map(|s| {
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
         let db = s.db_path().to_path_buf();
         let images = s.images_root().to_path_buf();
         let backups = crate::pages::settings::backups_dir_of(&db);
@@ -438,13 +458,45 @@ pub fn build_app_ctx(
             if !kz_store::daily_backup_needed(&backups, &today) {
                 return;
             }
-            if let Err(e) =
-                kz_store::create_backup(&db, &images, &backups, kz_store::BackupKind::Daily)
-            {
-                tracing::warn!(error = %e, "每日自动备份失败（不影响本次使用）");
+            match kz_store::create_backup(&db, &images, &backups, kz_store::BackupKind::Daily) {
+                Ok(item) => {
+                    let _ = tx.send(item.name);
+                }
+                Err(e) => tracing::warn!(error = %e, "每日自动备份失败（不影响本次使用）"),
             }
         });
+        rx
+    });
+    // 顶栏四统计勾选（T84 / TOPBAR_STATS）：容错读（缺行 / 坏行回落 ["cards","diy"]），
+    // 顺序口径 = kz-core TOPBAR_STAT_KEYS（cards / diy / decks / boards）。
+    let topbar_stats_raw = store
+        .as_ref()
+        .and_then(|s| s.setting_get(kz_core::settings::keys::TOPBAR_STATS).ok())
+        .flatten();
+    let topbar_stats_sel = kz_core::settings::topbar_stats_or(topbar_stats_raw.as_deref());
+    let mut topbar_stats_shown = [false; 4];
+    for (i, k) in kz_core::settings::TOPBAR_STAT_KEYS.iter().enumerate() {
+        topbar_stats_shown[i] = topbar_stats_sel.contains(k);
     }
+    // 顶栏默认收起（T84 / TOPBAR_COLLAPSED）：只定启动初始态（会话内切换即时落库，
+    // 不回写本键口径照旧版 live.js「切换即 save」——切的是现状键，本键读侧同源）。
+    let topbar_collapsed = store
+        .as_ref()
+        .and_then(|s| {
+            s.setting_get(kz_core::settings::keys::TOPBAR_COLLAPSED)
+                .ok()
+        })
+        .flatten()
+        .is_some_and(|v| kz_core::settings::bool_or(Some(v.as_str()), false));
+    let mut top_bar = widgets::top_bar::TopBar::new();
+    top_bar.expanded = !topbar_collapsed;
+    // 启动窗口尺寸（T84 / WINDOW_SIZE）：null / 缺行 / 坏形状 → None（程序默认）。
+    let start_window_size = store
+        .as_ref()
+        .and_then(|s| s.setting_get(kz_core::settings::keys::WINDOW_SIZE).ok())
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<Option<[u32; 2]>>(&raw).ok())
+        .flatten();
     App {
         data,
         // DIY 数据源（T18 视图 + T80 真数据）：卡牌库混合 / DIY 模式的 DIY 列表。
@@ -460,7 +512,7 @@ pub fn build_app_ctx(
         official_version,
         media,
         card_images,
-        top_bar: widgets::top_bar::TopBar::new(),
+        top_bar,
         toast: widgets::toast::ToastHost::new(),
         hotkeys,
         first_frame: true,
@@ -497,6 +549,10 @@ pub fn build_app_ctx(
         pending_confirm: PendingConfirm::DeleteDeck,
         reduce_motion,
         precise_input,
+        topbar_stats_shown,
+        start_window_size,
+        daily_backup_rx,
+        window_size_saved: false,
         // SAFETY: 不传显示句柄（Windows 的 arboard 不需要；sw 探针同款，坑 #0 口径）。
         clipboard: unsafe { egui_winit::clipboard::Clipboard::new(None) },
         diy_import_rx: None,
@@ -586,6 +642,21 @@ impl App {
         // 精确输入开关每帧喂入（T82c）：`widgets::num_field` 簇从 ctx data 读，
         // 关时隐藏数值输入框与 ± 步进（只留滑杆本体）。
         widgets::num_field::set_precise_input(&ctx, self.precise_input);
+
+        // 每日备份完成回传（T84 / recents 备份事件）：与手动备份 / 恢复同键
+        // "backup"（最新事件覆盖旧值），首页动态列机制用（footer 动态列仍按
+        // 决策 #56 五页渲染，键不入列）。
+        if let Some(rx) = self.daily_backup_rx.as_ref() {
+            while let Ok(name) = rx.try_recv() {
+                self.state.recents.insert(
+                    "backup".to_owned(),
+                    state::RecentEntry {
+                        object: Some(name),
+                        kind: "备份".to_owned(),
+                    },
+                );
+            }
+        }
 
         #[cfg(debug_assertions)]
         widgets::anim_lab::show(ui);
@@ -1171,6 +1242,19 @@ impl App {
         } else {
             widgets::top_bar::BarColors::NORMAL
         };
+        // 四统计（T84）：官方卡 / DIY 索引缓存 / 卡组缓存逐帧取现值（随数据变化），
+        // 白板数走库轻量 COUNT（boards 表行数量级小，免缓存失效钩子链）。
+        let stats = widgets::top_bar::TopBarStats {
+            cards: self.data.cards.len(),
+            diy: self.diy.len(),
+            decks: self.decks.len(),
+            boards: self
+                .store
+                .as_ref()
+                .and_then(|s| s.board_count().ok())
+                .unwrap_or(0),
+            shown: self.topbar_stats_shown,
+        };
         let out = self.top_bar.show(
             ui,
             &self.route,
@@ -1181,7 +1265,21 @@ impl App {
             &mut self.media,
             &hint,
             &bar_colors,
+            &stats,
         );
+        // 收起/展开切换即时落键（T84 / TOPBAR_COLLAPSED，旧版「切换即 save」口径）。
+        if let Some(collapsed) = self.top_bar.collapsed_toggled.take() {
+            if let Some(store) = self.store.as_mut() {
+                let json = if collapsed { "true" } else { "false" };
+                if let Err(e) = store.setting_set(kz_core::settings::keys::TOPBAR_COLLAPSED, json) {
+                    self.toast.show(
+                        ctx,
+                        widgets::toast::Kind::Error,
+                        format!("设置「顶栏收起状态」保存失败：{e}"),
+                    );
+                }
+            }
+        }
         if let Some(page) = out.page {
             self.route.switch_to(page, ctx.time());
         }
@@ -2527,6 +2625,7 @@ impl App {
     // ===== T50 回收站 =====
 
     /// 条目重装（动作落库后浮层保持打开；无库 = 清空浮层列表）。
+    /// 设置页「回收站」信息行同拍重读（T84：恢复 / 彻底删除后条数随数据变化）。
     fn trash_reload(&mut self) {
         let entries = self
             .store
@@ -2537,6 +2636,7 @@ impl App {
             .flatten()
             .unwrap_or_default();
         self.deck_trash.reload(entries);
+        self.settings_page.refresh_data_info(self.store.as_ref());
     }
 
     /// 恢复单条（T50；T61 起卡组/白板同出口）：写回原表 + 删 trash 行 + 刷新
@@ -2818,6 +2918,13 @@ impl App {
                         // 即时生效（T92 / 产品 103）：分发表整体重建，下一帧按新表
                         // 命中——旧键不再触发、新键触发。
                         self.hotkeys = widgets::hotkeys::table_from_json(&value_json);
+                    } else if key == kz_core::settings::keys::TOPBAR_STATS {
+                        // 即时生效（T84 / 产品 90）：勾选缓存同步，下一帧顶栏统计区
+                        // 按新勾选渲染（读侧 topbar_stats_or 同源容错）。
+                        let sel = kz_core::settings::topbar_stats_or(Some(value_json.as_str()));
+                        for (i, k) in kz_core::settings::TOPBAR_STAT_KEYS.iter().enumerate() {
+                            self.topbar_stats_shown[i] = sel.contains(k);
+                        }
                     }
                 }
                 None => {
@@ -2924,6 +3031,14 @@ impl App {
                         }
                     ),
                 );
+                // 最近动态备份事件（T84）：手动备份成功记一条（对象 = 备份名）。
+                self.state.recents.insert(
+                    "backup".to_owned(),
+                    state::RecentEntry {
+                        object: Some(item.name),
+                        kind: "备份".to_owned(),
+                    },
+                );
             }
             Err(e) => self
                 .toast
@@ -3003,6 +3118,14 @@ impl App {
                             msg.push_str(&format!("，图片写回 {} 个", r.images_restored));
                         }
                         self.toast.show(ctx, widgets::toast::Kind::Success, msg);
+                        // 最近动态备份事件（T84）：恢复完成记一条（对象 = 恢复到的份）。
+                        self.state.recents.insert(
+                            "backup".to_owned(),
+                            state::RecentEntry {
+                                object: Some(name.to_owned()),
+                                kind: "恢复".to_owned(),
+                            },
+                        );
                         if let Some(err) = r.image_error {
                             // 库已换成功，图片失败显式报告（旧库 maintenance.py:115 口径）。
                             self.toast.show(
@@ -3045,6 +3168,35 @@ impl App {
                 .map(|s| crate::pages::settings::backups_dir_of(s.db_path()))
                 .as_deref(),
         );
+        // 换库 = 换设置（T84）：顶栏统计勾选 / 收起态 / 列表默认形式随新库重读
+        // （同页值 reload 的 App 侧缓存面；缺行回落默认的读侧口径与启动装配同源）。
+        let stats_raw = self
+            .store
+            .as_ref()
+            .and_then(|s| s.setting_get(kz_core::settings::keys::TOPBAR_STATS).ok())
+            .flatten();
+        let stats_sel = kz_core::settings::topbar_stats_or(stats_raw.as_deref());
+        for (i, k) in kz_core::settings::TOPBAR_STAT_KEYS.iter().enumerate() {
+            self.topbar_stats_shown[i] = stats_sel.contains(k);
+        }
+        self.top_bar.expanded = !self
+            .store
+            .as_ref()
+            .and_then(|s| {
+                s.setting_get(kz_core::settings::keys::TOPBAR_COLLAPSED)
+                    .ok()
+            })
+            .flatten()
+            .is_some_and(|v| kz_core::settings::bool_or(Some(v.as_str()), false));
+        if let Some(raw) = self
+            .store
+            .as_ref()
+            .and_then(|s| s.setting_get(kz_core::settings::keys::CARDS_LIST_FORM).ok())
+            .flatten()
+        {
+            self.cards
+                .set_default_list_form(kz_core::settings::cards_list_form_or(Some(&raw)));
+        }
         // 白板工作副本已随离页 flush + 重置（T55 口径）；恢复后回落首页（拍板）。
         self.route.switch_to(pages::Page::Home, ctx.time());
     }
@@ -3421,6 +3573,26 @@ impl App {
         let path = state::AppState::state_path();
         if let Err(e) = self.state.save(&path) {
             eprintln!("[kz] state.json 落盘失败（不影响退出）: {e}");
+        }
+    }
+
+    /// 退出保存窗口尺寸（T84 / WINDOW_SIZE 键）：sw 后端正常退出路径调用，传
+    /// **逻辑像素**（DPI 变化不破记忆）；最大化时不写（还原态尺寸仍走上次记忆，
+    /// 不把满屏尺寸固化为普通窗）。写失败只打日志，绝不阻断退出（state.json 同口径）。
+    pub fn save_window_size_on_exit(&mut self, logical_w: f32, logical_h: f32) {
+        if self.window_size_saved {
+            return; // CloseRequested 与 exiting 兜底双路径，只落一次
+        }
+        self.window_size_saved = true;
+        let Some(store) = self.store.as_mut() else {
+            return;
+        };
+        let w = (logical_w.round() as u32).max(1);
+        let h = (logical_h.round() as u32).max(1);
+        if let Err(e) =
+            store.setting_set(kz_core::settings::keys::WINDOW_SIZE, &format!("[{w}, {h}]"))
+        {
+            eprintln!("[kz] 窗口尺寸保存失败（不影响退出）: {e}");
         }
     }
 }

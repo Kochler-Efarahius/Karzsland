@@ -167,6 +167,9 @@ fn ensure_default_board_on_empty_store() {
     assert_ne!(third.id, b.id);
     assert_eq!(store.board_list().unwrap().len(), 1);
 
+    // board_count（T84 顶栏「白板数」）：与 list 同口径——软删不计、活动行计数。
+    assert_eq!(store.board_count().unwrap(), 1);
+
     std::fs::remove_dir_all(&dir).ok();
 }
 

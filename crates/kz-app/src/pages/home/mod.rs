@@ -15,7 +15,12 @@ use crate::widgets::pixel;
 use egui::{Color32, Context, FontId, Painter, Pos2, Rect, Sense, Stroke, TextureHandle, Ui, Vec2};
 use kz_media::CardMedia;
 
-use crate::{pages::Page, state::RecentEntry, style, widgets::invert_mask};
+use crate::{
+    pages::Page,
+    state::RecentEntry,
+    style,
+    widgets::{anim, invert_mask},
+};
 
 mod carousel;
 mod footer;
@@ -284,6 +289,12 @@ impl HomePage {
 
     /// 启动吸附动画（from = 当前插值位置——动画中重定向自然反向）。
     fn start_snap(&mut self, ctx: &Context, to: f32, ease: style::Easing) {
+        // 减少动效（产品 106）：吸附位移直接到位，不起动画。
+        if anim::reduce_motion(ctx) {
+            self.snap = None;
+            self.scroll = to;
+            return;
+        }
         self.snap = Some(Snap {
             start: ctx.time(),
             from: self.scroll,

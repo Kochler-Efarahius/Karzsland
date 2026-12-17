@@ -372,6 +372,23 @@ impl CardsPage {
         self.view = view;
     }
 
+    /// 列表默认形式（T84 / CARDS_LIST_FORM / 产品 13「设置可选默认形式」）：
+    /// App 构造时按设置键定一次初始值；侧栏手动切换仍内存态、不回写键。
+    pub fn set_default_list_form(&mut self, form: kz_core::settings::CardsListForm) {
+        self.list_form = match form {
+            kz_core::settings::CardsListForm::Spread => ListForm::Spacious,
+            kz_core::settings::CardsListForm::Compact => ListForm::Compact,
+        };
+    }
+
+    /// 当前列表形式（测试断言用；映射回 kz-core 枚举口径）。
+    pub fn list_form(&self) -> kz_core::settings::CardsListForm {
+        match self.list_form {
+            ListForm::Spacious => kz_core::settings::CardsListForm::Spread,
+            ListForm::Compact => kz_core::settings::CardsListForm::Compact,
+        }
+    }
+
     /// 当前选中卡 id（T22-① 动态列机制先行：App 层轮询写 state.recents——
     /// CardsPage 不反向依赖 App 状态，只暴露只读访问器）。
     pub fn selected_id(&self) -> Option<&str> {

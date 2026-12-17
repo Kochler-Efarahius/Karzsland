@@ -72,14 +72,16 @@ impl HomePage {
         // ── 中图（z 上层，后画）──
         // #60 换中动效 = **推移**：180ms 内新图自点击侧滑入、旧图向对侧推出
         // （#59 的 alpha 淡入过弱被否）。动画中画双帧，结束恒单帧。
+        // 减少动效（产品 106）：推移进度直取终值——换中即时落位，无位移。
         let switch_t = match self.center_switched_at {
-            Some(t0) => {
+            Some(t0) if !anim::reduce_motion(ctx) => {
                 let v = (((ctx.time() - t0) as f32) / style::MOTION_SMALL.open_dur).clamp(0.0, 1.0);
                 if v < 1.0 {
                     ctx.request_repaint();
                 }
                 Some((style::MOTION_SMALL.open_ease)(v))
             }
+            Some(_) => Some(1.0),
             None => None,
         };
         let mut center_rect = Rect::from_center_size(

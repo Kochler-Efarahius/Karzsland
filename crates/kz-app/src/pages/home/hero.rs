@@ -67,15 +67,16 @@ impl HomePage {
 
         // M-19 入场（None = 终态；快照确定性不随时钟漂移）。中文不入场——
         // #60：同高度白字**常驻**（白底隐形 / 黑英文字形上显形 / 墨迹上显影）。
+        // 减少动效（产品 106）：t1 与位移/淡入同源，直取终值（T82c 顶栏同口径）。
         let t1 = match self.entered_at {
-            Some(t0) => {
+            Some(t0) if !anim::reduce_motion(ctx) => {
                 let p1 = (((now - t0) as f32) / ENTRANCE_DUR).clamp(0.0, 1.0);
                 if p1 < 1.0 {
                     ctx.request_repaint();
                 }
                 (style::MOTION_SMALL.open_ease)(p1)
             }
-            None => 1.0,
+            _ => 1.0,
         };
 
         // #62/#63：标题垂直位 = 上黄金位（0.618 从底部量），需求方拍板固定此位。

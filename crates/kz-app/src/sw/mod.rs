@@ -86,8 +86,6 @@ impl SwApp {
             .with_title("Karzsland 卡兹大陆")
             .with_visible(false);
         let window = std::rc::Rc::new(el.create_window(attrs).expect("建窗"));
-        // #55④ 初始窗高钳制：建窗后、显示前改尺寸无闪烁（app.rs 首帧旧 InnerSize 块已迁来）。
-        clamp_initial_height(&window);
 
         let egui_ctx = egui::Context::default();
         // egui 重绘请求 → 事件循环（动画 / request_repaint_after / 页面纹理加载全走
@@ -115,6 +113,14 @@ impl SwApp {
         };
         let mut app = crate::app::build_app_ctx(&egui_ctx, data, true, None, st, store);
         app.startup_recovery = recovery;
+        // T84 窗口尺寸记忆：启动应用保存的尺寸（逻辑像素；缺键 = 程序默认不动），
+        // 仍过 #55④ 钳制（外框 ≤ 工作区）。建窗后、显示前改尺寸无闪烁。
+        if let Some([w, h]) = app.start_window_size {
+            println!("[kz] 应用保存的窗口尺寸 {w}×{h}（逻辑像素）");
+            let _ =
+                window.request_inner_size(winit::dpi::LogicalSize::new(f64::from(w), f64::from(h)));
+        }
+        clamp_initial_height(&window);
 
         let egui_state = EguiWinitState::new(
             egui_ctx.clone(),
@@ -163,8 +169,21 @@ impl SwApp {
             );
             let _ = std::io::stdout().flush();
         }
+        self.save_window_size();
         self.app.save_on_exit();
         el.exit();
+    }
+
+    /// 退出保存窗口尺寸（T84 / WINDOW_SIZE 键）：仅正常退出路径（CloseRequested /
+    /// exiting 兜底都过这里）；逻辑像素 + 最大化不写，口径见 App::save_window_size_on_exit。
+    fn save_window_size(&mut self) {
+        if self.window.is_maximized() {
+            return;
+        }
+        let scale = self.window.scale_factor();
+        let logical = self.window.inner_size().to_logical(scale);
+        self.app
+            .save_window_size_on_exit(logical.width, logical.height);
     }
 }
 
@@ -236,10 +255,11 @@ impl ApplicationHandler<SwEvent> for SwHost<'_> {
 
     fn exiting(&mut self, _el: &ActiveEventLoop) {
         // 退出兜底：CloseRequested / ViewportCommand::Close 已过 exit() 幂等闸，
-        // 这里只防事件循环被外部打断时漏存 state.json。
+        // 这里只防事件循环被外部打断时漏存 state.json（窗口尺寸键 T84 同护）。
         if let Some(a) = self.app.as_mut() {
             if !a.exited {
                 a.exited = true;
+                a.save_window_size();
                 a.app.save_on_exit();
             }
         }

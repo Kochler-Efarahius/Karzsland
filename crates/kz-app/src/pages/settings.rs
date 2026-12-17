@@ -197,6 +197,13 @@ impl SettingsPage {
         self.backups = backups_dir.map(kz_store::list_backups).unwrap_or_default();
     }
 
+    /// 数据信息行真值重读（T84：回收站条数随恢复 / 彻底删除即时刷新，产品 §3.10
+    /// 「随数据变化」口径）——不动其他控件缓存（键值 reload 是换库级事件）。
+    pub fn refresh_data_info(&mut self, store: Option<&kz_store::Store>) {
+        self.db_size = store.and_then(|s| std::fs::metadata(s.db_path()).ok().map(|m| m.len()));
+        self.trash_count = store.and_then(|s| s.trash_list().ok().map(|l| l.len()));
+    }
+
     /// 备份列表只读视图（app.rs 满 7 判定 / 恢复确认文案取行用）。
     pub fn backups(&self) -> &[kz_store::BackupItem] {
         &self.backups

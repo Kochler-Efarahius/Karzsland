@@ -207,6 +207,19 @@ impl Store {
             .map_err(Error::from)
     }
 
+    /// 活动白板数（T84 顶栏四统计「白板数」）：轻量 COUNT，逐帧读安全（boards
+    /// 表行数量级小）；顶栏统计要求随数据变化，不引缓存失效钩子链。
+    pub fn board_count(&self) -> Result<usize> {
+        self.conn()
+            .query_row(
+                "SELECT COUNT(*) FROM boards WHERE deleted_at IS NULL",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|n| n as usize)
+            .map_err(Error::from)
+    }
+
     /// 下一个默认标题「测评白板 N」（活动标题里最大号 +1，规则在 kz-core 纯函数）。
     pub fn board_next_default_title(&self) -> Result<String> {
         let mut stmt = self
