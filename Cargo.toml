@@ -14,6 +14,10 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.100"
 
+[workspace.dependencies]
+# 卡图、导出和快照共用。测试也禁用默认格式，避免 Cargo 特性合并掩盖发布版缺失的解码器。
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+
 [workspace.lints.clippy]
 all = "warn"
 
@@ -22,3 +26,8 @@ lto = "fat"
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# P2：体积优先的独立产物。默认 Release 保留速度优化，避免卡牌库滚动掉帧。
+[profile.compact]
+inherits = "release"
+opt-level = "s"

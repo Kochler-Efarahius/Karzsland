@@ -963,7 +963,7 @@ impl App {
     }
 
     /// 单张图片导入：读字节 → 大小 / 格式校验（旧版 upload_asset 口径：6MB 上限、
-    /// png/jpg/webp；gif 解码器不在构建里，`image_ext` 一并拒绝）→ sha256（kz-core
+    /// png/jpg/webp；白板按 `image_ext` 白名单校验）→ sha256（kz-core
     /// 手写实现）→ store 落盘 + board_assets 登记（板内按内容去重）→ 图片对象入板
     /// （落板宽 ≤320 保比例、视口中心 −120/−120，旧版 addImageUrl / importFiles 同
     /// 口径）→ 页面扩展名缓存增量。

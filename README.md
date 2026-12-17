@@ -37,6 +37,10 @@ KARDS 卡牌的本地全中文工作台与数据库：卡牌检索、卡组构�
 - 启动器每次先关闭正在运行的实例，再做**增量编译**（没改代码秒过；改过代码自动跟上，大改约一两分钟；首次或 `target/` 清理后全量约几分钟），然后启动——**双击永远是最新版**，无需手动重建。
 - 快捷方式丢了可重建：`powershell -NoProfile -ExecutionPolicy Bypass -File 脚本_scripts\工作流_workflow\创建桌面快捷方式_create-shortcut.ps1`。
 
+## 构建体积选择
+
+日常启动沿用默认 Release，优先保证交互速度。需要较小的 EXE 时，执行 `cargo build --frozen --profile compact -p kz-app`，产物为 `target/compact/karzsland.exe`。两种构建都需要本地数据和素材，紧凑版的卡牌库滚动帧率较低，详见 [P2 实测](docs/07-验收/M2-首页与外壳收口_home/P2-构建瘦身.md)。
+
 ## 上传到 GitHub
 
 双击**桌面快捷方式「卡兹大陆-上传」**（上传器 `上传卡兹大陆.bat` 在本地根目录，不入库——决策 #51）：先列出待提交变更，输入提交信息（直接回车用默认「chore: 手动存档 日期」），自动 `git add -A` + commit + **push 到 GitHub**（[Kochler-Efarahius/Karzsland](https://github.com/Kochler-Efarahius/Karzsland)，决策 #107）。工作区干净时也会补推本地未推的提交；推送失败（断网 / SSH 认证）不影响本地提交，修复后再双击即补推。

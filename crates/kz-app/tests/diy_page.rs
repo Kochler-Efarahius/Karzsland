@@ -18,6 +18,26 @@ use kz_app::state::AppState;
 
 type HeldApp = Arc<Mutex<Option<App>>>;
 
+/// 发布时关闭 image 默认格式后，四种插画都要能通过真实导入链路。
+#[test]
+fn diy_import_decodes_supported_formats() {
+    use image::ImageFormat::{Gif, Jpeg, Png, WebP};
+
+    let mut page = kz_app::pages::diy::DiyPage::default();
+    for format in [Png, Jpeg, WebP, Gif] {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(3, 2)
+            .write_to(&mut bytes, format)
+            .unwrap();
+        let bytes = bytes.into_inner();
+        if format == Gif {
+            assert_eq!(kz_media::image_ext(&bytes), None, "白板不收 GIF");
+        }
+        page.set_art(bytes, format!("{format:?}"), 0.0).unwrap();
+        assert_eq!(page.st.art.as_ref().unwrap().dimensions(), (3, 2));
+    }
+}
+
 /// 快照落点锚死 crate 内 tests/snapshots（与快照 harness.rs `opts()` 同口径）。
 fn opts() -> SnapshotOptions {
     SnapshotOptions::new()
@@ -131,6 +151,8 @@ fn wait_settled(h: &mut Harness<'static, HeldApp>) {
 #[test]
 fn diy_skeleton() {
     let mut h = diy_harness();
+    // 骨架金样使用国家图标占位框，固定资源状态，避免与后台解码竞速（坑 #51）。
+    with_app_mut(&h, |a| a.icon_dir = PathBuf::from(".kittest-no-media"));
     wait_render(&mut h);
     h.run();
     h.snapshot_options("diy_skeleton", &opts());

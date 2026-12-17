@@ -596,6 +596,8 @@ fn overlays_close_from_current_progress() {
 #[test]
 fn deck_new_pick_then_create_at_125() {
     let mut h = store_harness("deck-new-125", &deck_sample());
+    // 这张金样检查选择态和描边，国家图标是占位框（坑 #51），不依赖解码时机。
+    with_app_mut(&h, |a| a.icon_dir = PathBuf::from(".kittest-no-media"));
     h.set_pixels_per_point(1.25);
     with_app_mut(&h, |a| a.decks_page.requested_new = true);
     h.run();

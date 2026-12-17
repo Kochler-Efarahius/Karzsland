@@ -573,8 +573,7 @@ pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// 图片字节 → 存储扩展名（旧版 `_MIME_EXT` 口径：png→png、jpeg→jpg、webp→webp）。
-/// 构建只编入 jpeg/png/webp 解码器（决策 #25 体积小），旧版还收的 gif 在本程序
-/// 无解码器支撑 → 与 [`image_dimensions`] 一并拒绝。失败 = None。
+/// 白板只接收这三种格式。即使 DIY 开启了 GIF 解码，白板也不保存 GIF。
 pub fn image_ext(bytes: &[u8]) -> Option<&'static str> {
     match image::guess_format(bytes).ok()? {
         image::ImageFormat::Png => Some("png"),

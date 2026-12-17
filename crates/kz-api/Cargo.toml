@@ -29,4 +29,4 @@ thiserror = "2"
 # 契约测试：Router::oneshot（tower util）。
 tower = { version = "0.5", features = ["util"] }
 # 第三册图片断言（尺寸/解码）：image 已在依赖树（kz-media），仅测试构建直接引用。
-image = "0.25"
+image.workspace = true

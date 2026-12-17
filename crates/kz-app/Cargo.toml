@@ -41,13 +41,8 @@ kz-store = { path = "../kz-store" }
 # 5MB 大小轮转自写（tracing-appender 只有按时间轮转），见 logging.rs。
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
-# T77 DIY 编辑器（渲染链在页面侧装配 RenderJob/ArtLayer 位图）：image 0.25 本就在
-# 正式依赖图（kz-media 同版本，feature 统一后零新增 crate / 编译产物）；从 dev-only
-# 转正式 optional + diy-render 默认 feature——kz-media 公开面无 bytes→RgbaImage 入口
-# （CardSource::decode 为 pub(crate)），插画解码 / 位图持有须本层直用。留审项：
-# 白名单未含本文件，此为任务硬需求的最小改动（任务「禁新增依赖」口径 = 不引入
-# 新 crate，此变更不引入）。
-image = { version = "0.25", optional = true }
+# DIY 插画额外接受 GIF。Windows 剪贴板的 BMP 由 arboard 自行启用。
+image = { workspace = true, optional = true, features = ["gif"] }
 raw-window-handle = { version = "0.6", optional = true }
 # T47 出图 / 导出列表保存对话框（M5 T40 选型拍板「rfd +2KB 延到 T47」，2026-12-15
 # 需求方最终批复「是」；Windows 原生 IFileDialog，同步模态）。
@@ -74,4 +69,4 @@ kz-core = { path = "../kz-core" }
 egui_kittest = { version = "0.38", features = ["snapshot", "wgpu"] }
 # T34 拖拽可行性取证：把 kittest 渲染帧落成 PNG（本地证据，docs/07-验收/**/*.png 已
 # gitignore）。image 0.25 已在正式依赖图（kz-media），此处仅测试构建直接引用，不新增 crate。
-image = "0.25"
+image.workspace = true
