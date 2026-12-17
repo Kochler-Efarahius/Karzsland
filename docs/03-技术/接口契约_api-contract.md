@@ -1,5 +1,5 @@
 ---
-最后核对：2026-12-16（第一册 = T06；第二册 = T32；第三册 = T46；第 4 册 = T52；第 5 册 = T61；第 6 册 = T71）
+最后核对：2026-12-17（第一册 = T06；第二册 = T32；第三册 = T46；第 4 册 = T52；第 5 册 = T61；第 6 册 = T71；第 7 册 = T81；**第 8 册 = T85**——八册交叉核对见第 8 册尾）
 状态：✅ 唯一事实来源（接口演进先改本文档再改代码；契约测试 = crates/kz-api/tests/contract.rs）
 ---
 
@@ -160,7 +160,7 @@ $ curl -s :8799/swagger-ui/                        → 200（HTML）；/api/v1/o
 
 `{"settings":{键:值,…}}`。kz-core 键表的键都在，库里没写过的给缺省值；库里多出来的键（更新版本的程序写入）原样带出。
 
-键表：`export_default` / `confirm_delete_deck` / `confirm_delete_card` / `topbar_stats` / `quickbar` / `diy_cap` / `serve_enabled` / `font_path` / `window_size` / `shortcuts`（缺省值与含义见 kz-core `settings.rs`）。
+键表：T82 起按 kz-core `settings::ALL_KEYS` 全表（19 键）——`export_default` / `confirm_delete_deck` / `confirm_delete_card` / `confirm_delete_board` / `topbar_stats` / `topbar_collapsed` / `precise_input` / `reduce_motion` / `cards_list_form` / `quickbar` / `diy_cap` / `diy_main_cap` / `diy_ally_cap` / `diy_ally_gold` / `serve_enabled` / `font_path` / `window_size` / `shortcuts` / `import_result_popup`（缺省值与含义见 kz-core `settings.rs`；新键零改动即通——列表/单键读写遍历 `ALL_KEYS`，契约测试按键表全量断言）。
 
 ### GET /api/v1/settings/{key}（单个设置）
 
@@ -367,8 +367,9 @@ official——#91 分类是视图层概念）；`by_main_nation` = 主国中文�
 
 ### GET /api/v1/trash（回收站列表）
 
-→ `200` + `{"total":N,"items":[{"id","name","deleted_at"}…]}`（新→旧；kind=deck，
-白板/DIY 类型随 T61/T81 扩展）。
+→ `200` + `{"total":N,"items":[{"id","kind","name","deleted_at"}…]}`（新→旧；
+统一回收站，`kind` ∈ `deck`/`board`/`diy`——T50 卡组 / T61 白板 / T81 DIY 卡
+同一张 trash 表分流，恢复/彻底删除按 kind 回各自原表）。
 
 ### POST /api/v1/trash/{id}/restore（恢复）
 
@@ -639,3 +640,184 @@ zip 导出→导入还原 = 同一测试内闭环断言）。`karzsland serve` �
 ## curl 实证(2026-12-17,临时 KARZS_USER_DIR + 8791 端口)
 
 16 步全过:发号→建卡→列表/详情→PUT→版本→回滚→404→模板→zip 导出→base64 导入(占用改号七字段)→软删→回收站恢复→purge 清文件→模板删;结束杀进程 + 临时根整删,真档 `用户数据_user/` 零触碰(取证 16 步记录在 [T81 验收](../07-验收/M9-DIY编辑器_diy/T81-接口与首页.md))。
+
+---
+
+# 第 8 册 · 运维（T85，2026-12-17）
+
+## 通用约定（在第 7 册之上追加）
+
+| 项 | 约定 |
+|---|---|
+| 出处 | kz-store `backup` 模块（T83）的接口面——快照 `VACUUM INTO`、满 7 轮换、坏包先拒、恢复前安全副本、图片加性写回，与设置页**同一份出口**；启动安全副本 `safe-*` 不入册（列表不含、不可恢复） |
+| 备份目录 | `用户数据_user/backups/`（`KARZS_USER_DIR` 可改根）；没接用户库的装配下本册端点一律 `503 store_unavailable`（同第二册口径） |
+| 恢复换库 | restore 在锁内**先关本进程连接**再换文件（`-wal`/`-shm` 清理前置，Windows 句柄纪律），无论成败都重开库放回——kz-app T83「关库 → restore → 重开」同构；失败路径库文件未动 |
+| 错误码 | 沿用第二册错误体；本册新增口径：坏备份名 / 备份不存在或损坏 = `400 bad_request`（换库前的拒绝，库不受影响） |
+| 时间 | `modified` = ISO8601 UTC 秒级（同第二册时间口径） |
+
+## 端点（4 条）
+
+### GET /api/v1/backups（备份列表）
+
+→ `200`：
+
+```json
+{"total":2,"items":[{"name":"manual-20261217-093011.db","kind":"manual",
+  "modified":"2026-12-17T09:30:11Z","size":45056,"has_images":true}…]}
+```
+
+只认 `daily-`（每日自动）/ `manual-`（手动 / 恢复前安全副本）前缀；坏文件（截断 /
+非 SQLite / meta 表打不开）剔除不进列表；按内嵌时间戳新→旧。`size` = 主文件字节数
+（不含图片包）；`has_images` = 同名 `.images.zip` 是否在。
+
+### POST /api/v1/backups（手动创建）
+
+体可选：**空正文**（不带正文 / 零字节，Content-Type 不问）= 无字段请求放行；
+给了**非空正文**则必须 `application/json` 且形状 = `{}`（`CreateBackupRequest`
+无字段，留作扩展）——非 JSON 类型 = `415`，形状不符 = `400`。
+
+→ `201`：
+
+```json
+{"created":{"name":"manual-20261217-093011.db","kind":"manual",
+  "modified":"2026-12-17T09:30:11Z","size":45056,"has_images":true},
+ "removed":["manual-20261216-183045.db"]}
+```
+
+创建 = 数据库快照 + 用户图片整目录 zip（白板图 + DIY 插画；`images/` 根不存在 =
+仅数据库，打包失败不阻断——库份已落）；**满 [`BACKUP_KEEP`] = 每类 7 份自动轮换**
+（从最旧开始删，主文件 + 图片包成对删）。轮换差额在响应 `removed` 里回（接口层不做
+「先说明会移除」交互，HTTP 调用方从 `removed` 自行知晓——任务卡 T85 拍板）。
+`400` = 坏库备不出快照（现有备份不受影响）。
+
+### POST /api/v1/backups/{name}/restore（恢复）
+
+`name` = 备份主文件名。无请求体。→ `200`：
+
+```json
+{"safety":"manual-20261217-093015.db","images_included":true,
+ "images_restored":12,"image_error":null}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `safety` | 恢复前自动做的安全副本（manual 类，已入列表）；`null` = 当前库已损坏备不出（恢复是救援路径，不阻断） |
+| `images_included` | 该备份是否带图片包 |
+| `images_restored` | 加性写回的图片文件数（只覆盖同名 / 新增，不删现有） |
+| `image_error` | 图片写回失败原因（库已换成功，不阻断——旧库 maintenance.py:115 口径）；`null` = 无失败 |
+
+`400 bad_request`：名字形态非法 / 备份不存在或已损坏 / 图片包 CRC 坏（全部发生在
+换库之前，`user.db` 原样不动）。恢复成功后**同进程连接已重开**：后续 decks /
+settings / diy / boards 请求直接读到恢复后的数据，无需重启 serve。
+
+### GET /api/v1/data-info（数据信息）
+
+T84 设置页三信息行的接口面。→ `200`：
+
+```json
+{"db_size":45056,"backup_count":2,"latest_backup":"manual-20261217-093011.db",
+ "trash_count":1}
+```
+
+`db_size` = user.db 主文件字节数（不含 -wal）；`backup_count` = daily + manual 合计
+（坏文件已剔除）；`latest_backup` = 最新一份文件名（空目录 = null）；`trash_count` =
+回收站条数（卡组 / 白板 / DIY 卡合计，`GET /api/v1/trash` 的 total 同源）。
+
+## decks caps 对齐（T82b 挂账清偿，随本册）
+
+`POST /api/v1/decks`（第二册）请求体扩四字段（全部可省，形状校验 `deny_unknown_fields`
+不变）：`mode`（`official` 缺省 / `diy`，其他 = 400）、`main_cap` / `ally_cap`
+（0..=40 夹取，旧库 decks.py:321 口径）、`ally_gold_allowed`（bool）。**仅 `diy`
+模式生效**：diy = 逐字段存档（缺省存 `null`，kz-core 读侧回落 28/12/禁金，与界面
+T82b 同构）；official = 三 caps 恒忽略存 `null`（#30 固定规则，给了也忽略）。
+默认名随模式分流：官方「{主国}卡组 N」/ DIY「{主国}DIY卡组 N」（全库全局号，界面
+同一套 store 规则）。
+
+## settings 补全（随本册核销）
+
+T82 新键（`topbar_collapsed` / `precise_input` / `reduce_motion` / `cards_list_form` /
+`diy_main_cap` / `diy_ally_cap` / `diy_ally_gold` / `confirm_delete_board` /
+`import_result_popup` 等）对第二册三端点**零改动即通**（键表遍历自 `ALL_KEYS`），
+契约测试 `settings_defaults_then_validated_writes` 按键表全量断言——第二册键表行
+已同步（见第二册）。
+
+## trash 补全（随本册核销）
+
+实查结论：第 4 册 trash 三端点**无缺**——store 层 `trash_list` 出全表（T50 卡组 /
+T61 白板 / T81 DIY 三类同写一张 trash 表），恢复 / 彻底删除按 kind 分流回原表；
+`GET /api/v1/trash` 的 `items[].kind` ∈ `deck`/`board`/`diy` 齐备（契约测试三类各
+有软删→列表→恢复流）。处置 = 仅把第二册时期「kind=deck，白板/DIY 随后扩」的旧表述
+改为终态（见第 4 册该节）。
+
+## 契约测试
+
+`crates/kz-api/tests/contract.rs` 第 8 册 6 例（全套 `cargo nextest run -p kz-api`
+→ **59/59**）：
+
+- `decks_create_mode_and_caps`：diy 带 caps 逐字段读回 + 0..=40 夹取 + DIY 全局默认
+  号；diy 缺省 caps = null；官方带 caps 恒 null；坏 mode 400 / 负数 caps 400；
+- `backups_flow_list_create_restore`：空列表 → 无正文 / `{}` 创建 201 → 垃圾正文
+  400 → 列表新→旧 → data-info 三行 → 改数据（建卡组 + 软删）→ 恢复（safety /
+  images 字段断言，恢复后库照常可用、数据回到备份时点、回收站归零）→ 坏名 400 ×2
+  （safe- 前缀 / 非 .db）；
+- `backups_rotation_keep_seven`：连建 8 份，第 8 份 `removed` 带最旧一份，列表停 7；
+- `eighth_book_needs_user_db`：无库装配 503 ×4（第一册不受影响）；
+- `openapi_contains_eighth_book`：3 路径 + 6 schema 入 openapi。
+
+## curl 实证（2026-12-17，临时 KARZS_USER_DIR + 临时端口）
+
+八册收口全路由实跑见下方「八册交叉核对」附带的 serve 取证记录（T85 执行报告同源）；
+取证全程临时用户根，真档 `用户数据_user/` 零触碰。
+
+## 八册交叉核对（T85 收口）
+
+`serve.rs::router` 注册路由 vs 本文档章节 vs contract.rs 测试，三面对齐：
+
+| # | 路由 | 册 | 契约节 | 测试 |
+|---|---|---|---|---|
+| 1 | GET /api/v1/health | 1 | 通用约定 | health_ok |
+| 2 | GET /api/v1/meta | 1 | GET /meta | meta_counts_baseline |
+| 3 | GET /api/v1/stats | 1 | GET /stats | stats_shapes |
+| 4 | GET /api/v1/cards | 1 | GET /cards（列表） | cards_search_t34 等 |
+| 5 | GET /api/v1/cards/random | 1 | GET /cards/random | random_* |
+| 6 | GET /api/v1/cards/{id} | 1 | GET /cards/{id} | card_detail_with_relations_resolved / card_detail_404_unified_body |
+| 7 | GET+POST /api/v1/decks | 2 | GET、POST /decks | decks_create_list_detail_roundtrip、decks_create_rejects_bad_input_without_writing / decks_create_mode_and_caps |
+| 8 | POST /api/v1/decks/import | 3 | POST /decks/import | import_code_roundtrips_to_same_code、import_text_keeps_name_hq_and_count、import_rejects_* ×3、import_without_store_is_503 |
+| 9 | GET /api/v1/decks/{id}/export | 3 | GET /decks/{id}/export | export_errors_shape、export_image_returns_png（image 挂账口径在案）、export_image_without_assets_is_503 |
+| 10 | GET+PATCH+DELETE /api/v1/decks/{id} | 2 | 各端点节 | decks_create_list_detail_roundtrip、decks_patch_renames_and_puts_highlighted_first、decks_delete_is_soft_and_hides_the_row |
+| 11 | POST /api/v1/decks/{id}/cards | 2 | POST /decks/{id}/cards | decks_add_card_goes_through_rules |
+| 12 | POST /api/v1/decks/{id}/clone | 4 | clone | decks_clone_creates_numbered_copy |
+| 13 | PUT /api/v1/decks/{id}/cover | 4 | cover | decks_cover_sets_and_rejects_outside_card |
+| 14 | GET /api/v1/decks/stats | 4 | stats | decks_stats_counts_modes_and_nations |
+| 15 | GET /api/v1/trash | 4 | trash（T85 改终态表述） | trash_restore_and_purge_flow、boards_trash_flow_restore_and_purge、diy_trash_entry_restore_and_purge_files |
+| 16 | POST /api/v1/trash/{id}/restore | 4 | trash restore | 同上（三类型各一例） |
+| 17 | DELETE /api/v1/trash/{id} | 4 | trash purge | 同上（三类型各一例） |
+| 18 | GET /api/v1/packs/export | 4 | packs export | packs_export_then_import_roundtrip |
+| 19 | POST /api/v1/packs/import | 4 | packs import | 同上（导出→导入闭环断言） |
+| 20-22 | GET+PUT /api/v1/settings、GET /api/v1/settings/{key} | 2 | settings 三端点 | settings_defaults_then_validated_writes（ALL_KEYS 全量遍历）/ write_endpoints_reject_non_json_bodies |
+| 23 | GET+POST /api/v1/boards | 5 | boards 列表 / 新建 | boards_crud_roundtrip |
+| 24 | GET+PUT+DELETE /api/v1/boards/{id} | 5 | 各端点节 | 同上 |
+| 25 | POST /api/v1/boards/{id}/cards | 5 | 加卡 | boards_add_card_enforces_no_duplicate |
+| 26 | POST /api/v1/boards/{id}/assets | 5 | 图片资产 | boards_assets_upload_and_dedup |
+| 27 | GET /api/v1/boards/{id}/export | 5 | 导出（PNG 501 挂账口径） | boards_export_json_and_png_501 |
+| 28 | POST /api/v1/analysis/compute | 6 | compute | analysis_compute_task_lifecycle、analysis_compute_rejects_bad_input |
+| 29 | GET /api/v1/analysis/tasks/{task_id} | 6 | 轮询 | 同上（poll_task 辅助） |
+| 30 | POST /api/v1/analysis/cancel | 6 | cancel | analysis_cancel_discards_result |
+| 31-33 | GET+PUT+DELETE /api/v1/analysis/state/{deck_id} | 6 | state | analysis_state_roundtrip |
+| 34 | GET+POST /api/v1/diy/cards | 7 | diy 卡 | diy_cards_crud_versions_revert_trash |
+| 35 | GET+PUT+DELETE /api/v1/diy/cards/{id} | 7 | 各端点节 | 同上 |
+| 36 | GET /api/v1/diy/cards/{id}/versions | 7 | versions | 同上 |
+| 37 | POST /api/v1/diy/cards/{id}/revert | 7 | revert | 同上 |
+| 38 | GET /api/v1/diy/codes/next | 7 | 发号 | diy_next_code_meta_and_templates |
+| 39 | GET+POST /api/v1/diy/templates | 7 | 模板 | 同上 |
+| 40 | DELETE /api/v1/diy/templates/{id} | 7 | 模板删 | 同上 |
+| 41 | POST /api/v1/diy/import | 7 | zip 导入 | diy_export_import_roundtrip_report |
+| 42 | GET /api/v1/diy/export | 7 | zip 导出 | 同上 |
+| 43 | GET /api/v1/diy/meta | 7 | meta | 同上 |
+| 44 | GET+POST /api/v1/backups | 8 | 列表 / 创建 | backups_flow_list_create_restore / backups_rotation_keep_seven |
+| 45 | POST /api/v1/backups/{name}/restore | 8 | restore | backups_flow_list_create_restore |
+| 46 | GET /api/v1/data-info | 8 | data-info | backups_flow_list_create_restore / eighth_book_needs_user_db |
+| — | /api/v1/openapi.json + /swagger-ui | 1 | 通用约定（机器可读文档行） | openapi_and_swagger_served、openapi_covers_second_volume、openapi_has_third_volume_paths、openapi_contains_{fourth..eighth}_book ×5 |
+
+核对结论：注册路由 46 组 / 契约章节全覆盖 / 契约测试 59 例全覆盖，无缺漏（测试名
+取代表行，同一流的多个断言并作一格）。

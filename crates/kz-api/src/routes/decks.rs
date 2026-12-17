@@ -81,6 +81,29 @@ pub(crate) async fn decks_create(
     body: Result<Json<CreateDeckRequest>, JsonRejection>,
 ) -> ApiStatusResult<DeckDto> {
     let req = json_body(body)?;
+    // 模式（T82b 对齐旧库 create_deck）：official（缺省）/ diy；其他 = 400。
+    let mode = match req.mode.as_deref() {
+        None => kz_core::MODE_OFFICIAL,
+        Some(m) if m == kz_core::MODE_OFFICIAL => kz_core::MODE_OFFICIAL,
+        Some(m) if m == kz_core::MODE_DIY => kz_core::MODE_DIY,
+        Some(other) => {
+            return Err(ApiError::BadRequest(format!(
+                "mode 只能是 {} / {}：「{other}」",
+                kz_core::MODE_OFFICIAL,
+                kz_core::MODE_DIY
+            )));
+        }
+    };
+    let is_diy = mode == kz_core::MODE_DIY;
+    // caps 仅 DIY 模式生效（旧库 decks.py:316-320 口径：0..=40 夹取；缺省 = kz-core
+    // 规则默认 28/12，存 None 即回落）；官方模式恒 None（#30 固定规则，给了也忽略）。
+    let clamp_cap = |cap: Option<u16>| -> Option<u16> {
+        if is_diy {
+            cap.map(|c| c.clamp(0, 40))
+        } else {
+            None
+        }
+    };
     // 取号 + 插入在同一把锁里：两个并发新建不会拿到同一个默认名。
     let deck = with_store(&st, |store| {
         let main = deck_nation(&req.main_nation, "main_nation")?;
@@ -92,9 +115,15 @@ pub(crate) async fn decks_create(
         }
         let name = match req.name.as_deref() {
             Some(raw) => clean_name(raw)?,
+            // 默认名与界面同一套 store 规则：DIY = 「{主国}DIY卡组 N」全库全局号。
+            None if is_diy => store.deck_next_default_diy_name(main)?,
             None => store.deck_next_default_name(main)?,
         };
-        let deck = fresh_deck(name, main, ally, &kz_store::now_iso());
+        let mut deck = fresh_deck(name, main, ally, &kz_store::now_iso());
+        deck.mode = mode.into();
+        deck.main_cap = clamp_cap(req.main_cap);
+        deck.ally_cap = clamp_cap(req.ally_cap);
+        deck.ally_gold_allowed = if is_diy { req.ally_gold_allowed } else { None };
         store.deck_insert(&deck)?;
         Ok(deck)
     })?;

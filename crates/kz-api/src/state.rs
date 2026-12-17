@@ -17,7 +17,14 @@ use crate::error::ApiError;
 
 /// 用户库句柄（axum 多线程共享）：`Store` 是单连接句柄，一把互斥锁把接口线程的访问
 /// 串行化；界面进程另开的连接由 SQLite（WAL + busy_timeout）串行。
-pub type SharedStore = Arc<Mutex<kz_store::Store>>;
+///
+/// 锁内是 `Option`（第 8 册恢复专用，T85）：`kz_store::restore` 换库前要先清
+/// `-wal`/`-shm` 并整文件覆盖——本进程的连接还开着时清不掉（Windows 句柄在），
+/// 陈旧 WAL 会在重开后污染新库。恢复端点因此在锁内 `take()` 出连接关闭（drop =
+/// sqlite3_close），换完库再 `open_user_db` 放回一个新句柄（kz-app 恢复重开同构，
+/// T83 口径）；全程持锁，普通请求只是多等一把锁。`None` 仅存在于恢复中已被取出 /
+/// 重开失败的瞬间——[`with_store`] 兜底 503。
+pub type SharedStore = Arc<Mutex<Option<kz_store::Store>>>;
 
 /// 共享 API 状态（`OfficialData` 不可变索引，Arc 只读共享；用户库可缺省）。
 #[derive(Clone)]
@@ -89,7 +96,7 @@ impl ApiState {
     ) -> Result<(Self, Option<PathBuf>), String> {
         let report = kz_store::open_user_db(db_path, backups_dir)
             .map_err(|e| format!("用户库打开失败：{e}"))?;
-        self.store = Some(Arc::new(Mutex::new(report.store)));
+        self.store = Some(Arc::new(Mutex::new(Some(report.store))));
         self.backups_dir = Some(backups_dir.to_path_buf());
         Ok((self, report.recovered_from))
     }
@@ -214,7 +221,8 @@ impl AnalysisJobs {
 
 const LOCK_POISONED: &str = "用户库互斥锁中毒（曾有处理线程持锁 panic）";
 
-/// 在用户库锁内执行一段读写（没接库 = 503；锁中毒 = 500）。
+/// 在用户库锁内执行一段读写（没接库 = 503；锁中毒 = 500；连接被恢复端点暂时
+/// 取出且重开失败 = 503——恢复中请求只是排队等锁，取不走说明重开失败过）。
 pub(crate) fn with_store<T>(
     st: &ApiState,
     f: impl FnOnce(&mut kz_store::Store) -> Result<T, ApiError>,
@@ -223,7 +231,8 @@ pub(crate) fn with_store<T>(
     let mut guard = store
         .lock()
         .map_err(|_| ApiError::Store(LOCK_POISONED.into()))?;
-    f(&mut guard)
+    let conn = guard.as_mut().ok_or(ApiError::StoreUnavailable)?;
+    f(conn)
 }
 
 /// JSON 请求体 → 值。axum 默认的拒绝响应是纯文本，这里折成统一错误体：
@@ -238,4 +247,43 @@ pub(crate) fn json_body<T: DeserializeOwned>(
         }
         _ => ApiError::BadRequest(format!("请求体不符合接口形状（{}）", e.body_text())),
     })
+}
+
+/// 恢复专用（第 8 册 T85）：锁内取出库连接并关闭（drop = sqlite3_close），把
+/// `(db_path, images_root, backups_dir)` 交给 `f` 跑换库（[`kz_store::restore`] 的
+/// 前置：本进程句柄不在，`-wal`/`-shm` 才清得干净），**无论成败**都重开库放回
+/// （kz-app T83 同款：失败路径库文件未动，重开即恢复现场；成功路径旧版本份由
+/// `open_user_db` 自动迁移）。全程持锁——并发请求只是排队等锁。
+///
+/// `f` 的错误按恢复口径映射：坏备份名 / 备份不存在或损坏（换库前的拒绝）= 400；
+/// 其余（IO / SQLite）走统一 `From`（500）。
+///
+/// # Errors
+/// 没接用户库 / 锁中毒 / 连接被并发恢复取走 / 恢复后重开失败（此时库句柄不再放回，
+/// 后续 [`with_store`] 兜底 503）。
+pub(crate) fn with_store_released<T>(
+    st: &ApiState,
+    f: impl FnOnce(&Path, &Path, &Path) -> Result<T, kz_store::Error>,
+) -> Result<T, ApiError> {
+    let arc = st.store.clone().ok_or(ApiError::StoreUnavailable)?;
+    let backups_dir = st.backups_dir.clone().ok_or(ApiError::StoreUnavailable)?;
+    let mut guard = arc
+        .lock()
+        .map_err(|_| ApiError::Store(LOCK_POISONED.into()))?;
+    let taken = guard.take().ok_or(ApiError::StoreUnavailable)?;
+    let db = taken.db_path().to_path_buf();
+    let images = taken.images_root().to_path_buf();
+    drop(taken);
+    let result = f(&db, &images, &backups_dir).map_err(|e| match e {
+        kz_store::Error::BadData(why) => ApiError::BadRequest(why),
+        other => ApiError::from(other),
+    });
+    let reopened = kz_store::open_user_db(&db, &backups_dir);
+    match reopened {
+        Ok(report) => {
+            *guard = Some(report.store);
+            result
+        }
+        Err(e) => Err(ApiError::Store(format!("恢复后重开用户库失败：{e}"))),
+    }
 }

@@ -336,3 +336,103 @@ fn coexists_with_startup_safety_copies() {
     );
     b.cleanup();
 }
+
+// ───────── T85 收口批回归：三缺陷（0 字节 stray / prune 计入损坏件 / 同秒撞名自删） ─────────
+
+/// restore 到不存在的名字：400 拒绝且不在备份目录留 0 字节 stray
+/// （`backup_valid` 曾对缺失路径 `Connection::open` 自动建档）。
+#[test]
+fn restore_missing_name_leaves_no_stray_file() {
+    let b = Bench::new("restore-missing-stray");
+    std::fs::create_dir_all(&b.backups).unwrap();
+    {
+        let store = Store::open(&b.db).unwrap();
+        drop(store);
+    }
+    let before: Vec<String> = std::fs::read_dir(&b.backups)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    let err = restore(&b.db, &b.images, &b.backups, "manual-20990101-000000.db")
+        .expect_err("不存在的备份必须拒绝");
+    assert!(err.to_string().contains("不存在或已损坏"));
+    let after: Vec<String> = std::fs::read_dir(&b.backups)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(before, after, "拒绝路径不得改动备份目录（0 字节 stray）");
+    assert!(
+        !b.backups.join("manual-20990101-000000.db").exists(),
+        "0 字节残留文件"
+    );
+    b.cleanup();
+}
+
+/// 轮换只数有效份：目录里的损坏 .db 不占保留名额（有效份不被提前挤掉）。
+#[test]
+fn prune_ignores_corrupt_files_for_keep_budget() {
+    let b = Bench::new("prune-corrupt-budget");
+    {
+        let store = Store::open(&b.db).unwrap();
+        drop(store);
+    }
+    for _ in 0..BACKUP_KEEP {
+        create_backup(&b.db, &b.images, &b.backups, BackupKind::Manual).unwrap();
+    }
+    // 注入损坏份（合法名形状，内容垃圾）。
+    std::fs::write(b.backups.join("manual-20900101-000000.db"), b"garbage").unwrap();
+    create_backup(&b.db, &b.images, &b.backups, BackupKind::Manual).unwrap();
+    let valid = b.manual_names();
+    assert_eq!(
+        valid.len(),
+        BACKUP_KEEP,
+        "损坏份占名额会把有效份挤到 {BACKUP_KEEP} 以下"
+    );
+    assert!(
+        valid.iter().all(|n| n != "manual-20900101-000000.db"),
+        "损坏份不出现在有效列表"
+    );
+    b.cleanup();
+}
+
+/// `prune_backups` 的 `exclude` 豁免：刚建的一份不在本轮被自删
+/// （同秒撞名复用腾空 plain 名的时序下，新份按时间序最旧）。
+#[test]
+fn prune_excludes_freshly_created_name() {
+    use kz_store::prune_backups;
+    let b = Bench::new("prune-exclude");
+    std::fs::create_dir_all(&b.backups).unwrap();
+    {
+        let store = Store::open(&b.db).unwrap();
+        drop(store);
+    }
+    // 手工铺满 7 份有效旧件（时间序递增的合法名，内容用真实快照）。
+    for i in 0..BACKUP_KEEP {
+        let name = format!("manual-2026010{i}-000000.db");
+        let tmp = b.backups.join(format!("{name}.tmp"));
+        let conn = rusqlite_like_seed(&tmp);
+        drop(conn);
+        std::fs::rename(&tmp, b.backups.join(&name)).unwrap();
+    }
+    let fresh = "manual-20990101-000000.db";
+    let tmp = b.backups.join(format!("{fresh}.tmp"));
+    {
+        let conn = rusqlite_like_seed(&tmp);
+        drop(conn);
+    }
+    std::fs::rename(&tmp, b.backups.join(fresh)).unwrap();
+    prune_backups(&b.backups, BackupKind::Manual, BACKUP_KEEP, Some(fresh));
+    assert!(b.backups.join(fresh).exists(), "豁免名必须存活");
+    assert_eq!(b.manual_names().len(), BACKUP_KEEP, "总量仍封顶 7");
+    b.cleanup();
+}
+
+/// 最小合法库种子（meta 表存在 = backup_valid 过）。
+fn rusqlite_like_seed(path: &std::path::Path) -> rusqlite::Connection {
+    let conn = rusqlite::Connection::open(path).unwrap();
+    conn.execute_batch("CREATE TABLE meta(key TEXT PRIMARY KEY, value_json TEXT);")
+        .unwrap();
+    conn
+}

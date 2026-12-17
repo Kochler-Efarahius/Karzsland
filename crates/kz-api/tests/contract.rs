@@ -2778,3 +2778,327 @@ fn openapi_contains_seventh_book() {
         );
     }
 }
+
+// ── 第 8 册（T85）：备份 / 恢复 / 数据信息 + decks caps 对齐 ───────────────────
+
+#[test]
+fn decks_create_mode_and_caps() {
+    let (st, dir) = state_with_store("caps");
+    let r = router(st);
+    // DIY 模式带 caps 创建 → 逐字段读回（T82b 对齐：三参随卡组存档）。
+    let (status, diy) = send(
+        &r,
+        "POST",
+        "/api/v1/decks",
+        Some(
+            r#"{"main_nation":"苏联","ally_nation":"美国","mode":"diy","main_cap":30,"ally_cap":10,"ally_gold_allowed":true}"#,
+        ),
+    );
+    assert_eq!(status, StatusCode::CREATED, "{diy}");
+    assert_eq!(diy["mode"], "diy");
+    assert_eq!(diy["main_cap"], 30);
+    assert_eq!(diy["ally_cap"], 10);
+    assert_eq!(diy["ally_gold_allowed"], true);
+    // DIY 默认名与界面同一套 store 规则（全库全局号）。
+    assert_eq!(diy["name"], "苏联DIY卡组 1");
+    // caps 夹取 0..=40（旧库 decks.py:321 口径）。
+    let (status, clamped) = send(
+        &r,
+        "POST",
+        "/api/v1/decks",
+        Some(
+            r#"{"main_nation":"英国","ally_nation":"日本","mode":"diy","main_cap":99,"ally_cap":0}"#,
+        ),
+    );
+    assert_eq!(status, StatusCode::CREATED, "{clamped}");
+    assert_eq!(clamped["main_cap"], 40);
+    assert_eq!(clamped["ally_cap"], 0);
+    assert_eq!(
+        clamped["name"], "英国DIY卡组 2",
+        "DIY 号 = 全库全局递增（界面同规）"
+    );
+    // DIY 缺省 caps → None（kz-store 既有口径；kz-core 读侧回落 28/12/禁金）。
+    let (status, bare) = send(
+        &r,
+        "POST",
+        "/api/v1/decks",
+        Some(r#"{"main_nation":"英国","ally_nation":"日本","mode":"diy"}"#),
+    );
+    assert_eq!(status, StatusCode::CREATED, "{bare}");
+    assert!(bare["main_cap"].is_null() && bare["ally_cap"].is_null());
+    assert!(
+        bare["ally_gold_allowed"].is_null(),
+        "缺省存 None，读侧 unwrap_or(false)"
+    );
+    assert_eq!(bare["name"], "英国DIY卡组 3");
+    // 官方模式带 caps → 忽略（恒 None，#30 固定规则）。
+    let (status, official) = send(
+        &r,
+        "POST",
+        "/api/v1/decks",
+        Some(
+            r#"{"main_nation":"苏联","ally_nation":"美国","main_cap":20,"ally_cap":20,"ally_gold_allowed":true}"#,
+        ),
+    );
+    assert_eq!(status, StatusCode::CREATED, "{official}");
+    assert_eq!(official["mode"], "official");
+    assert_eq!(official["name"], "苏联卡组 1");
+    assert!(official["main_cap"].is_null());
+    assert!(official["ally_cap"].is_null());
+    assert!(official["ally_gold_allowed"].is_null());
+    // 坏模式 / 负数 caps = 400。
+    expect_error(
+        StatusCode::BAD_REQUEST,
+        "bad_request",
+        send(
+            &r,
+            "POST",
+            "/api/v1/decks",
+            Some(r#"{"main_nation":"苏联","ally_nation":"美国","mode":"standard"}"#),
+        ),
+        "未知 mode",
+    );
+    expect_error(
+        StatusCode::BAD_REQUEST,
+        "bad_request",
+        send(
+            &r,
+            "POST",
+            "/api/v1/decks",
+            Some(r#"{"main_nation":"苏联","ally_nation":"美国","mode":"diy","main_cap":-1}"#),
+        ),
+        "负数 caps",
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn backups_flow_list_create_restore() {
+    let (st, dir) = state_with_store("backups_flow");
+    let r = router(st);
+    // 空目录 = 空列表（200，非 404/500）。
+    let (status, list) = send(&r, "GET", "/api/v1/backups", None);
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["total"], 0);
+    assert_eq!(list["items"].as_array().map(Vec::len), Some(0));
+
+    // 手动创建：无正文 → 201（体可选）；形状 = created + removed。
+    let (status, first) = send(&r, "POST", "/api/v1/backups", None);
+    assert_eq!(status, StatusCode::CREATED, "{first}");
+    assert!(first["created"]["name"]
+        .as_str()
+        .is_some_and(|n| n.starts_with("manual-") && n.ends_with(".db")));
+    assert_eq!(first["created"]["kind"], "manual");
+    assert_eq!(first["removed"].as_array().map(Vec::len), Some(0));
+    let name1 = first["created"]["name"].as_str().unwrap().to_owned();
+    assert!(first["created"]["modified"].as_str().is_some());
+    assert!(first["created"]["size"].as_u64().is_some());
+    assert_eq!(first["created"]["has_images"], false);
+
+    // 带 `{}` 正文同样收（可选体的显式形状）。
+    let (status, second) = send(&r, "POST", "/api/v1/backups", Some("{}"));
+    assert_eq!(status, StatusCode::CREATED, "{second}");
+    let name2 = second["created"]["name"].as_str().unwrap().to_owned();
+    assert_ne!(name1, name2);
+
+    // 垃圾正文 = 400；带体的非 JSON 类型 = 415（跨站表单正文不静默当无体）。
+    expect_error(
+        StatusCode::BAD_REQUEST,
+        "bad_request",
+        send(&r, "POST", "/api/v1/backups", Some(r#"{"note":1}"#)),
+        "未知字段",
+    );
+    expect_error(
+        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        "unsupported_media_type",
+        send_ct(
+            &r,
+            "POST",
+            "/api/v1/backups",
+            Some("text/plain"),
+            r#"{"note":1}"#,
+        ),
+        "带体非 JSON",
+    );
+
+    // 列表新→旧，字段齐全。
+    let (status, list) = send(&r, "GET", "/api/v1/backups", None);
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["total"], 2);
+    assert_eq!(list["items"][0]["name"], name2);
+    assert_eq!(list["items"][1]["name"], name1);
+
+    // 数据信息三行：库大小 / 备份数与最新名 / 回收站条数。
+    let (status, info) = send(&r, "GET", "/api/v1/data-info", None);
+    assert_eq!(status, StatusCode::OK, "{info}");
+    assert!(info["db_size"].as_u64().is_some_and(|s| s > 0), "{info}");
+    assert_eq!(info["backup_count"], 2);
+    assert_eq!(info["latest_backup"], name2);
+    assert_eq!(info["trash_count"], 0);
+
+    // 备份后改数据（建卡组 + 软删另一份 → 回收站 +1），恢复后回到备份时点。
+    let (status, deck) = send(
+        &r,
+        "POST",
+        "/api/v1/decks",
+        Some(r#"{"main_nation":"苏联","ally_nation":"美国"}"#),
+    );
+    assert_eq!(status, StatusCode::CREATED, "{deck}");
+    let deck_id = deck["id"].as_str().unwrap().to_owned();
+    let (status, _) = send(&r, "DELETE", &format!("/api/v1/decks/{deck_id}"), None);
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, info) = send(&r, "GET", "/api/v1/data-info", None);
+    assert_eq!(info["trash_count"], 1, "软删后回收站条数");
+
+    // 恢复：连接换库 + 重开（state.rs Option<Store> 换库协议），库照常可用。
+    let (status, report) = send(
+        &r,
+        "POST",
+        &format!("/api/v1/backups/{name1}/restore"),
+        None,
+    );
+    assert_eq!(status, StatusCode::OK, "{report}");
+    // 恢复前自动安全副本（manual，在列表里）。
+    assert!(report["safety"]
+        .as_str()
+        .is_some_and(|s| s.starts_with("manual-")));
+    assert_eq!(report["images_included"], false);
+    assert_eq!(report["images_restored"], 0);
+    assert!(report["image_error"].is_null());
+    // 数据回到备份时点：卡组消失（软删行也被换掉），回收站归零。
+    let (status, list) = send(&r, "GET", "/api/v1/decks", None);
+    assert_eq!(status, StatusCode::OK, "恢复后库必须照常可用 {list}");
+    assert_eq!(list["total"], 0);
+    let (_, info) = send(&r, "GET", "/api/v1/data-info", None);
+    assert_eq!(info["trash_count"], 0);
+    // 安全副本在列表里（manual 类）。
+    let (_, list) = send(&r, "GET", "/api/v1/backups", None);
+    let names: Vec<&str> = list["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter_map(|b| b["name"].as_str())
+        .collect();
+    assert!(
+        names.contains(&report["safety"].as_str().unwrap()),
+        "安全副本应入列表：{names:?}"
+    );
+
+    // 错误路径：坏名（形态不过，含 safe- 前缀启动安全副本——不归本册管）与
+    // 合法形态但不存在，都是 400（换库前的拒绝）。
+    expect_error(
+        StatusCode::BAD_REQUEST,
+        "bad_request",
+        send(
+            &r,
+            "POST",
+            "/api/v1/backups/safe-20261217-000000.db/restore",
+            None,
+        ),
+        "启动安全副本名",
+    );
+    expect_error(
+        StatusCode::BAD_REQUEST,
+        "bad_request",
+        send(
+            &r,
+            "POST",
+            "/api/v1/backups/manual-20261217-000000.txt/restore",
+            None,
+        ),
+        "非 .db 后缀名",
+    );
+    expect_error(
+        StatusCode::BAD_REQUEST,
+        "bad_request",
+        send(
+            &r,
+            "POST",
+            "/api/v1/backups/manual-20990101-000000.db/restore",
+            None,
+        ),
+        "不存在的备份",
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn backups_rotation_keep_seven() {
+    let (st, dir) = state_with_store("backups_prune");
+    let r = router(st);
+    // 连建 8 份（BACKUP_KEEP=7）：第 8 份响应里应带被移除的最旧一份。
+    let mut first_name = None;
+    for i in 0..8 {
+        let body = if i == 3 { Some("{}") } else { None };
+        let (status, resp) = send(&r, "POST", "/api/v1/backups", body);
+        assert_eq!(status, StatusCode::CREATED, "{resp}");
+        if i == 0 {
+            first_name = Some(resp["created"]["name"].as_str().unwrap().to_owned());
+        }
+        if i == 7 {
+            let removed = resp["removed"].as_array().expect("removed");
+            assert_eq!(removed.len(), 1, "{resp}");
+            assert_eq!(removed[0], first_name.as_deref().unwrap(), "移除的最旧一份");
+        } else {
+            assert_eq!(resp["removed"].as_array().map(Vec::len), Some(0), "{resp}");
+        }
+    }
+    // 列表停在 7 份。
+    let (_, list) = send(&r, "GET", "/api/v1/backups", None);
+    assert_eq!(list["total"], 7);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn eighth_book_needs_user_db() {
+    // 只读装配（没接用户库）：第 8 册端点同第二册口径 503，第一册不受影响。
+    let r = router(state());
+    for (method, uri, body) in [
+        ("GET", "/api/v1/backups", None),
+        ("POST", "/api/v1/backups", None),
+        (
+            "POST",
+            "/api/v1/backups/manual-20261217-000000.db/restore",
+            None,
+        ),
+        ("GET", "/api/v1/data-info", None),
+    ] {
+        expect_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "store_unavailable",
+            send(&r, method, uri, body),
+            &format!("{method} {uri}（无库）"),
+        );
+    }
+    let (status, _) = send(&r, "GET", "/api/v1/health", None);
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[test]
+fn openapi_contains_eighth_book() {
+    let r = router(state());
+    let (_, doc) = get(&r, "/api/v1/openapi.json");
+    for p in [
+        "/api/v1/backups",
+        "/api/v1/backups/{name}/restore",
+        "/api/v1/data-info",
+    ] {
+        assert!(doc["paths"].get(p).is_some(), "openapi 缺第 8 册路径 {p}");
+    }
+    for s in [
+        "BackupItemDto",
+        "BackupListResponse",
+        "CreateBackupRequest",
+        "CreateBackupResponse",
+        "RestoreReportDto",
+        "DataInfoResponse",
+    ] {
+        assert!(
+            doc["components"]["schemas"].get(s).is_some(),
+            "缺 schema {s}"
+        );
+    }
+}

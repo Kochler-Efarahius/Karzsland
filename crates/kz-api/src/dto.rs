@@ -223,8 +223,18 @@ pub struct CreateDeckRequest {
     pub main_nation: String,
     /// 中文国名；不能与主国相同。
     pub ally_nation: String,
-    /// 卡组名；缺省 = 自动编号「{主国}卡组 N」。
+    /// 卡组名；缺省 = 自动编号（官方「{主国}卡组 N」/ DIY「{主国}DIY卡组 N」，与
+    /// 界面新建同一套 store 规则）。
     pub name: Option<String>,
+    /// `official`（缺省）/ `diy`（T82b 对齐，旧库 `create_deck` 同参数）；其他值 = 400。
+    pub mode: Option<String>,
+    /// 自定义主国上限（仅 `mode=diy` 生效，缺省 = kz-core 规则默认 28）；官方模式
+    /// 恒忽略存 None（#30 固定规则）。0..=40 之外夹取（旧库 decks.py:321 同口径）。
+    pub main_cap: Option<u16>,
+    /// 自定义盟国上限（仅 `mode=diy` 生效，缺省 = 规则默认 12）；官方模式忽略。
+    pub ally_cap: Option<u16>,
+    /// 盟国金卡放行（仅 `mode=diy` 生效，缺省 = 禁）；官方模式忽略。
+    pub ally_gold_allowed: Option<bool>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -296,11 +306,11 @@ pub struct CoverRequest {
     pub card_id: String,
 }
 
-/// 回收站条目（T50 `TrashEntry` 的契约面；T61 起含白板）。
+/// 回收站条目（T50 `TrashEntry` 的契约面；T61 起含白板、T81 起 DIY 卡——统一回收站）。
 #[derive(Serialize, ToSchema)]
 pub struct TrashEntryDto {
     pub id: String,
-    /// `deck`（卡组）/ `board`（白板，第 5 册起）；DIY 随 T81 再扩。
+    /// `deck`（卡组）/ `board`（白板）/ `diy`（DIY 卡，第 7 册起）。
     pub kind: String,
     pub name: String,
     pub deleted_at: String,
@@ -722,4 +732,68 @@ pub struct DiyMetaResponse {
     #[schema(value_type = Object)]
     pub nations: Value,
     pub keywords: Vec<String>,
+}
+
+// ── 第 8 册（T85）：备份 / 恢复 / 数据信息 ─────────────────────────────
+
+/// 一份备份的列表行（`kz_store::BackupItem` 的契约面；设置页备份列表同源）。
+#[derive(Serialize, ToSchema)]
+pub struct BackupItemDto {
+    /// 备份主文件名（`daily-….db` / `manual-….db`；恢复入口用）。
+    pub name: String,
+    /// `daily`（每日自动）/ `manual`（手动 / 恢复前安全副本）。
+    pub kind: String,
+    /// 备份文件修改时间（ISO8601 UTC 秒级，同第二册时间口径）。
+    pub modified: String,
+    /// 主文件字节数（不含图片包——列表口径只显「含图片」）。
+    pub size: u64,
+    /// 图片包（同名 `.images.zip`）是否在。
+    pub has_images: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct BackupListResponse {
+    pub total: usize,
+    pub items: Vec<BackupItemDto>,
+}
+
+/// POST /backups 请求体：无字段（可选体——不带正文或 `{}` 都行，字段表留作扩展）。
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateBackupRequest {}
+
+/// POST /backups 回体：新建的那份 + 本次轮换移除的旧份（满 [`kz_store::BACKUP_KEEP`]
+/// 从最旧开始删；接口层不做「先说明会移除」交互——HTTP 调用方从 `removed` 自行知晓，
+/// 任务卡 T85 拍板）。
+#[derive(Serialize, ToSchema)]
+pub struct CreateBackupResponse {
+    pub created: BackupItemDto,
+    /// 本次创建连带移除的旧份主文件名（没到保留上限 = 空数组）。
+    pub removed: Vec<String>,
+}
+
+/// 恢复回报（`kz_store::RestoreReport` 的契约面）。
+#[derive(Serialize, ToSchema)]
+pub struct RestoreReportDto {
+    /// 恢复前自动做的安全副本（manual 类，已在备份列表里）；null = 当前库已损坏
+    /// 备不出安全副本（恢复是救援路径，不阻断）。
+    pub safety: Option<String>,
+    pub images_included: bool,
+    /// 加性写回的图片文件数。
+    pub images_restored: usize,
+    /// 图片写回失败原因（库已换成功，不阻断恢复）；null = 无失败。
+    pub image_error: Option<String>,
+}
+
+/// GET /data-info 回体（T84 数据信息三行的接口面）。
+#[derive(Serialize, ToSchema)]
+pub struct DataInfoResponse {
+    /// user.db 主文件字节数（不含 -wal）。
+    pub db_size: u64,
+    /// 备份份数（daily + manual，坏文件已被列表校验剔除）。
+    pub backup_count: usize,
+    /// 最新一份备份的文件名（列表新→旧第一份）；空 = 还没有任何备份。
+    pub latest_backup: Option<String>,
+    /// 回收站条数（卡组 / 白板 / DIY 卡合计）。
+    pub trash_count: usize,
 }

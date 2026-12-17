@@ -702,7 +702,7 @@ fn block_io(ui: &mut egui::Ui, page: &mut SettingsPage) {
         io_head(ui, "卡组", "ZIP 包 · 含卡表、封面与代码");
         io_desc(
             ui,
-            "按设备或备份时整包迁移；导出范围在下方「导出与删除」里设置。",
+            "按电脑或备份时整包迁移；导出范围在下方「导出与删除」里设置。",
         );
         ui.add_space(10.0);
         buttons_row(
@@ -719,7 +719,7 @@ fn block_io(ui: &mut egui::Ui, page: &mut SettingsPage) {
         io_head(ui, "DIY 卡", "ZIP 包 · 卡面与模板");
         io_desc(
             ui,
-            "DIY 压缩包可以整包导入另一台设备的 DIY 库，编号重复的卡会跳过。",
+            "DIY 压缩包可以整包导入另一台电脑的 DIY 库，编号重复的卡会跳过。",
         );
         ui.add_space(10.0);
         buttons_row(
@@ -1048,7 +1048,7 @@ fn about_footer(ui: &mut egui::Ui) {
         ui.label(
             egui::RichText::new(format!(
                 // 「粉丝」的粉不在字体子集 cmap（坑 #73：UI 文案先查子集），同义换「同人」。
-                "卡兹大陆 Karzsland v{} · 非官方同人项目 · 许可与版权见项目文档",
+                "卡兹大陆 Karzsland v{} · 非官方粉丝项目 · 许可与版权见项目文档",
                 env!("CARGO_PKG_VERSION")
             ))
             .font(style::label_small())

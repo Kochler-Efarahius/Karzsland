@@ -8,6 +8,9 @@ use crate::routes::analysis::{
     __path_analysis_cancel, __path_analysis_compute, __path_analysis_state_delete,
     __path_analysis_state_get, __path_analysis_state_put, __path_analysis_task_status,
 };
+use crate::routes::backups::{
+    __path_backups_create, __path_backups_list, __path_backups_restore, __path_data_info,
+};
 use crate::routes::boards::{
     __path_boards_add_card, __path_boards_create, __path_boards_delete, __path_boards_detail,
     __path_boards_export, __path_boards_list, __path_boards_put_asset, __path_boards_update,
@@ -56,7 +59,8 @@ use crate::routes::trash::{__path_trash_list, __path_trash_purge, __path_trash_r
         diy_cards_list, diy_cards_create, diy_cards_detail, diy_cards_update,
         diy_cards_delete, diy_card_versions, diy_card_revert, diy_next_code,
         diy_templates_list, diy_templates_create, diy_templates_delete,
-        diy_import, diy_export, diy_meta
+        diy_import, diy_export, diy_meta,
+        backups_list, backups_create, backups_restore, data_info
     ),
     components(
         schemas(HealthResponse, MetaResponse, CountsSchema, StatsResponse, CardDto,
@@ -75,7 +79,9 @@ use crate::routes::trash::{__path_trash_list, __path_trash_purge, __path_trash_r
                 DiyVersionDto, DiyVersionListResponse, RevertDiyCardRequest,
                 DiyNextCodeResponse, DiyTemplateDto, DiyTemplateListResponse,
                 PutDiyTemplateRequest, DiyImportRequest, DiySkippedDto, DiyImportReportDto,
-                DiyMetaResponse)
+                DiyMetaResponse,
+                BackupItemDto, BackupListResponse, CreateBackupRequest, CreateBackupResponse,
+                RestoreReportDto, DataInfoResponse)
     ),
     tags(
         (name = "cards", description = "官方卡查询（第一册，只读）"),
@@ -86,7 +92,8 @@ use crate::routes::trash::{__path_trash_list, __path_trash_purge, __path_trash_r
         (name = "packs", description = "卡组库压缩包：zip 导出 / 导入（第 4 册）"),
         (name = "boards", description = "测评白板：列表 / 新建 / 详情 / 全量保存 / 软删 / 加卡 / 图片资产 / 导出（第 5 册）"),
         (name = "analysis", description = "数据分析：compute（任务 id）/ 轮询 / cancel（取消 = 结果丢弃）/ state 读写（第 6 册）"),
-        (name = "diy", description = "DIY 卡：列表（含软删过滤）/ 新建（收编客户端码）/ 详情 / 全量保存 / 软删 / 版本 / 回滚 / 发号 / 模板预设 / zip 导入导出 / meta（第 7 册）")
+        (name = "diy", description = "DIY 卡：列表（含软删过滤）/ 新建（收编客户端码）/ 详情 / 全量保存 / 软删 / 版本 / 回滚 / 发号 / 模板预设 / zip 导入导出 / meta（第 7 册）"),
+        (name = "backups", description = "运维：备份列表 / 手动创建（满 7 轮换）/ 恢复 / 数据信息（第 8 册，T85）")
     )
 )]
 pub(crate) struct ApiDoc;

@@ -31,6 +31,8 @@ pub use export::{rasterize_prims_rgba, TexMap};
 
 use raster::TexTable;
 use window::clamp_initial_height;
+#[cfg(all(debug_assertions, feature = "dev-shot"))]
+use window::window_hwnd;
 
 /// egui 重绘请求 → 事件循环唤醒（set_request_repaint_callback 的线程侧出口）。
 #[derive(Debug)]

@@ -27,6 +27,7 @@ use crate::routes::analysis::{
     analysis_cancel, analysis_compute, analysis_state_delete, analysis_state_get,
     analysis_state_put, analysis_task_status,
 };
+use crate::routes::backups::{backups_create, backups_list, backups_restore, data_info};
 use crate::routes::boards::{
     boards_add_card, boards_create, boards_delete, boards_detail, boards_export, boards_list,
     boards_put_asset, boards_update, BOARD_ASSET_BODY_LIMIT,
@@ -135,6 +136,10 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/v1/diy/import", post(diy_import))
         .route("/api/v1/diy/export", get(diy_export))
         .route("/api/v1/diy/meta", get(diy_meta))
+        // 第 8 册（T85）：运维——备份列表 / 手动创建（满 7 轮换）/ 恢复 / 数据信息。
+        .route("/api/v1/backups", get(backups_list).post(backups_create))
+        .route("/api/v1/backups/{name}/restore", post(backups_restore))
+        .route("/api/v1/data-info", get(data_info))
         // SwaggerUi `.url()` 同时注册 /api/v1/openapi.json 与 /swagger-ui 页（勿重复注册）。
         .merge(SwaggerUi::new("/swagger-ui").url("/api/v1/openapi.json", ApiDoc::openapi()))
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024)) // 桩定稿口径

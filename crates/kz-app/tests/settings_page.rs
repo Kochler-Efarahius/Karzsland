@@ -99,6 +99,14 @@ fn settings_page_1280_snapshot() {
     h.snapshot_options("settings_page_1280", &opts());
 }
 
+/// 1920 宽快照：两列等宽扩张、同列对齐（任务卡验收宽侧证据）。
+#[test]
+fn settings_page_1920_snapshot() {
+    let mut h = settings_harness((1920.0, 794.0), None);
+    h.run();
+    h.snapshot_options("settings_page_1920", &opts());
+}
+
 /// 改动即时写库即时生效（产品 90）：点「顶栏默认收起」→ settings 表落 true；
 /// 点「减少动效」→ REDUCE_MOTION 落 true 且 App 旗标当帧翻转（anim 闸下一帧生效）。
 #[test]

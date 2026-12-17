@@ -177,7 +177,7 @@ pub fn create_backup(
     if images_root.exists() && !has_images {
         tracing::warn!(zip = %zip_path.display(), "图片打包失败，本份仅数据库");
     }
-    prune_backups(backups_dir, kind, BACKUP_KEEP);
+    prune_backups(backups_dir, kind, BACKUP_KEEP, Some(&name));
     Ok(BackupItem {
         kind,
         modified: mtime_iso(&target),
@@ -189,7 +189,9 @@ pub fn create_backup(
 
 /// 滚动轮换：`kind` 类超过 `keep` 份时从最旧开始删（主文件 + 图片包成对删）。
 /// 时间序 = [`name_sort_key`]（内嵌时间戳，同秒 `-n` 序号保持创建序）。
-pub fn prune_backups(backups_dir: &Path, kind: BackupKind, keep: usize) {
+/// 损坏文件不占保留名额也不参与轮换（`create_backup` 刚落的一份经 `exclude`
+/// 豁免——同秒撞名复用被轮换腾空的 plain 名时，否则新份会在序上最旧被本轮自删）。
+pub fn prune_backups(backups_dir: &Path, kind: BackupKind, keep: usize, exclude: Option<&str>) {
     let prefix = kind.prefix();
     let Ok(rd) = std::fs::read_dir(backups_dir) else {
         return;
@@ -198,9 +200,12 @@ pub fn prune_backups(backups_dir: &Path, kind: BackupKind, keep: usize) {
         .flatten()
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| n.starts_with(prefix) && n.ends_with(".db"))
+        .filter(|n| backup_valid(&backups_dir.join(n)))
         .collect();
+    names.retain(|n| Some(n.as_str()) != exclude);
+    let cap = keep.saturating_sub(usize::from(exclude.is_some()));
     names.sort_by_key(|n| name_sort_key(n));
-    while names.len() > keep {
+    while names.len() > cap {
         let oldest = names.remove(0);
         let db = backups_dir.join(&oldest);
         let _ = std::fs::remove_file(&db);
@@ -269,6 +274,11 @@ pub fn restore(
 /// 备份主文件可否当恢复源：SQLite 能打开且 `meta` 表可查（schema 行存在性
 /// 由 [`crate::db`] 迁移链负责——旧版本份恢复时自动迁移到最新）。
 pub fn backup_valid(path: &Path) -> bool {
+    // 不存在先短路：`Connection::open` 对缺失路径会自动建 0 字节新档
+    // （T85 取证踩到：restore 到不存在的名字会在备份目录留 stray 文件）。
+    if !path.is_file() {
+        return false;
+    }
     let Ok(conn) = Connection::open(path) else {
         return false;
     };

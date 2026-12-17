@@ -3197,6 +3197,28 @@ impl App {
             self.cards
                 .set_default_list_form(kz_core::settings::cards_list_form_or(Some(&raw)));
         }
+        // T85 挂账清偿：恢复 = 设置键回滚——减少动效 / 精确输入 / 键位表三内存缓存
+        // 同步重读（启动装配同款容错读：坏行 / 缺行回落默认；下一帧闸 / 分发表即吃新值）。
+        let raw = self
+            .store
+            .as_ref()
+            .and_then(|s| s.setting_get(kz_core::settings::keys::REDUCE_MOTION).ok())
+            .flatten();
+        self.reduce_motion = kz_core::settings::bool_or(raw.as_deref(), false);
+        let raw = self
+            .store
+            .as_ref()
+            .and_then(|s| s.setting_get(kz_core::settings::keys::PRECISE_INPUT).ok())
+            .flatten();
+        self.precise_input = kz_core::settings::bool_or(raw.as_deref(), true);
+        let raw = self
+            .store
+            .as_ref()
+            .and_then(|s| s.setting_get(kz_core::settings::keys::SHORTCUTS).ok())
+            .flatten();
+        self.hotkeys = raw
+            .map(|v| widgets::hotkeys::table_from_json(&v))
+            .unwrap_or_else(widgets::hotkeys::default_table);
         // 白板工作副本已随离页 flush + 重置（T55 口径）；恢复后回落首页（拍板）。
         self.route.switch_to(pages::Page::Home, ctx.time());
     }
