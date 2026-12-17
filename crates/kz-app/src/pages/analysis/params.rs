@@ -106,14 +106,6 @@ pub const KPI_ROWS: [(&str, &str); 28] = [
     ("起手最概形概率", "max A_k"),
 ];
 
-/// 引导文案（A3「怎么调参数 · 展开」展开后；旧库 GUIDE_TEXT 速览版）。
-const GUIDE_LINES: [&str; 4] = [
-    "导入卡组后点目标牌，y 自动带出（卡组内张数），c 是调度打算留的张数。",
-    "t* 是你关心的回合；所有「达标率」都指到 t* 为止拿到手的概率。",
-    "k / b 是过牌速度（默认 1 / 0）；检索 t_s 与多路线按需开启。",
-    "图表竖线永远在 t*；参数改完重新计算即更新读数。",
-];
-
 /// 面板内存参数（字段集 = `kz_core::ComputeParams` 的可编辑面；缺省值 =
 /// compute.rs 钳制缺省）。样机字段名是占位假名（换牌策略 y 等），记号以
 /// 变量说明.md 为准——出入记录在 T68 验收文档。
@@ -553,7 +545,10 @@ impl AnalysisPage {
                             |ui| {
                                 ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
                                 // A3 引导行（`.kz-guide`：左对齐文本钮，下距 20px）。
-                                guide_row(ui, &mut self.guide_open);
+                                let mut open = [self.guide_open, self.explanation_open];
+                                super::super::help::guides(ui, &mut open);
+                                [self.guide_open, self.explanation_open] = open;
+                                ui.add_space(GUIDE_GAP);
                                 for (i, title) in SECTIONS.iter().enumerate() {
                                     // 节 3 题行右上角角标「N 种」（样机 `.kz-badge`）。
                                     let badge =
@@ -1310,38 +1305,6 @@ fn section_title(
     if resp.clicked() {
         open[i] = !open[i];
     }
-}
-
-/// A3 引导行（样机 `.kz-guide`：左对齐文本钮「怎么调参数 · 展开」，下距 20px；
-/// 展开后出速览文案，钮文转「收起」）。
-fn guide_row(ui: &mut egui::Ui, open: &mut bool) {
-    let text = if *open {
-        "怎么调参数 · 收起"
-    } else {
-        "怎么调参数 · 展开"
-    };
-    let btn = egui::Button::new(
-        egui::RichText::new(text)
-            .font(style::label())
-            .color(style::INK),
-    )
-    .frame(false)
-    .corner_radius(0.0);
-    if ui.add(btn).clicked() {
-        *open = !*open;
-    }
-    if *open {
-        ui.add_space(8.0);
-        for line in GUIDE_LINES {
-            ui.label(
-                egui::RichText::new(line)
-                    .font(style::label())
-                    .color(style::DIM),
-            );
-            ui.add_space(4.0);
-        }
-    }
-    ui.add_space(GUIDE_GAP);
 }
 
 /// 分段选择（样机 `.kz-seg`：按钮 gap 8、高 26、左右衬 12；选中黑底白字）。

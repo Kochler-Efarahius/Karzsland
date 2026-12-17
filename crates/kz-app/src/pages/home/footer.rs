@@ -51,6 +51,8 @@ impl HomePage {
             let item_rect = item_rect(left, head_cy, col_w, i as f32);
             self.footer_item(ui, p, ctx, item_rect, label, FooterAction::External(url));
         }
+        let keys = item_rect(left, head_cy, col_w, EXTERNAL_LINKS.len() as f32);
+        self.footer_item(ui, p, ctx, keys, "查看快捷键", FooterAction::Shortcuts);
         // ── 功能（6 页跳页面开头）──
         let col2 = left + col_w + gap;
         for (i, page) in Page::ALL.iter().enumerate() {
@@ -143,6 +145,10 @@ impl HomePage {
                 }
                 FooterAction::PageOpt(None) => {}
                 FooterAction::NewDeck => self.requested_new_deck = true,
+                FooterAction::Shortcuts => {
+                    self.requested_page = Some(Page::Settings);
+                    self.requested_shortcuts = true;
+                }
             }
         }
     }
@@ -154,6 +160,7 @@ pub(super) enum FooterAction<'a> {
     Page(Page),
     PageOpt(Option<Page>),
     NewDeck,
+    Shortcuts,
 }
 
 /// 动态列/页底 item 矩形（列头下方第 row 个；列头白底线 pb10 + mt14 草图间距）。

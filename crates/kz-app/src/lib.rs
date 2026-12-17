@@ -5,6 +5,9 @@
 pub mod app;
 pub mod logging;
 pub mod pages;
+pub mod runtime;
+#[cfg(windows)]
+pub mod splash;
 pub mod state;
 pub mod style;
 pub mod widgets;

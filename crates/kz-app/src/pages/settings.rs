@@ -105,6 +105,8 @@ pub struct Notice {
 /// 设置页（T82 / T83）。无库路径（store = None，快照）按默认值渲染。
 #[derive(Default)]
 pub struct SettingsPage {
+    pub focus_shortcuts: bool,
+    help_open: [bool; 2],
     values: Values,
     /// 数据库文件字节数（None = 库未开，显示「—」）。
     db_size: Option<u64>,
@@ -279,6 +281,8 @@ impl SettingsPage {
         // 备份列表（T83 / 决策 #114⑤：照样机 12 页面内嵌，非浮层）与页脚。
         ui.add_space((bottom - top).max(0.0) + BLOCK_GAP);
         backup_list(ui, self);
+        ui.add_space(BLOCK_GAP);
+        super::help::guides(ui, &mut self.help_open[0..]);
         ui.add_space(26.0);
         about_footer(ui);
     }
@@ -295,6 +299,9 @@ fn left_column(ui: &mut egui::Ui, page: &mut SettingsPage) {
 }
 
 fn right_column(ui: &mut egui::Ui, page: &mut SettingsPage) {
+    if std::mem::take(&mut page.focus_shortcuts) {
+        ui.scroll_to_cursor(Some(egui::Align::TOP));
+    }
     block_shortcuts(ui, page);
     ui.add_space(BLOCK_GAP);
     block_export_delete(ui, page);

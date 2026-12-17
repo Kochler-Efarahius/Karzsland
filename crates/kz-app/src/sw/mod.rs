@@ -86,8 +86,17 @@ impl SwApp {
         // 渲染器就绪前窗口不显示（决策 #48 黑屏纪律）：App 首帧 Visible(true) 命令弹出。
         let attrs = Window::default_attributes()
             .with_inner_size(winit::dpi::LogicalSize::new(1440.0, 900.0))
-            .with_title("Karzsland 卡兹大陆")
+            .with_title("Karzsland")
             .with_visible(false);
+        #[cfg(windows)]
+        let attrs = {
+            use winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
+            let icon = winit::window::Icon::from_resource(1, None).ok();
+            attrs
+                .with_class_name(crate::runtime::window_class(std::process::id()))
+                .with_taskbar_icon(icon.clone())
+                .with_window_icon(icon)
+        };
         let window = std::rc::Rc::new(el.create_window(attrs).expect("建窗"));
 
         let egui_ctx = egui::Context::default();

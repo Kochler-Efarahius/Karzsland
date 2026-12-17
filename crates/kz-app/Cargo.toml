@@ -48,6 +48,10 @@ raw-window-handle = { version = "0.6", optional = true }
 # 需求方最终批复「是」；Windows 原生 IFileDialog，同步模态）。
 rfd = "0.18"
 
+[target.'cfg(windows)'.dependencies]
+# 复用锁文件中的 Win32 绑定，进程创建时间、独立启动屏及单实例唤醒。
+windows-sys = { version = "0.61.2", features = ["Win32_Graphics_Gdi", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging"] }
+
 [features]
 # T77 DIY 编辑器位图能力（默认开——DIY 是 X1 六导航之一，非可选功能）。
 default = ["diy-render"]

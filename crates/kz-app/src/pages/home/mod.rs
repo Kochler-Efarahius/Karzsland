@@ -238,6 +238,7 @@ pub struct HomePage {
     pub requested_from_recent: bool,
     /// 功能列「新建卡组」点击（T28 三入口之三；app.rs 取走后开新建浮层）。
     pub requested_new_deck: bool,
+    pub requested_shortcuts: bool,
     /// 点今日一卡 → 「查看」请求（product-spec 9：跳卡牌库并选中；app.rs 取走）。
     pub requested_card: Option<String>,
     /// 今日一卡「送入白板」点击（T62 / 产品 9 随 M7 接入部分；app.rs 取走后

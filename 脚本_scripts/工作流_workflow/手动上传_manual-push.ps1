@@ -30,6 +30,9 @@ if ($status) {
     }
 
     & $git add -A
+    if ($LASTEXITCODE -ne 0) { throw '无法暂存文件。' }
+    & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'check-sync.ps1')
+    if ($LASTEXITCODE -ne 0) { throw '上传检查未通过。' }
     & $git commit -m $Message
     if ($LASTEXITCODE -ne 0) {
         Write-Output '[错误] 提交失败，检查上方输出（未推送）。'

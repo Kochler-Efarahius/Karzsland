@@ -245,6 +245,7 @@ pub struct AnalysisPage {
     pub requested_page: Option<Page>,
     /// A3 引导行展开态（样机「怎么调参数 · 展开」，默认收起）。
     pub guide_open: bool,
+    explanation_open: bool,
     /// 面板参数（内存态；变更 800ms 防抖落库——产品 81）。
     pub params: PanelParams,
     /// 目标牌行（节 3）。
@@ -309,6 +310,7 @@ impl Default for AnalysisPage {
             open: [true; params::SECTION_N],
             requested_page: None,
             guide_open: false,
+            explanation_open: false,
             params: PanelParams::default(),
             targets: Vec::new(),
             active_target: None,

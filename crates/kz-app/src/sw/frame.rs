@@ -260,6 +260,12 @@ impl SwApp {
         self.seg.present += seg_t0.elapsed().as_secs_f32() * 1000.0;
         if !self.painted_once {
             self.painted_once = true;
+            #[cfg(windows)]
+            crate::splash::finish();
+            tracing::info!(
+                elapsed_ms = self.main_start.elapsed().as_millis() as u64,
+                "主界面首次提交"
+            );
             println!(
                 "[sw] main→主界面首次提交 = {} ms",
                 self.main_start.elapsed().as_millis()

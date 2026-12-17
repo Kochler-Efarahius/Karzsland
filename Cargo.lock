@@ -1575,7 +1575,7 @@ dependencies = [
 
 [[package]]
 name = "kz-api"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "axum",
  "image",
@@ -1593,7 +1593,7 @@ dependencies = [
 
 [[package]]
 name = "kz-app"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "egui",
@@ -1612,12 +1612,13 @@ dependencies = [
  "softbuffer",
  "tracing",
  "tracing-subscriber",
+ "windows-sys 0.61.2",
  "winit",
 ]
 
 [[package]]
 name = "kz-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "insta",
  "serde",
@@ -1627,11 +1628,11 @@ dependencies = [
 
 [[package]]
 name = "kz-ffi"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "kz-media"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "ab_glyph",
  "egui",
@@ -1642,7 +1643,7 @@ dependencies = [
 
 [[package]]
 name = "kz-store"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "kz-core",
  "rusqlite",

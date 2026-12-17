@@ -22,18 +22,14 @@ use crate::dev_shot;
 pub fn data_root() -> PathBuf {
     match std::env::var_os("KARZS_DATA_DIR") {
         Some(dir) => PathBuf::from(dir),
-        None => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data"),
+        None => crate::runtime::paths().data.clone(),
     }
 }
 
 /// 用户数据根（tech-design §2.2，决策 #29）：程序唯一可写区——user.db / backups/ /
-/// logs/ / state.json 全部落此；`KARZS_USER_DIR` 可改根（取证隔离用）。默认与 data/
-/// 平级（data_root 同款纪律：core/store 零平台依赖，路径由本层装配注入）。
+/// logs/ / state.json 全部落此；安装版与便携版的默认目录见 runtime。
 pub fn user_root() -> PathBuf {
-    match std::env::var_os("KARZS_USER_DIR") {
-        Some(dir) => PathBuf::from(dir),
-        None => data_root().join("../用户数据_user"),
-    }
+    crate::runtime::paths().user.clone()
 }
 
 /// 国家图标目录（T19）：KARZS_ICON_DIR 可覆盖；默认 = crate 内 assets/nations（开发期；
@@ -41,7 +37,7 @@ pub fn user_root() -> PathBuf {
 pub fn icon_dir() -> PathBuf {
     match std::env::var_os("KARZS_ICON_DIR") {
         Some(dir) => PathBuf::from(dir),
-        None => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/nations"),
+        None => crate::runtime::paths().assets.join("nations"),
     }
 }
 
@@ -50,7 +46,7 @@ pub fn icon_dir() -> PathBuf {
 pub fn font_dir() -> PathBuf {
     match std::env::var_os("KARZS_FONT_DIR") {
         Some(dir) => PathBuf::from(dir),
-        None => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/fonts"),
+        None => crate::runtime::paths().assets.join("fonts"),
     }
 }
 
@@ -59,7 +55,7 @@ pub fn font_dir() -> PathBuf {
 pub fn home_shots_dir() -> PathBuf {
     match std::env::var_os("KARZS_SHOT_DIR") {
         Some(dir) => PathBuf::from(dir),
-        None => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/home-shots"),
+        None => crate::runtime::paths().assets.join("home-shots"),
     }
 }
 
@@ -186,6 +182,18 @@ pub fn dev_fonts() -> egui::FontDefinitions {
         .entry(egui::FontFamily::Proportional)
         .or_default()
         .insert(0, "kz-han".to_owned());
+    // T89 说明书的六个缺字单独回退，避免更动主字库影响现有页面（坑 #81）。
+    fonts.font_data.insert(
+        "kz-guide".into(),
+        Arc::new(egui::FontData::from_static(include_bytes!(
+            "../assets/fonts/guide.ttf"
+        ))),
+    );
+    fonts
+        .families
+        .entry(egui::FontFamily::Proportional)
+        .or_default()
+        .push("kz-guide".into());
     fonts.families.insert(
         egui::FontFamily::Name(style::MEDIUM.into()),
         vec!["kz-han-medium".to_owned(), "kz-han".to_owned()],
@@ -2165,6 +2173,8 @@ impl App {
                 self.home.show(ui, deps);
                 // 点中图/功能列 → 跳页（同 cards.rs requested_page 通道）。
                 if let Some(p) = self.home.requested_page.take() {
+                    self.settings_page.focus_shortcuts =
+                        std::mem::take(&mut self.home.requested_shortcuts);
                     self.route.switch_to(p, ctx.time());
                     // 动态列点进卡组库 = 定位到上一次的卡组（T33）。
                     let from_recent = std::mem::take(&mut self.home.requested_from_recent);

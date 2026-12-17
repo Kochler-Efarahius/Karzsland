@@ -12,6 +12,7 @@ pub mod deck_new;
 pub mod deck_trash;
 pub mod decks;
 pub mod diy;
+mod help;
 pub mod home;
 pub mod pack_io;
 pub mod settings;

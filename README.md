@@ -8,6 +8,23 @@
 
 KARDS 卡牌的本地全中文工作台与数据库：卡牌检索、卡组构筑、`%%` 导入码互通、测评白板、抽牌概率分析、DIY 制卡。Rust 全量复刻旧 Python 版的 9 个页面（旧库见 `D:\桌面\卡兹陆\卡牌数据库`，只读参照）——**egui 原生桌面应用**，设计语言复刻旧库「方案 A」实物（黑白灰体系，决策 #34），运行时零外网、默认不监听任何端口。
 
+## Windows 安装和便携使用
+
+本地候选包在 `发行产物/` 的版本子目录中。先用 PowerShell 的 `Get-FileHash` 核对同目录 `SHA256.txt`。解压后请保留完整目录结构。
+
+| 版本 | 启动与更新 | 用户文件 |
+|---|---|---|
+| 安装版 | 运行 Setup，默认优先安装到 `D:\Karzsland`，不可用时改为当前用户程序目录。升级先退出旧版，再运行安装包。可从 Windows 设置卸载。 | `%LOCALAPPDATA%\Karzsland\用户数据_user`，卸载保留 |
+| 便携版 | 将 Portable.zip 完整解压到可写目录，双击 Karzsland.exe。升级先解压到新目录，再从已退出的旧版复制整个用户目录。搬移时保留 portable.flag。 | EXE 旁的 `用户数据_user` |
+
+升级前请退出程序并另存用户目录，包含卡组、备份和 DIY 素材。官方卡图和数据随完整版本更新。重装或移动前请勿删除唯一的用户目录。双击重复启动同一用户库会尝试唤醒原窗口。
+
+### 开发者生成发行包
+
+使用 Windows x64、PowerShell 7.2+、Git、Rust MSVC、Windows SDK 及 Inno Setup 6。准备本地 `data/cards.zip` 和完整官方资源。将 ISCC.exe 安装到默认位置，或放置完整编译器到 `target/inno/`。如缺简体中文翻译，从 [Inno Setup 翻译目录](https://jrsoftware.org/files/istrans/) 下载 ChineseSimplified.isl 放入 `target/`。
+
+双击 `脚本_scripts/工作流_workflow/生成发行包.cmd`。后台运行可用 `pwsh -NoProfile -File 脚本_scripts/工作流_workflow/release.ps1 -NoOpen`。安装包和便携包仅本地生成，不自动发布。私人字体不随包提供，公开分发前须核对第三方素材许可。
+
 ## 当前状态
 
 进度细节不进本 README（勾选清单曾与实际进度脱节，2026-12-14 起指针化）。唯一事实入口：

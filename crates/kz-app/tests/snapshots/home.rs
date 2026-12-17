@@ -225,6 +225,12 @@ fn home_footer() {
     }
     h.run();
     h.snapshot_options("home_footer", &opts());
+    h.get_by_label("查看快捷键").click();
+    h.run_steps(10);
+    with_app_mut(&h, |app| {
+        assert_eq!(app.route.current, kz_app::pages::Page::Settings);
+        assert!(!app.settings_page.focus_shortcuts);
+    });
 }
 
 /// T62 首页接入：动态列「board」行显示上次白板名（recents 直注——显示形态锁在
