@@ -93,6 +93,11 @@ fn with_app<R>(h: &Harness<'static, HeldApp>, f: impl FnOnce(&App) -> R) -> R {
     f(g.as_ref().expect("app"))
 }
 
+fn with_app_mut<R>(h: &Harness<'static, HeldApp>, f: impl FnOnce(&mut App) -> R) -> R {
+    let mut g = h.state().lock().unwrap();
+    f(g.as_mut().expect("app"))
+}
+
 /// 启动直落指定页（决策 #56：`state.last_page` → `Route::starting_at`，不 switch_to
 /// ——`switched_at = 0.0` 正是 A8 F1 的复现口：设置页 `loaded_at` 缺省 0.0 相等，
 /// 首次 `ensure_loaded` 永不触发）。
@@ -289,6 +294,104 @@ fn restore_reopen_failure_resets_settings_page_cache() {
         with_app(&h, |a| a.settings_page.backups().is_empty()),
         "备份列表不得残留旧库数据"
     );
+    drop(h);
+    std::fs::remove_dir_all(&temp).ok();
+}
+
+/// 恢复后重开库失败 → 卡组页 / DIY 页缓存同口径标未加载（fix-B7 补 fix-B5 任务 2
+/// 备注）：失败分支 store 停 None 后 `refresh_decks` / `refresh_diy_index` 早退，
+/// 旧库卡组列表 / DIY 索引 / DIY 编辑器库视图缓存会一直挂在页上；全部清空回落
+/// 无库空态（与启动无库一致）。坏备份构造同上一条（meta 版本行被删）。
+#[test]
+fn restore_reopen_failure_resets_decks_and_diy_caches() {
+    let temp = temp_dir("restore-reopen-caches");
+    let db = temp.join("user.db");
+    let backups = temp.join("backups");
+    let images = temp.join("images");
+    std::fs::create_dir_all(&images).unwrap();
+    let mut store = kz_store::Store::open(&db).expect("打开临时用户库");
+    kz_store::create_backup(&db, &images, &backups, kz_store::BackupKind::Daily).unwrap();
+    let broken =
+        kz_store::Store::open(&backups.join("manual-20990101-010101.db")).expect("建坏备份底库");
+    broken
+        .conn()
+        .execute_batch("DELETE FROM meta WHERE key='schema_version';")
+        .expect("删版本标记");
+    drop(broken);
+    // 旧库数据：卡组两套 + DIY 卡一张（SQL 直插最小行——diy_cards 除 id / 时间全默认）。
+    store
+        .deck_insert(&deck("d0", "恢复前卡组", "2026-12-18T00:00:00Z"))
+        .unwrap();
+    store
+        .deck_insert(&deck("d1", "恢复前卡组二", "2026-12-18T00:00:00Z"))
+        .unwrap();
+    store
+        .conn()
+        .execute_batch(
+            "INSERT INTO diy_cards (id, name, created_at, updated_at) \
+             VALUES ('diy-a', '恢复前DIY卡', '2026-12-18T00:00:00Z', '2026-12-18T00:00:00Z');",
+        )
+        .expect("插 DIY 样例");
+    drop(store);
+
+    let state = AppState {
+        last_page: Some("settings".to_owned()),
+        ..Default::default()
+    };
+    let mut h = harness_landing(state, kz_store::Store::open(&db).unwrap());
+    h.run();
+    // 前置：启动缓存已载入旧库数据；再灌 DIY 编辑器库视图缓存 + 页面选中态
+    // （页面态注入先例 = decks_continue_card_opens_last_edited 直设 last_edited_deck）。
+    with_app(&h, |a| {
+        assert_eq!(a.decks.len(), 2, "前置：卡组缓存应已载入旧库数据");
+        assert_eq!(a.diy.len(), 1, "前置：DIY 索引应已载入旧库数据");
+    });
+    with_app_mut(&h, |a| {
+        a.decks_page.selected = Some("d0".to_owned());
+        a.diy_editor
+            .refresh_library(a.store.as_ref().expect("前置：库应已开"));
+    });
+    h.run();
+    with_app(&h, |a| {
+        assert!(
+            !a.diy_editor.st.cards_cache.is_empty(),
+            "前置：DIY 编辑器库缓存应已灌入"
+        );
+    });
+    // 走 UI 恢复坏备份：换库成功、重开失败。
+    h.get_by_label("恢复manual-20990101-010101.db").click();
+    h.run();
+    assert!(h.query_by_label("确认恢复").is_some(), "恢复确认浮层应出现");
+    h.get_by_label("确认恢复").click();
+    h.run();
+    assert!(
+        with_app(&h, |a| a.store.is_none()),
+        "重开失败后 store 应停为 None（分支命中的证据）"
+    );
+    let toast = with_app(&h, |a| a.toast.last_text().map(str::to_owned));
+    assert!(
+        toast
+            .as_deref()
+            .is_some_and(|t| t.contains("恢复后重开用户库失败")),
+        "应有重开失败提示：{toast:?}"
+    );
+    // 卡组页 / DIY 页缓存全部回落「未加载」空态，不残留旧库数据。
+    with_app(&h, |a| {
+        assert!(a.decks.is_empty(), "卡组缓存不得残留旧库数据");
+        assert!(
+            a.decks_page.selected.is_none(),
+            "选中卡组指向旧库 id，应随缓存清除"
+        );
+        assert!(a.diy.is_empty(), "DIY 索引不得残留旧库数据");
+        assert!(
+            a.diy_editor.st.cards_cache.is_empty(),
+            "DIY 编辑器库缓存不得残留旧库数据"
+        );
+        assert!(
+            a.diy_editor.st.presets.is_empty(),
+            "DIY 模板缓存不得残留旧库数据"
+        );
+    });
     drop(h);
     std::fs::remove_dir_all(&temp).ok();
 }

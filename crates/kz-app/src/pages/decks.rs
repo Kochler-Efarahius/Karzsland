@@ -21,7 +21,7 @@ use crate::widgets::{self, pixel};
 use egui::{Align2, Color32, FontId, Id, Pos2, Rect, RichText, Stroke, Vec2};
 use std::collections::{BTreeMap, BTreeSet};
 
-use kz_core::deck::{is_soviet_flag_egg, nation_line, DECK_CAP_TOTAL};
+use kz_core::deck::{is_soviet_flag_egg, nation_line, DECK_CAP_CARDS, DECK_CAP_TOTAL};
 use kz_core::{deck_cover_pick, Deck, DiyCard, Nation, OfficialData};
 
 use crate::style;
@@ -182,7 +182,10 @@ impl DecksPage {
                     })
                     && self
                         .filter_fullness
-                        .is_none_or(|full| (d.total_count() >= DECK_CAP_TOTAL) == full)
+                        // 满编口径 = 卡表张数 ≥ DECK_CAP_CARDS(39，不含总部；决策 #89)
+                        // ——total_count() 不含总部，曾错配 DECK_CAP_TOTAL(40)导致满编
+                        // 官方卡组 39>=40 恒判不进「已满」（审计 A7 F1）。
+                        .is_none_or(|full| (d.total_count() >= DECK_CAP_CARDS) == full)
                     && self.filter_star.is_none_or(|star| d.highlighted == star)
             })
             .collect()
@@ -629,6 +632,9 @@ impl DecksPage {
             new_request |= btn.clicked();
         } else if self.view_list {
             // 密集多列列表（T47 / 草图 G3）：条目 = 序号 / 主国 / 盟国 / 名称，行高 28。
+            // 前两格 = 入口（拍板 20 / #104 批注「后面还有别的功能」落点）：第一格
+            // 「新建卡组」、第二格「继续编辑」——网格视图同款入口行为（点击上报 /
+            // 置灰 / 文案两态），形态只留居中文本（行高 28 画不下整卡虚线版式）。
             let item_h = 28.0;
             let selected_cell = self
                 .selected
@@ -675,6 +681,42 @@ impl DecksPage {
                                 );
                                 if Some(cell) == panel_cell {
                                     paint_action_panel(ui, rect, &resp, self, &decks, data);
+                                } else if cell == 0 {
+                                    // 第一格「新建卡组」（拍板 20）：网格虚线卡同款行为
+                                    // ——点击只上报，双筛直建 / 开浮层由 app.rs 统一判定；
+                                    // 面板展开时置灰层盖在本层之上收点击（veil_over）。
+                                    new_request |= paint_list_new_card(ui, rect, &resp);
+                                    veil_over(
+                                        ui,
+                                        rect,
+                                        &resp,
+                                        cell,
+                                        selected_cell,
+                                        veil_t,
+                                        veil_exempt_cell,
+                                        &mut self.selected,
+                                        &mut self.panel_opened_at,
+                                    );
+                                } else if cell == 1 {
+                                    // 第二格「继续编辑」（拍板 20）：无上次编辑置灰不可点
+                                    // （[paint_list_continue_card] 返回 false）；点击同网格
+                                    // 第二格 = 请求进编辑器。
+                                    if paint_list_continue_card(ui, rect, &resp, last_edited) {
+                                        if let Some(d) = last_edited {
+                                            self.requested_edit = Some(d.id.clone());
+                                        }
+                                    }
+                                    veil_over(
+                                        ui,
+                                        rect,
+                                        &resp,
+                                        cell,
+                                        selected_cell,
+                                        veil_t,
+                                        veil_exempt_cell,
+                                        &mut self.selected,
+                                        &mut self.panel_opened_at,
+                                    );
                                 } else {
                                     if resp.clicked() {
                                         let want = (cell >= 2).then(|| decks[cell - 2].id.clone());
@@ -1522,8 +1564,105 @@ fn paint_action_panel(
     let _ = data;
 }
 
+/// 列表视图第一格「新建卡组」（拍板 20 / #104 批注落点）：网格虚线卡（[paint_new_card]）
+/// 的列表形态——行为同款（悬停过渡 / 点击上报），形态只留居中文本（行高 28 无副文案
+/// 无「+」无虚线框）。
+fn paint_list_new_card(ui: &mut egui::Ui, rect: Rect, resp: &egui::Response) -> bool {
+    let painter = ui.painter();
+    // M-04：悬停过渡（背景白 → 淡灰 + 文本暗灰 → ink，同网格虚线卡 token 同步渐变）。
+    let t = anim::toggle(
+        ui.ctx(),
+        Id::unique("decks_list_new_hover"),
+        resp.hovered(),
+        style::MOTION_SMALL,
+    );
+    painter.rect_filled(rect, 0.0, blend(style::BG, style::SURFACE2, t));
+    // hair 分隔与列表条目同款（右线 + 底线）——行格结构，随占位格保留。
+    painter.line_segment(
+        [rect.right_top(), rect.right_bottom()],
+        Stroke::new(1.0, style::HAIR),
+    );
+    painter.line_segment(
+        [rect.left_bottom(), rect.right_bottom()],
+        Stroke::new(1.0, style::HAIR),
+    );
+    // 文本恒 INK = 网格虚线卡标题同色（那边的「+」/虚线框的 blend(DIM, INK, t) 因
+    // blend 只取 RGB 丢 alpha，静置渲染同样是黑——快照已固化的现行观感，此处直取同值）。
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        "新建卡组",
+        style::medium_font(11.0),
+        style::INK,
+    );
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, "新建卡组"));
+    resp.clicked()
+}
+
+/// 列表视图第二格「继续编辑」（拍板 20）：[paint_continue_card] 的列表形态——文案
+/// 两态同款（有上次编辑 = 「上次编辑 + 卡组名」；无 = 「继续编辑」置灰不可点），
+/// 只留居中文本（无灰图标无副文案行）。返回 true = 已点击且可用。
+fn paint_list_continue_card(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    resp: &egui::Response,
+    last: Option<&Deck>,
+) -> bool {
+    let enabled = last.is_some();
+    let painter = ui.painter();
+    // 置灰 = 不可点：悬停过渡与背景渐变都只在可用态发生（网格虚线卡同款闸法）。
+    let t = anim::toggle(
+        ui.ctx(),
+        Id::unique("decks_list_continue_hover"),
+        resp.hovered() && enabled,
+        style::MOTION_SMALL,
+    );
+    painter.rect_filled(rect, 0.0, blend(style::BG, style::SURFACE2, t));
+    // hair 分隔与列表条目同款（右线 + 底线）——行格结构，随占位格保留。
+    painter.line_segment(
+        [rect.right_top(), rect.right_bottom()],
+        Stroke::new(1.0, style::HAIR),
+    );
+    painter.line_segment(
+        [rect.left_bottom(), rect.right_bottom()],
+        Stroke::new(1.0, style::HAIR),
+    );
+    let label = match last {
+        Some(d) => format!("上次编辑 {}", d.name),
+        None => "继续编辑".to_owned(),
+    };
+    let color = if enabled { style::INK } else { style::DIM };
+    // 超宽省略（网格卡组名副文案同款 elided + hover 全名浮层）。
+    let text = elided(
+        ui,
+        &label,
+        style::medium_font(11.0),
+        color,
+        rect.width() - 12.0,
+    );
+    if enabled && text.elided && resp.hovered() {
+        resp.show_tooltip_text(&label);
+    }
+    let center = rect.center();
+    painter.galley(center - text.size() / 2.0, text, color);
+    // 无障碍名与网格第二格一致（读屏 / kittest 同一查询入口）。
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::accesskit::Role::Button,
+            enabled,
+            if enabled {
+                label.clone()
+            } else {
+                "继续编辑 暂无上次编辑".to_owned()
+            },
+        )
+    });
+    resp.clicked() && enabled
+}
+
 /// 列表条目（T47 / 草图 G3）：序号 / 主国 / 盟国 / 名称（国名前无方框）；官方卡组
 /// 数量不合法 = 序号位红「！」（不占号）；hover「！」整行居中替换为具体原因。
+/// 仅 cell ≥ 2（前两格 = 入口格，见 [paint_list_new_card] / [paint_list_continue_card]）。
 #[allow(clippy::too_many_arguments)]
 fn paint_list_item(
     ui: &mut egui::Ui,
@@ -1544,9 +1683,6 @@ fn paint_list_item(
         [rect.left_bottom(), rect.right_bottom()],
         Stroke::new(1.0, style::HAIR),
     );
-    if cell < 2 {
-        return; // cell 0/1 = 新建 / 继续编辑占位，不画条目（saturating_sub 会错拿 decks[0] 且 cell-1 溢出）
-    }
     let d = &decks[cell - 2];
     // 数量类违规（官方卡组）：总张数超 39 / 盟国超 12 / 同名超上限。
     let bad_reason = if d.mode == kz_core::MODE_OFFICIAL {

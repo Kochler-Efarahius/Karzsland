@@ -3317,6 +3317,14 @@ impl App {
                 // 锚相等会让 `ensure_loaded` 永不触发、页面停在旧库缓存。回到「尚未加载」
                 // 态，下一帧按 None 重读（值回默认、备份列表清空）——复用任务 1 的单一机制。
                 self.settings_page.mark_unloaded();
+                // 卡组 / DIY 页缓存同口径（fix-B7 补 fix-B5 任务 2 备注：store 停 None
+                // 后 refresh_decks / refresh_diy_index 早退，旧库列表会一直挂在页上）
+                // ——清空回落无库空态（与启动无库一致）；选中卡组指向已消失的旧库 id
+                // 一并清除（成功路径 refresh_after_restore 同款）。
+                self.decks = Vec::new();
+                self.decks_page.selected = None;
+                self.diy = Vec::new();
+                self.diy_editor.mark_library_unloaded();
                 self.toast.show(
                     ctx,
                     widgets::toast::Kind::Error,

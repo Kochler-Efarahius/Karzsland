@@ -204,7 +204,7 @@ fn decks_list_viewport_full() {
 /// 列表视图走真实入口：点页头「切换视图」钮（≡，无障碍 label）→ view_list 翻真，
 /// 列表可见非空白（回归：列表分支透明度曾反向写成淡出，实机整面空白）。
 /// 一行 5 条断言（#101③ + 决策 #104 追加批注「按 5 条修改」）：1440 标准窗下第一行
-/// = [新建占位][继续占位][卡组1][卡组2][卡组3]——条目 1 与 3 同行、条目 4 换行
+/// = [新建卡组][继续编辑][卡组1][卡组2][卡组3]——条目 1 与 3 同行、条目 4 换行
 /// （4 条时卡组 3 就会掉到第二行）；条目宽 ≈ (1185−4×8)/5 ≈ 230.6（4 等分是 290）。
 #[test]
 fn decks_list_view_toggled() {
@@ -220,7 +220,7 @@ fn decks_list_view_toggled() {
     let r1 = h.get_by_label("卡组 测试卡组 1").rect();
     let r3 = h.get_by_label("卡组 测试卡组 3").rect();
     let r4 = h.get_by_label("卡组 测试卡组 4").rect();
-    // 一行 5 条 = 第一行 [新建占位][继续占位][卡组1][卡组2][卡组3]：条目 1 与 3 同行、
+    // 一行 5 条 = 第一行 [新建卡组][继续编辑][卡组1][卡组2][卡组3]：条目 1 与 3 同行、
     // 条目 4 换行（4 条时卡组 3 就会掉到第二行）；条目宽 ≈ (1185−4×8)/5 ≈ 230.6
     // （4 等分是 290）。
     assert!(
@@ -242,6 +242,50 @@ fn decks_list_view_toggled() {
         r7.top()
     );
     h.snapshot("decks_list_view_toggled");
+}
+
+/// 拍板 20：列表视图前两格 = 网格同款入口（原 #104 批注占位格转正）——
+/// 「继续编辑」无上次编辑置灰不可点；有上次编辑点击进编辑器（同网格第二格链路，
+/// 走 app.rs requested_edit 消费）；「新建卡组」点击只上报 → app.rs `open_deck_new`
+/// 开浮层（无筛态，同网格虚线卡一条链）。
+#[test]
+fn decks_list_entries_click_and_gray() {
+    let mut h = decks_harness_fast(egui::vec2(1440.0, 794.0), deck_sample(), "list-entries");
+    goto_decks(&mut h);
+    with_app_mut(&h, |a| a.decks_page.view_list = true);
+    h.run();
+    // 无上次编辑：「继续编辑」置灰（网格虚线卡同款无障碍名 + disabled 位）。
+    let cont = h.get_by_label("继续编辑 暂无上次编辑");
+    assert!(
+        cont.accesskit_node().is_disabled(),
+        "列表视图无上次编辑时「继续编辑」应置灰"
+    );
+    cont.click();
+    h.run();
+    assert_eq!(
+        with_app(&h, |a| a.route.current),
+        kz_app::pages::Page::Decks,
+        "置灰「继续编辑」点击不应进编辑器"
+    );
+    // 有上次编辑：点击「上次编辑 测试卡组 3」→ 进编辑器（d2）。
+    with_app_mut(&h, |a| a.state.last_edited_deck = Some("d2".into()));
+    h.run();
+    h.get_by_label("上次编辑 测试卡组 3").click();
+    h.run();
+    with_app(&h, |a| {
+        assert_eq!(a.route.current, kz_app::pages::Page::DeckEdit);
+        assert_eq!(a.deck_edit.deck_id(), Some("d2"));
+    });
+    // 回列表：点「新建卡组」→ 开新建浮层（无筛态 = open_with 直开）。
+    goto_decks(&mut h);
+    with_app_mut(&h, |a| a.decks_page.view_list = true);
+    h.run();
+    h.get_by_label("新建卡组").click();
+    h.run();
+    assert!(
+        with_app(&h, |a| a.deck_new.is_open()),
+        "列表「新建卡组」点击应开新建浮层"
+    );
 }
 
 #[test]
@@ -818,6 +862,34 @@ fn decks_filter_hits_match_segments() {
     goto_decks(&mut h);
     h.run();
     with_app_mut(&h, |a| {
+        // A7 F1 口径卡组：满编 39 张 + 38 张对照。总部占位不在卡表——
+        // total_count() = 卡表 Σ 张数，满编 = DECK_CAP_CARDS(39)。
+        let mk = |id: &str, n: u16| {
+            let mut d = kz_core::Deck {
+                id: id.to_owned(),
+                name: "口径卡组".to_owned(),
+                mode: kz_core::MODE_OFFICIAL.to_string(),
+                main_nation: kz_core::Nation::SovietUnion,
+                ally_nation: kz_core::Nation::UnitedStates,
+                hq_name: None,
+                cards: Default::default(),
+                cover_card_id: None,
+                highlighted: false,
+                main_cap: None,
+                ally_cap: None,
+                ally_gold_allowed: None,
+                created_at: "2026-12-12T00:00:00Z".into(),
+                updated_at: "2026-12-12T00:00:00Z".into(),
+            };
+            for _ in 0..n {
+                d.add_card("7Z", 1);
+            }
+            d
+        };
+        a.decks.push(mk("d-full", kz_core::deck::DECK_CAP_CARDS));
+        a.decks
+            .push(mk("d-near", kz_core::deck::DECK_CAP_CARDS - 1));
+        assert_eq!(a.decks.last().unwrap().total_count(), 38);
         // 主国：样例全是苏联主国 → 全命中。
         a.decks_page.filter_main = Some(kz_core::Nation::SovietUnion);
         let hits = a.decks_page.filtered(&a.decks, &a.data);
@@ -827,11 +899,27 @@ fn decks_filter_hits_match_segments() {
         let hits = a.decks_page.filtered(&a.decks, &a.data);
         assert_eq!(hits.len(), 2, "星标筛选应命中 2 套");
         assert!(hits.iter().all(|d| d.highlighted));
-        // 张数·未满：样例都不到 39。清空后角标归零。
+        // 张数·已满（A7 F1）：39 张满编判「已满」；38 张对照不判。
+        // 修复前拿 DECK_CAP_TOTAL(40，含总部) 比 total_count()——满编官方卡组
+        // 39 >= 40 恒假，「已满」永远筛不出官方卡组（同开关两套口径）。
         a.decks_page.filter_star = None;
+        a.decks_page.filter_fullness = Some(true);
+        let hits = a.decks_page.filtered(&a.decks, &a.data);
+        assert_eq!(
+            hits.len(),
+            1,
+            "已满筛选应只命中满编 39 张那套（修复前 39>=40 恒空）"
+        );
+        assert_eq!(hits[0].id, "d-full", "已满应命中满编卡组");
+        // 张数·未满：其余全部（含 38 张对照），满编那套不落进未满。
         a.decks_page.filter_fullness = Some(false);
         let hits = a.decks_page.filtered(&a.decks, &a.data);
-        assert_eq!(hits.len(), a.decks.len(), "未满筛选应全命中");
+        assert_eq!(
+            hits.len(),
+            a.decks.len() - 1,
+            "未满筛选不应命中满编 39 张（修复前它落进未满）"
+        );
+        assert!(hits.iter().all(|d| d.id != "d-full"), "满编不应进未满");
         a.decks_page.filter_main = None;
         a.decks_page.filter_fullness = None;
         assert_eq!(a.decks_page.filter_count(), 0, "清空后角标应归零");

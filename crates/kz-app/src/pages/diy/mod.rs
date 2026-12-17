@@ -242,6 +242,16 @@ impl DiyPage {
         self.library_changed = true;
     }
 
+    /// 回到「库未加载」空缓存态（fix-B7 补 fix-B5 任务 2 备注：恢复后重开库失败
+    /// 分支用——store 停 None 后 refresh_cards / refresh_presets 不会再跑，右栏
+    /// DIY 库 / 模板列表会一直挂旧库数据；清空 = 与无库启动同款空态，不另起刷新链）。
+    pub fn mark_library_unloaded(&mut self) {
+        self.versions_of.clear();
+        self.st.cards_cache = Vec::new();
+        self.st.presets = Vec::new();
+        self.library_changed = false;
+    }
+
     /// T80 刷新钩子：取走「DIY 库内容有变更」标记（保存 / 删除 / zip 导入置位）。
     pub fn take_library_changed(&mut self) -> bool {
         std::mem::take(&mut self.library_changed)
