@@ -77,6 +77,17 @@ def seed(db):
                     ("b1", "基准", json.dumps(dict(version=1, objects=objects)), date, date))
 
 
+def frame_budget(dt, stages):
+    """dt 和阶段用时均为 ms。按后一个提交帧归类，间隔还包含事件循环等待。"""
+    late = [i for i, ms in enumerate(dt) if ms > 1000 / 144]
+    result = {"over_budget": len(late), "intervals": len(dt)}
+    if stages and late:
+        assert len(stages) == len(dt)
+        result["late_segments"] = [
+            round(st.mean(col), 3) for col in zip(*(stages[i] for i in late))]
+    return result
+
+
 def measure(label, user, page="home", frames=1):
     user.mkdir(exist_ok=True)
     if label != "fresh":
@@ -90,7 +101,7 @@ def measure(label, user, page="home", frames=1):
     guard = Timer(90, proc.kill)
     guard.start()
     result = {"label": label, "page": page}
-    samples, raw, mem = [], [], []
+    samples, raw, mem, stages = [], [], [], []
     def watch():
         while proc.poll() is None:
             try:
@@ -125,6 +136,8 @@ def measure(label, user, page="home", frames=1):
                     time.sleep(5)
                     result.update(idle_cpu_ms=cpu_ms(proc)-cpu, idle_memory=memory(proc))
                     close_test_window(proc)
+            elif line.startswith("STAGES "):
+                stages.append(tuple(map(float, line.split()[1:])))
             elif line.startswith("FRAME "):
                 samples.append(tuple(map(int, line.split()[1:])))
             elif frames > 1 and line.startswith("SUMMARY "):
@@ -143,6 +156,7 @@ def measure(label, user, page="home", frames=1):
         assert mem
         dt = [(b[0]-a[0])/1000 for a,b in zip(samples[79:], samples[80:])]
         draw = [s[1]/1000 for s in samples[80:]]
+        result.update(frame_budget(dt, stages[80:]))
         result.update(fps=round(1000/st.mean(dt), 1),
                       ms=[sorted(dt)[math.ceil(len(dt)*p)-1] for p in (.5,.95,.99)],
                       draw_ms=round(st.mean(draw), 3),

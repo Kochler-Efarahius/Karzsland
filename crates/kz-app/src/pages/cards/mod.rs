@@ -29,7 +29,9 @@ use kz_core::{
     cost_bucket, nation_label, rarity_label, sort_entry_hits, CardEntry, Category, Dim, DiyCard,
     FilterState, Nation, OfficialData, SortKey,
 };
+use kz_core::{has_relation_flag, Rarity, RELATION_LABELS};
 use kz_media::CardMedia;
+use std::collections::HashMap;
 
 /// ===== 列表视图参数（T17；样式口径 = 旧库 live.css 中性表：列距 10、缩略图 26×37）=====
 const LIST_ROW_PAD_H: f32 = 10.0;
@@ -51,19 +53,55 @@ const COMPACT_CELL_MIN_W: f32 = 140.0;
 /// 编辑器候选项（网格瓦片 / 列表行）右侧加卡角标槽宽。
 const ADD_SLOT: f32 = 20.0;
 
-/// facet 缓存按 `Dim as usize` 索引（顺序 = kz-core::Dim 声明序，D2）。
-const DIMS: [Dim; 10] = [
-    Dim::Search,
-    Dim::Category,
-    Dim::Branch,
-    Dim::Cost,
-    Dim::Nation,
-    Dim::Rarity,
-    Dim::Series,
-    Dim::Status,
-    Dim::Pool,
-    Dim::Relation,
-];
+#[derive(Default)]
+struct Facets {
+    branches: HashMap<String, usize>,
+    costs: HashMap<u8, usize>,
+    nations: HashMap<Nation, usize>,
+    rarities: HashMap<Rarity, usize>,
+    series: HashMap<String, usize>,
+    relations: HashMap<&'static str, usize>,
+}
+
+impl Facets {
+    // 命中条目计入所有分组。未命中时，只有已选维度可能因豁免自己而计入。
+    fn count(&mut self, filter: &FilterState, e: &CardEntry<'_>, hit: bool) {
+        let include = |dim, active| hit || (active && filter.passes_entry_excluding(e, Some(dim)));
+        let inc = |map: &mut HashMap<String, usize>, key: &str| {
+            if let Some(n) = map.get_mut(key) {
+                *n += 1;
+            } else {
+                map.insert(key.to_owned(), 1);
+            }
+        };
+        if include(Dim::Branch, !filter.branches.is_empty()) {
+            inc(&mut self.branches, e.card_type());
+        }
+        if include(Dim::Cost, !filter.costs.is_empty()) {
+            if let Some(k) = cost_bucket(e.cost()) {
+                *self.costs.entry(k).or_default() += 1;
+            }
+        }
+        if include(Dim::Nation, !filter.nations.is_empty()) {
+            *self.nations.entry(e.nation()).or_default() += 1;
+        }
+        if include(Dim::Rarity, !filter.rarities.is_empty()) {
+            *self.rarities.entry(e.rarity()).or_default() += 1;
+        }
+        if include(Dim::Series, !filter.series.is_empty()) {
+            inc(&mut self.series, e.series());
+        }
+        if let CardEntry::Official(c) = e {
+            if include(Dim::Relation, !filter.relations.is_empty()) {
+                for label in RELATION_LABELS {
+                    if has_relation_flag(c, label) {
+                        *self.relations.entry(label).or_default() += 1;
+                    }
+                }
+            }
+        }
+    }
+}
 
 /// 视图（C1：「卡片」「列表」两枚按钮，选中黑底）。内存态（任务卡：本次运行内记住），持久化随 T26。
 /// pub（T95）：kittest 快照测试经 set_view 驱动同一枚举值，基线绑定 UI 真实状态。
@@ -283,14 +321,11 @@ pub struct CardsPage {
     series_opts: Vec<String>,
     cost_opts: Vec<u8>,
     // ---- D2 派生缓存：筛选指纹不变时每帧零重算 ----
-    /// 筛选 / 排序 / 模式 / 条目数的指纹（不含视图与选中态）。
-    filter_fp: u64,
-    cache_ready: bool,
-    /// 各维度「豁免该维度」的命中下标（facet 计数基数）。
-    views: [Vec<usize>; 10],
+    filter_fp: Option<u64>,
+    diy_fp: u64,
+    facets: Facets,
     /// 当前筛选命中（排序后）；Rc 让每帧取用只加引用计数。
     hits: std::rc::Rc<Vec<usize>>,
-    hits_ready: bool,
 }
 
 impl CardsPage {
@@ -298,14 +333,29 @@ impl CardsPage {
         let mut types: Vec<String> = data.cards.iter().map(|c| c.card_type.clone()).collect();
         types.sort();
         types.dedup();
-        let branch_opts: Vec<(String, String)> = types
+        let mut branch_opts: Vec<(String, String)> = types
             .iter()
             .filter(|t| t.ends_with("单位"))
             .map(|t| (t.trim_end_matches("单位").to_owned(), t.clone()))
             .collect();
+        const BRANCH_ORDER: [&str; 5] = [
+            "步兵单位",
+            "战斗机单位",
+            "坦克单位",
+            "轰炸机单位",
+            "火炮单位",
+        ];
+        branch_opts.sort_by_key(|(_, full)| {
+            BRANCH_ORDER
+                .iter()
+                .position(|&s| s == full)
+                .unwrap_or(usize::MAX)
+        });
         let mut series_opts: Vec<String> = data.cards.iter().map(|c| c.series.clone()).collect();
         series_opts.sort();
         series_opts.dedup();
+        kz_core::sort_series_newest_first(&mut series_opts);
+        series_opts.retain(|s| s != "衍生物" && s != "中立");
         // 费用列 = 费用桶（≥12 并入「12+」，未来更高费用自动并入不加列）。
         let mut cost_opts: Vec<u8> = data
             .cards
@@ -327,7 +377,26 @@ impl CardsPage {
     /// 页数据源（T18 步骤 2）：官方 + DIY 列表按模式合成（零拷贝借用；DIY 列表由 App 层传入，
     /// M9 前为空）。`base_nations` = 编辑器候选宇宙锁（主/盟/中立 + 可构筑）；
     /// 卡牌库 None = 全量。不借 `self`——返回值生命周期只挂在 data / diy 上。
-    fn entries<'a>(&self, data: &'a OfficialData, diy: &'a [DiyCard]) -> Vec<CardEntry<'a>> {
+    fn entries<'a>(&mut self, data: &'a OfficialData, diy: &'a [DiyCard]) -> Vec<CardEntry<'a>> {
+        // DIY 原地编辑或恢复备份时条目数可能不变。每次构建条目域只散列一次。
+        if self.mode != CardMode::Official {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            for d in diy {
+                (
+                    &d.code,
+                    &d.name,
+                    d.nation,
+                    d.cost,
+                    d.rarity,
+                    &d.card_type,
+                    &d.series,
+                    &d.text,
+                )
+                    .hash(&mut h);
+            }
+            self.diy_fp = h.finish();
+        }
         let allowed = self.base_nations.as_deref();
         let official = data
             .cards
@@ -630,81 +699,37 @@ impl CardsPage {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         (self.mode as u8).hash(&mut h);
         (self.sort as u8).hash(&mut h);
-        self.filter.search.hash(&mut h);
-        self.filter.invert.hash(&mut h);
-        self.filter.category.label().hash(&mut h);
-        for v in &self.filter.branches {
-            v.hash(&mut h);
-        }
-        for v in &self.filter.costs {
-            v.hash(&mut h);
-        }
-        for v in &self.filter.nations {
-            v.hash(&mut h);
-        }
-        for v in &self.filter.rarities {
-            v.hash(&mut h);
-        }
-        for v in &self.filter.series {
-            v.hash(&mut h);
-        }
-        for v in &self.filter.status {
-            v.hash(&mut h);
-        }
-        for v in &self.filter.pools {
-            v.hash(&mut h);
-        }
-        for v in &self.filter.relations {
-            v.hash(&mut h);
-        }
+        self.filter.hash(&mut h);
+        self.diy_fp.hash(&mut h);
         self.buildable_only.hash(&mut h);
-        self.base_nations.as_ref().map(Vec::len).hash(&mut h);
+        self.base_nations.hash(&mut h);
         entries_len.hash(&mut h);
         h.finish()
     }
 
-    /// 指纹变了才重建 facet 视图（每维一次全量；不变时零成本）。
+    /// 同一份结果供顶栏、侧栏和网格复用。筛选点击后，同帧后续分组可立即取新计数。
     fn ensure_views(&mut self, entries: &[CardEntry<'_>]) {
         let fp = self.filter_fp(entries.len());
-        if self.cache_ready && fp == self.filter_fp {
+        if self.filter_fp == Some(fp) {
             return;
         }
-        for (i, dim) in DIMS.iter().enumerate() {
-            self.views[i] = (0..entries.len())
-                .filter(|&k| self.filter.passes_entry_excluding(&entries[k], Some(*dim)))
-                .collect();
+        let mut facets = Facets::default();
+        let mut hits = Vec::with_capacity(entries.len());
+        for (i, entry) in entries.iter().enumerate() {
+            let hit = self.filter.matches_entry(entry);
+            if hit {
+                hits.push(i);
+            }
+            facets.count(&self.filter, entry, hit);
         }
-        self.filter_fp = fp;
-        self.cache_ready = true;
-        self.hits_ready = false;
-    }
-
-    /// facet 计数（D2）：基数 = 豁免该维度的命中视图，只对每个选项跑一次廉价判定。
-    fn facet_count(
-        &mut self,
-        entries: &[CardEntry<'_>],
-        dim: Dim,
-        keep: impl Fn(&CardEntry<'_>) -> bool,
-    ) -> usize {
-        self.ensure_views(entries);
-        self.views[dim as usize]
-            .iter()
-            .filter(|&&i| keep(&entries[i]))
-            .count()
-    }
-
-    /// 当前筛选命中（排序后，条目域）。指纹不变时返回缓存（Rc 只加引用计数）。
-    fn hits_cached(&mut self, entries: &[CardEntry<'_>]) -> std::rc::Rc<Vec<usize>> {
-        self.ensure_views(entries);
-        if self.hits_ready {
-            return self.hits.clone();
-        }
-        let mut hits: Vec<usize> = (0..entries.len())
-            .filter(|&i| self.filter.matches_entry(&entries[i]))
-            .collect();
         sort_entry_hits(entries, &mut hits, self.sort);
         self.hits = std::rc::Rc::new(hits);
-        self.hits_ready = true;
+        self.facets = facets;
+        self.filter_fp = Some(fp);
+    }
+
+    fn hits_cached(&mut self, entries: &[CardEntry<'_>]) -> std::rc::Rc<Vec<usize>> {
+        self.ensure_views(entries);
         self.hits.clone()
     }
 
@@ -989,6 +1014,89 @@ mod tests {
     }
 
     #[test]
+    fn cached_facets_match_full_scans_after_filter_changes() {
+        let data = data();
+        let mut page = CardsPage::new(&data);
+        let entries = page.entries(&data, &[]);
+        let mut filters = vec![FilterState::default()];
+        let mut f = FilterState::default();
+        f.costs.extend([1, 12]);
+        filters.push(f.clone());
+        f.nations.insert(Nation::Germany);
+        filters.push(f.clone());
+        f.branches.insert("步兵单位".into());
+        f.series.insert(entries[0].series().to_owned());
+        f.rarities.insert(Rarity::Silver);
+        f.relations.insert("老兵".into());
+        filters.push(f.clone());
+        f.invert = true;
+        filters.push(f.clone());
+        f.search = "坦克".into();
+        filters.push(f);
+        for filter in filters {
+            page.filter = filter;
+            let hits = page.hits_cached(&entries);
+            assert!(std::rc::Rc::ptr_eq(&hits, &page.hits_cached(&entries)));
+            let f = &page.filter;
+            assert_eq!(
+                hits.len(),
+                entries.iter().filter(|e| f.matches_entry(e)).count()
+            );
+            let counts = &page.facets;
+            macro_rules! check {
+                ($dim:ident, $map:ident, $keys:expr, $pred:expr) => {
+                    for key in $keys {
+                        let expected = entries
+                            .iter()
+                            .filter(|e| {
+                                f.passes_entry_excluding(e, Some(Dim::$dim)) && ($pred)(e, &key)
+                            })
+                            .count();
+                        assert_eq!(
+                            counts.$map.get(&key).copied().unwrap_or(0),
+                            expected,
+                            "{key:?}"
+                        );
+                    }
+                };
+            }
+            check!(Cost, costs, 0..=12, |e: &CardEntry, k: &u8| cost_bucket(
+                e.cost()
+            ) == Some(*k));
+            check!(
+                Nation,
+                nations,
+                [Nation::Germany, Nation::Japan],
+                |e: &CardEntry, n: &Nation| e.nation() == *n
+            );
+            check!(
+                Rarity,
+                rarities,
+                [Rarity::Silver],
+                |e: &CardEntry, r: &Rarity| e.rarity() == *r
+            );
+            check!(
+                Relation,
+                relations,
+                RELATION_LABELS,
+                |e: &CardEntry, l: &&str| matches!(e, CardEntry::Official(c) if has_relation_flag(c, l))
+            );
+            check!(
+                Branch,
+                branches,
+                ["步兵单位".to_owned()],
+                |e: &CardEntry, k: &String| e.card_type() == k
+            );
+            check!(
+                Series,
+                series,
+                page.series_opts.clone(),
+                |e: &CardEntry, k: &String| e.series() == k
+            );
+        }
+    }
+
+    #[test]
     fn filter_counts_match_data_facts() {
         let data = data();
         let mut page = CardsPage::new(&data);
@@ -1148,14 +1256,20 @@ mod tests {
             thumb_rel: String::new(),
             layout: serde_json::Value::Null,
         };
-        let diy_one = vec![diy_card];
+        let mut diy_one = vec![diy_card];
         page.mode = CardMode::Mixed;
         assert_eq!(page.hit_count(&data, &diy_one), 1746, "混合 = 1745 + 1");
         page.mode = CardMode::Diy;
         assert_eq!(page.hit_count(&data, &diy_one), 1, "DIY 模式 = 库内 1 张");
         page.filter.search = "试作".into();
         assert_eq!(page.hit_count(&data, &diy_one), 1, "DIY 卡按名搜索命中");
+        diy_one[0].name = "改名".into();
+        assert_eq!(page.hit_count(&data, &diy_one), 0);
         page.filter.search.clear();
+        diy_one[0].cost = Some(13);
+        assert_eq!(page.hit_count(&data, &diy_one), 1);
+        assert_eq!(page.facets.costs.get(&12), Some(&1));
+        assert!(page.facets.relations.is_empty());
         page.filter.pools.insert("可构筑".into());
         assert_eq!(
             page.hit_count(&data, &diy_one),

@@ -28,7 +28,7 @@ inject("main.rs", 'tracing::info!(cards = data.cards.len(), "启动");',
 inject("sw/mod.rs", "struct SwApp {", """
     bench_n: usize,
     bench_limit: usize,
-    samples: Vec<(u128, u128)>,
+    samples: Vec<(u128, u128, [f32; 5])>,
 """)
 inject("sw/mod.rs", "next_repaint: None,", """
     bench_n: 0,
@@ -36,6 +36,7 @@ inject("sw/mod.rs", "next_repaint: None,", """
     samples: Vec::with_capacity(600),
 """)
 inject("sw/frame.rs", "let mut raw = self.egui_state.take_egui_input(&self.window);", """
+    let before = [self.seg.ui, self.seg.tex, self.seg.tess, self.seg.mesh, self.seg.present];
     if self.bench_limit > 0 && self.bench_n > 0 {
         let pos = self.window.inner_size();
         raw.events.push(egui::Event::PointerMoved(egui::pos2(
@@ -60,9 +61,11 @@ inject("sw/frame.rs", "self.seg.present += seg_t0.elapsed().as_secs_f32() * 1000
         }
         self.bench_n += 1;
         if self.bench_limit > 0 {
-            self.samples.push((stamp, draw));
+            let after = [self.seg.ui, self.seg.tex, self.seg.tess, self.seg.mesh, self.seg.present];
+            self.samples.push((stamp, draw, std::array::from_fn(|i| after[i] - before[i])));
             if self.bench_n >= self.bench_limit {
-                for (end, duration) in &self.samples {
+                for (end, duration, [ui, tex, tess, mesh, present]) in &self.samples {
+                    println!("STAGES {ui:.4} {tex:.4} {tess:.4} {mesh:.4} {present:.4}");
                     println!("FRAME {end} {duration}");
                 }
                 println!("SUMMARY {} {} {} {} {} {} {}", self.seg.ui, self.seg.tex,

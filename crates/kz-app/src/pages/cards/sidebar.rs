@@ -7,10 +7,7 @@ use egui::{vec2, Color32, Id, Sense, Stroke};
 use crate::style;
 use crate::widgets::nation_grid::{NationGrid, NationRow};
 use crate::widgets::pixel;
-use kz_core::{
-    cost_bucket, has_relation_flag, rarity_label, sort_series_newest_first, CardEntry,
-    CategoryFilter, Dim, Nation, Rarity, RELATION_LABELS,
-};
+use kz_core::{rarity_label, CardEntry, CategoryFilter, Dim, Nation, Rarity, RELATION_LABELS};
 
 use super::*;
 
@@ -216,10 +213,7 @@ impl CardsPage {
         group_rule(ui);
 
         // 命中数（样机 `.kz-fcount`：13px 粗数字 + 「张命中」，块底 hair 线）。
-        let total = entries
-            .iter()
-            .filter(|e| self.filter.matches_entry(e))
-            .count();
+        let total = self.hits_cached(entries).len();
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(fmt_thousands(total)).font(style::count_font()));
@@ -253,33 +247,16 @@ impl CardsPage {
         if section(ui, "兵种", !self.filter.branches.is_empty()) {
             self.filter.branches.clear();
         }
-        let opts = self.branch_opts.clone();
-        const BRANCH_ORDER: [&str; 5] = [
-            "步兵单位",
-            "战斗机单位",
-            "坦克单位",
-            "轰炸机单位",
-            "火炮单位",
-        ];
-        let mut ordered: Vec<_> = BRANCH_ORDER
-            .iter()
-            .filter_map(|p| opts.iter().find(|(_, f)| f == p))
-            .cloned()
-            .collect();
-        for o in &opts {
-            if !ordered.iter().any(|(_, f)| f == &o.1) {
-                ordered.push(o.clone());
-            }
-        }
+        // 同组计数豁免自身，整组选项共用一次检查。
+        self.ensure_views(entries);
         // T96 返工：样式换套装行模样（无框文本行、计数右贴；需求方拍板），列序保持今早 2 列。
         let branch_cell_w = (ui.available_width() - 8.0) / 2.0;
         egui::Grid::new("kz_branch")
             .num_columns(2)
             .spacing([8.0, 2.0])
             .show(ui, |ui| {
-                for (i, (label, full)) in ordered.iter().enumerate() {
-                    let n =
-                        self.facet_count(entries, Dim::Branch, |e| e.card_type() == full.as_str());
+                for (i, (label, full)) in self.branch_opts.iter().enumerate() {
+                    let n = self.facets.branches.get(full).copied().unwrap_or(0);
                     let selected = self.filter.branches.contains(full);
                     if series_row(
                         ui,
@@ -320,8 +297,6 @@ impl CardsPage {
         if section(ui, "国家", !self.filter.nations.is_empty()) {
             self.filter.nations.clear();
         }
-        // facet 计数先算进局部表、选中集克隆：count/selected 持局部借用，
-        // on_toggle 才能拿到 &mut self.filter（借位互不交叠）。
         let rows = self.nation_rows.clone().unwrap_or_else(|| {
             vec![
                 NationRow {
@@ -353,19 +328,8 @@ impl CardsPage {
                 },
             ]
         });
-        let nations_all: Vec<Nation> = rows
-            .iter()
-            .flat_map(|r| r.nations.iter().copied())
-            .collect();
-        let counts: std::collections::HashMap<Nation, usize> = nations_all
-            .iter()
-            .map(|&n| {
-                (
-                    n,
-                    self.facet_count(entries, Dim::Nation, |e| e.nation() == n),
-                )
-            })
-            .collect();
+        self.ensure_views(entries);
+        let counts = &self.facets.nations;
         let selected = self.filter.nations.clone();
         NationGrid {
             cell_h: crate::widgets::nation_grid::CELL_H,
@@ -391,12 +355,13 @@ impl CardsPage {
         // T96 返工：样式换套装行模样（无框行 + 色点 + 计数右贴；需求方拍板），列序保持今早 2 列。
         let rarities = [Rarity::Gold, Rarity::Iron, Rarity::Silver, Rarity::Bronze];
         let rarity_cell_w = (ui.available_width() - 8.0) / 2.0;
+        self.ensure_views(entries);
         egui::Grid::new("kz_rarity")
             .num_columns(2)
             .spacing([8.0, 2.0])
             .show(ui, |ui| {
                 for (i, r) in rarities.into_iter().enumerate() {
-                    let n = self.facet_count(entries, Dim::Rarity, |e| e.rarity() == r);
+                    let n = self.facets.rarities.get(&r).copied().unwrap_or(0);
                     let selected = self.filter.rarities.contains(&r);
                     if series_row(
                         ui,
@@ -428,16 +393,14 @@ impl CardsPage {
         if section(ui, "套装", !self.filter.series.is_empty()) {
             self.filter.series.clear();
         }
-        let mut opts = self.series_opts.clone();
-        sort_series_newest_first(&mut opts);
-        opts.retain(|s| s != "衍生物" && s != "中立");
+        self.ensure_views(entries);
         let cell_w = (ui.available_width() - 8.0) / 2.0; // setlist 列距 8
         egui::Grid::new("kz_series")
             .num_columns(2)
             .spacing([8.0, 2.0]) // 样机 `.kz-setlist { gap: 2px 8px }`
             .show(ui, |ui| {
-                for (i, s) in opts.iter().enumerate() {
-                    let n = self.facet_count(entries, Dim::Series, |e| e.series() == s.as_str());
+                for (i, s) in self.series_opts.iter().enumerate() {
+                    let n = self.facets.series.get(s).copied().unwrap_or(0);
                     let selected = self.filter.series.contains(s);
                     if series_row(
                         ui,
@@ -507,15 +470,13 @@ impl CardsPage {
             self.filter.relations.clear();
         }
         let rel_cell_w = (ui.available_width() - 8.0) / 2.0;
+        self.ensure_views(entries);
         egui::Grid::new("kz_relation")
             .num_columns(2)
             .spacing([8.0, 2.0])
             .show(ui, |ui| {
                 for (i, label) in RELATION_LABELS.into_iter().enumerate() {
-                    let n = self.facet_count(entries, Dim::Relation, |e| match e {
-                        CardEntry::Official(c) => has_relation_flag(c, label),
-                        CardEntry::Diy(_) => false,
-                    });
+                    let n = self.facets.relations.get(label).copied().unwrap_or(0);
                     let selected = self.filter.relations.contains(label);
                     if series_row(
                         ui,
@@ -546,14 +507,10 @@ impl CardsPage {
     }
 
     fn histogram(&mut self, ui: &mut egui::Ui, entries: &[CardEntry<'_>], opts: &[u8]) {
+        self.ensure_views(entries);
         let counts: Vec<(u8, usize)> = opts
             .iter()
-            .map(|&k| {
-                (
-                    k,
-                    self.facet_count(entries, Dim::Cost, |e| cost_bucket(e.cost()) == Some(k)),
-                )
-            })
+            .map(|&k| (k, self.facets.costs.get(&k).copied().unwrap_or(0)))
             .collect();
         let max = counts.iter().map(|(_, n)| *n).max().unwrap_or(1).max(1);
         const COL_W: f32 = 26.0;

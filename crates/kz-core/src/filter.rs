@@ -59,7 +59,7 @@ pub fn cost_bucket(cost: Option<u8>) -> Option<u8> {
 }
 
 /// 类别筛选（含「全部」）。
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash)]
 pub enum CategoryFilter {
     #[default]
     All,
@@ -132,7 +132,7 @@ pub enum Dim {
 }
 
 /// 筛选状态（卡牌库页持有；组内多选 = OR，反选把整组变排除）。
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Hash)]
 pub struct FilterState {
     pub search: String,
     pub invert: bool,
@@ -368,18 +368,16 @@ pub fn sort_entry_hits(entries: &[CardEntry<'_>], hits: &mut [usize], key: SortK
         SortKey::Cost => hits.sort_by_key(|&i| {
             (
                 entries[i].cost().unwrap_or(u8::MAX),
-                entries[i].name().to_owned(),
-                entries[i].id().to_owned(),
+                entries[i].name(),
+                entries[i].id(),
             )
         }),
-        SortKey::Name => {
-            hits.sort_by_key(|&i| (entries[i].name().to_owned(), entries[i].id().to_owned()))
-        }
+        SortKey::Name => hits.sort_by_key(|&i| (entries[i].name(), entries[i].id())),
         SortKey::Release => hits.sort_by_key(|&i| {
             (
                 series_rank(entries[i].series()),
-                entries[i].name().to_owned(),
-                entries[i].id().to_owned(),
+                entries[i].name(),
+                entries[i].id(),
             )
         }),
     }
