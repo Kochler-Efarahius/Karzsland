@@ -94,7 +94,11 @@ pub fn panel(
     let avail = ui.max_rect();
     let panel = pixel::snap_rect(
         Rect::from_center_size(
-            egui::Pos2::new(avail.center().x, avail.center().y + Overlay::rise_offset(t)),
+            // 减少动效（产品 106）：闸在 rise_offset 单点（位移直接到位，透明度照常）。
+            egui::Pos2::new(
+                avail.center().x,
+                avail.center().y + Overlay::rise_offset(ui.ctx(), t),
+            ),
             size,
         ),
         ui.ctx().pixels_per_point(),

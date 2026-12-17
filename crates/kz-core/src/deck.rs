@@ -45,9 +45,14 @@ pub struct Deck {
     /// 封面卡；None = 渲染时按旧库规则从主国卡池取（T27）。
     pub cover_card_id: Option<String>,
     pub highlighted: bool,
-    /// 自定义上限；None = 用 T30 规则默认（主 39 / 盟 12 / 盟国禁金）。DIY 卡组 M9 起用。
+    /// DIY 自定义上限（T82b：新建 DIY 卡组时随行存档——旧库 decks 表同款三列）。
+    /// `main_cap` = **主国侧张数上限（含总部占位 1）**，旧库 decks.py main_cap 口径
+    /// （main_count = 主卡 + 总部；总部不在卡表，判定恒 +1）。官方模式不做主国侧判定
+    /// （历史总数覆盖语义见 [`cap_cards`]）。None = 缺省 [`DIY_MAIN_CAP_DEFAULT`]。
     pub main_cap: Option<u16>,
+    /// DIY 盟国侧张数上限；None = 缺省 [`ALLY_CAP_DEFAULT`]。
     pub ally_cap: Option<u16>,
+    /// DIY 盟国金卡放行开关；None/Some(false) = 禁。官方模式恒禁（#30）。
     pub ally_gold_allowed: Option<bool>,
     /// ISO8601 UTC（kz-store 注入）。
     pub created_at: String,
@@ -252,10 +257,37 @@ pub const DECK_CAP_TOTAL: u16 = 40;
 pub const DECK_CAP_CARDS: u16 = DECK_CAP_TOTAL - 1;
 /// 盟国张数上限默认值（39 的子集；卡组可设 `ally_cap` 覆盖）。
 pub const ALLY_CAP_DEFAULT: u16 = 12;
+/// DIY 主国侧上限默认值（决策 #114③ 照旧代码：旧库 `decks.py` 校验 fallback 28）。
+/// 口径 = **主国侧张数含总部占位 1**，故可容主卡 27 张；盟国默认即 [`ALLY_CAP_DEFAULT`]。
+pub const DIY_MAIN_CAP_DEFAULT: u16 = 28;
 
-/// 该卡组的卡表张数上限（自定义优先，默认 [`DECK_CAP_CARDS`]）。
-/// 规则引擎与界面页脚共用这一处，避免 39 这个字面量散落各页。
+/// DIY 模式上限三值：(主国侧上限【含总部 1】, 盟国上限, 盟国金卡放行)。
+/// 存档优先（T82b 路线 B：新建 DIY 卡组时随行落库），缺省照旧代码 28/12/禁金
+/// （决策 #114③；旧库 decks.py `_as_int(row.get("main_cap"), 28)` 同源）。
+/// 官方模式不走此函数（#30 固定规则，分流见 [`validate_deck`]）。
+pub fn diy_caps(deck: &Deck) -> (u16, u16, bool) {
+    (
+        deck.main_cap.unwrap_or(DIY_MAIN_CAP_DEFAULT),
+        deck.ally_cap.unwrap_or(ALLY_CAP_DEFAULT),
+        deck.ally_gold_allowed.unwrap_or(false),
+    )
+}
+
+/// 盟国金卡是否放行：仅 DIY 模式读存档开关（缺省禁）；官方模式恒禁（#30）。
+fn ally_gold_ok(deck: &Deck) -> bool {
+    deck.mode == MODE_DIY && deck.ally_gold_allowed.unwrap_or(false)
+}
+
+/// 该卡组的卡表张数上限（规则引擎与界面页脚共用这一处，避免 39 字面量散落各页）：
+/// - DIY 模式（[`MODE_DIY`]）= 主国上限 + 盟国上限 − 总部 1（总部计入主国上限，
+///   旧库 `total_cap = main_cap + ally_cap`、`total + 1 > total_cap` 同口径；
+///   缺省 28+12−1 = 39）；
+/// - 官方模式 = 存档 `main_cap` 优先（历史总数覆盖语义），默认 [`DECK_CAP_CARDS`]。
 pub fn cap_cards(deck: &Deck) -> u16 {
+    if deck.mode == MODE_DIY {
+        let (m, a, _) = diy_caps(deck);
+        return m.saturating_add(a).saturating_sub(1);
+    }
     deck.main_cap.unwrap_or(DECK_CAP_CARDS)
 }
 
@@ -389,12 +421,33 @@ pub fn copy_cap(rarity: crate::model::Rarity) -> u8 {
 /// 违规项（UI 显示原因用；Display 中文）。
 #[derive(Debug, Clone, PartialEq)]
 pub enum Violation {
-    MainCap { count: u16, cap: u16 },
-    AllyCap { count: u16, cap: u16 },
-    CopyCap { code: String, count: u8, cap: u8 },
-    NationNotAllowed { code: String },
-    NotBuildable { code: String },
-    AllyGold { code: String },
+    MainCap {
+        count: u16,
+        cap: u16,
+    },
+    /// DIY 主国侧超限（T82b）：count 含总部占位 1（旧库 main_count 口径）。
+    MainSideCap {
+        count: u16,
+        cap: u16,
+    },
+    AllyCap {
+        count: u16,
+        cap: u16,
+    },
+    CopyCap {
+        code: String,
+        count: u8,
+        cap: u8,
+    },
+    NationNotAllowed {
+        code: String,
+    },
+    NotBuildable {
+        code: String,
+    },
+    AllyGold {
+        code: String,
+    },
     AllyMissing,
     AllyEqMain,
 }
@@ -403,6 +456,9 @@ impl std::fmt::Display for Violation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::MainCap { count, cap } => write!(f, "卡组 {count} 张超过总数上限 {cap}"),
+            Self::MainSideCap { count, cap } => {
+                write!(f, "主国卡 {count} 张超过上限 {cap}（含总部）")
+            }
             Self::AllyCap { count, cap } => write!(f, "盟国卡 {count} 张超过上限 {cap}"),
             Self::CopyCap { code, count, cap } => write!(f, "{code} {count} 张超过同名上限 {cap}"),
             Self::NationNotAllowed { code } => write!(f, "{code} 不属于主国/盟国/中立"),
@@ -415,16 +471,20 @@ impl std::fmt::Display for Violation {
 }
 
 /// 整卡组违规列表（product-spec 39 口径基础上的 T30 实装；脏卡码跳过不崩）。
+/// 上限分流（T82b）：DIY 模式走自定义上限（存档三值，缺省 28/12/禁金，主国侧含总部）；
+/// 官方模式固定 #30 规则（39 卡 + 盟 12 子集 + 盟国禁金）。
 pub fn validate_deck(deck: &Deck, data: &crate::index::OfficialData) -> Vec<Violation> {
     let mut out = Vec::new();
     if deck.ally_nation == deck.main_nation {
         out.push(Violation::AllyEqMain);
     }
-    // main_cap 语义 = 卡组**总卡数**上限（默认 39，HQ 不计）；ally 12 是它的子集。
+    let diy = deck.mode == MODE_DIY;
+    let ally_gold_ok = ally_gold_ok(deck);
+    // 总数上限：DIY = 主国 + 盟国 − 总部（见 cap_cards）；官方 = 39（HQ 不计）。
     let main_cap = cap_cards(deck);
     let ally_cap = cap_ally(deck);
-    let ally_gold_ok = deck.ally_gold_allowed.unwrap_or(false);
     let mut ally_n = 0u16;
+    let mut main_side_n = 0u16;
     for (code, &n) in &deck.cards {
         let Some(&idx) = data.by_id.get(code) else {
             continue;
@@ -453,6 +513,9 @@ pub fn validate_deck(deck: &Deck, data: &crate::index::OfficialData) -> Vec<Viol
         }
         if ally_side {
             ally_n += n as u16;
+        } else {
+            // 主国侧 = 主国 + 中立（旧库 main_count = total − ally 同口径；未知码跳过）。
+            main_side_n += n as u16;
         }
     }
     // 总数按卡表全部张数（含未知/DIY 码，不能被脏码少算）；HQ 不在卡表。
@@ -468,6 +531,17 @@ pub fn validate_deck(deck: &Deck, data: &crate::index::OfficialData) -> Vec<Viol
             count: ally_n,
             cap: ally_cap,
         });
+    }
+    // DIY 主国侧上限（含总部占位 1——总部恒在，默认总部映射；仅官方已知码计数）。
+    if diy {
+        let (m, _, _) = diy_caps(deck);
+        let with_hq = main_side_n.saturating_add(1);
+        if with_hq > m {
+            out.push(Violation::MainSideCap {
+                count: with_hq,
+                cap: m,
+            });
+        }
     }
     out
 }
@@ -662,20 +736,26 @@ fn can_add_side(
     {
         return Err("不属于主国/盟国/中立".into());
     }
-    if ally_side && rarity == Rarity::Gold && !deck.ally_gold_allowed.unwrap_or(false) {
+    if ally_side && rarity == Rarity::Gold && !ally_gold_ok(deck) {
         return Err("盟国金卡".into());
     }
     let cap = copy_cap(rarity);
     if current_count + 1 > cap {
         return Err(format!("同名上限 {cap} 张"));
     }
-    // 盟国子上限（≤12）先判，再判卡组总数上限（39，含盟国；HQ 不占）。
+    // 侧上限先判，再判卡组总数上限（39，含盟国；HQ 不占）。
     // 旧库 `deck-rules.json`：total 40 含 HQ = 39 张卡 + HQ 1；allyMax 12 是 39 的子集。
-    let (_, ally_n) = side_counts(deck, data);
+    // T82b：DIY 模式另有主国侧上限（含总部 1——总部恒占位，可容主卡 = m − 1）。
+    let (main_n, ally_n) = side_counts(deck, data);
     if ally_side {
         let ally_cap = cap_ally(deck);
         if ally_n + 1 > ally_cap {
             return Err(format!("盟国 {ally_cap} 张上限"));
+        }
+    } else if deck.mode == MODE_DIY {
+        let (m, _, _) = diy_caps(deck);
+        if main_n + 1 + 1 > m {
+            return Err(format!("主国 {m} 张上限（含总部）"));
         }
     }
     let total_cap = cap_cards(deck);

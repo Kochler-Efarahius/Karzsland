@@ -8,6 +8,7 @@
 
 use egui::{emath::easing, Context, Rect, Sense, Vec2};
 
+use super::anim;
 use crate::style;
 
 /// 浮层动效状态。`from: None` = M-06 通用浮层；`Some(rect)` = M-07 从 rect 长大。
@@ -62,8 +63,13 @@ impl Overlay {
         (t, done)
     }
 
-    /// M-06 面板上移量（t=0 时 8px 就位为 0）；M-07 不用。
-    pub fn rise_offset(t: f32) -> f32 {
+    /// M-06 面板上移量（t=0 时 8px 就位为 0）；M-07 兜底同用。M-06 全浮层（modal /
+    /// diy 预览 / 放大兜底）共用此单点闸：减少动效开启时位移直接归零到位
+    /// （产品 106——透明度由调用方的 `t` 照常过渡）。
+    pub fn rise_offset(ctx: &Context, t: f32) -> f32 {
+        if anim::reduce_motion(ctx) {
+            return 0.0; // 减少动效（产品 106）：位移直接到位
+        }
         (1.0 - t) * style::SHIFT_MAX
     }
 

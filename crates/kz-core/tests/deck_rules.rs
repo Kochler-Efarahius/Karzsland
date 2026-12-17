@@ -5,8 +5,8 @@ use std::{fs::File, path::PathBuf};
 
 use kz_core::{
     deck::{
-        can_add, can_add_entry, copy_cap, cost_curve, next_default_name, side_counts,
-        validate_deck, Violation, DECK_CAP_TOTAL,
+        can_add, can_add_entry, cap_cards, copy_cap, cost_curve, next_default_name, side_counts,
+        validate_deck, Violation, DECK_CAP_TOTAL, DIY_MAIN_CAP_DEFAULT,
     },
     load_hq_placeholders_from_reader, load_official_from_reader, load_relations_from_reader, Card,
     CardEntry, Deck, DiyCard, Nation, OfficialData, Rarity, MODE_DIY, MODE_OFFICIAL,
@@ -166,9 +166,17 @@ fn ally_gold_rule() {
     assert!(validate_deck(&d, &data)
         .iter()
         .any(|v| matches!(v, Violation::AllyGold { .. })));
-    // 开 ally_gold_allowed = 合规（DIY 参数位生效路径）
+    // T82b：开关只在 DIY 模式生效（存档位）；官方模式恒禁（#30，任务口径
+    // 「39 主 + 盟 12 无金卡只管官方卡组，diy 分支才走自定义上限」）。
     let mut d2 = d.clone();
     d2.ally_gold_allowed = Some(true);
+    assert!(
+        validate_deck(&d2, &data)
+            .iter()
+            .any(|v| matches!(v, Violation::AllyGold { .. })),
+        "官方模式存档开仍禁"
+    );
+    d2.mode = MODE_DIY.into();
     assert!(!validate_deck(&d2, &data)
         .iter()
         .any(|v| matches!(v, Violation::AllyGold { .. })));
@@ -669,4 +677,163 @@ fn import_default_name_increments() {
     let names = vec!["导入卡组 1".to_string(), "苏联卡组 3".to_string()];
     assert_eq!(next_default_import_name(&names), "导入卡组 2");
     assert_eq!(next_default_import_name(&[]), "导入卡组 1");
+}
+
+// ===== T82b：DIY 上限三分支（决策 #114③ 照旧代码 28/12/禁金；主国侧含总部占位 1）=====
+
+/// DIY 卡组构造（mode 显式 diy，caps 由用例自行设定）。
+fn diy_of(main: Nation, ally: Nation) -> Deck {
+    let mut d = deck_of(main, ally);
+    d.mode = MODE_DIY.into();
+    d
+}
+
+/// 分支①：缺省（caps 全 None）= 28/12/禁金。主国侧 27 卡 + 总部顶格合规，
+/// 第 28 张主卡 validate 报 MainSideCap {29, 28}、can_add 拒；总数口径 39 不变。
+#[test]
+fn diy_caps_default_branch() {
+    let data = load_all();
+    let sov_irons: Vec<&Card> = data
+        .cards
+        .iter()
+        .filter(|c| c.nation == Nation::SovietUnion && c.rarity == Rarity::Iron && c.buildable())
+        .take(2)
+        .collect();
+    assert_eq!(sov_irons.len(), 2, "数据前提：苏联铁卡 ≥ 2 张");
+    let mut d = diy_of(Nation::SovietUnion, Nation::UnitedStates);
+    assert_eq!(DIY_MAIN_CAP_DEFAULT, 28);
+    // 总上限口径：28 + 12 − 总部 1 = 39（与官方同值，来源不同）。
+    assert_eq!(cap_cards(&d), 39);
+    // 第 27 张主卡可进（26 + 1 + 总部 1 = 28 顶格）。
+    d.cards.insert(sov_irons[0].id.clone(), 26);
+    assert!(can_add(sov_irons[1], &d, &data, 0).is_ok());
+    d.add_card(&sov_irons[1].id, 1);
+    assert_eq!(side_counts(&d, &data).0, 27, "主国侧 27 卡");
+    assert!(
+        !validate_deck(&d, &data)
+            .iter()
+            .any(|v| matches!(v, Violation::MainSideCap { .. })),
+        "27 卡 + 总部 = 28 顶格合规"
+    );
+    // 第 28 张主卡（+总部 = 29 > 28）：validate 报 {29, 28}；can_add 原因含「主国」。
+    d.add_card(&sov_irons[0].id, 1);
+    assert!(validate_deck(&d, &data)
+        .iter()
+        .any(|v| matches!(v, Violation::MainSideCap { count: 29, cap: 28 })));
+    let why = can_add(sov_irons[1], &d, &data, 1).unwrap_err();
+    assert!(why.contains("主国"), "原因 = {why}");
+    // 总数口径不变：40 卡 > 39 报 MainCap（与官方同一违规型）。
+    d.cards.insert(sov_irons[0].id.clone(), 39);
+    assert_eq!(d.total_count(), 40);
+    assert!(validate_deck(&d, &data)
+        .iter()
+        .any(|v| matches!(v, Violation::MainCap { count: 40, cap: 39 })));
+}
+
+/// 分支②：自定义存档值 Some(20)/Some(10)——上限随卡组存档生效（路线 B）；
+/// 总上限 = 20 + 10 − 总部 1 = 29；盟国侧 can_add 在 10 顶格后拒绝。
+#[test]
+fn diy_caps_custom_stored_branch() {
+    let data = load_all();
+    let sov_irons: Vec<&Card> = data
+        .cards
+        .iter()
+        .filter(|c| c.nation == Nation::SovietUnion && c.rarity == Rarity::Iron && c.buildable())
+        .take(2)
+        .collect();
+    let us_irons: Vec<&Card> = data
+        .cards
+        .iter()
+        .filter(|c| c.nation == Nation::UnitedStates && c.rarity == Rarity::Iron && c.buildable())
+        .take(4)
+        .collect();
+    assert_eq!(sov_irons.len(), 2, "数据前提：苏联铁卡 ≥ 2 张");
+    assert_eq!(us_irons.len(), 4, "数据前提：美国铁卡 ≥ 4 张");
+    let mut d = diy_of(Nation::SovietUnion, Nation::UnitedStates);
+    d.main_cap = Some(20);
+    d.ally_cap = Some(10);
+    assert_eq!(cap_cards(&d), 29, "20 + 10 − 总部 1");
+    // 主国侧：18 卡时第 19 张可进（18+1+总部 = 20 顶格），19 卡时再进被拒。
+    d.cards.insert(sov_irons[0].id.clone(), 18);
+    assert!(can_add(sov_irons[1], &d, &data, 0).is_ok());
+    d.add_card(&sov_irons[1].id, 1);
+    assert!(
+        !validate_deck(&d, &data)
+            .iter()
+            .any(|v| matches!(v, Violation::MainSideCap { .. })),
+        "主国侧 19 + 总部 = 20 顶格合规"
+    );
+    let why = can_add(sov_irons[1], &d, &data, 1).unwrap_err();
+    assert!(why.contains("主国"), "原因 = {why}");
+    // 盟国侧：3×3 + 1 = 10 顶格合规；can_add 第 11 张拒；11 张 validate 报 {11, 10}。
+    d.cards.insert(us_irons[0].id.clone(), 3);
+    d.cards.insert(us_irons[1].id.clone(), 3);
+    d.cards.insert(us_irons[2].id.clone(), 3);
+    d.cards.insert(us_irons[3].id.clone(), 1);
+    assert!(
+        !validate_deck(&d, &data)
+            .iter()
+            .any(|v| matches!(v, Violation::AllyCap { .. })),
+        "盟国 10 顶格合规"
+    );
+    let ally_why = can_add(us_irons[0], &d, &data, 3).unwrap_err();
+    assert!(ally_why.contains("盟国"), "原因 = {ally_why}");
+    d.add_card(&us_irons[3].id, 1);
+    assert!(validate_deck(&d, &data)
+        .iter()
+        .any(|v| matches!(v, Violation::AllyCap { count: 11, cap: 10 })));
+    // 总数 30 卡 > 29（自定义口径）：MainCap {30, 29}。
+    assert_eq!(d.total_count(), 30);
+    assert!(validate_deck(&d, &data)
+        .iter()
+        .any(|v| matches!(v, Violation::MainCap { count: 30, cap: 29 })));
+}
+
+/// 分支③：盟国金卡开关——DIY 缺省/显式关 = 禁，存档开 = 放行（validate 与 can_add
+/// 同一开关）；官方模式即便存档开也恒禁（#30）。
+#[test]
+fn diy_ally_gold_switch_branch() {
+    let data = load_all();
+    let us_gold = find(&data, &|c: &Card| {
+        c.nation == Nation::UnitedStates && c.rarity == Rarity::Gold && c.buildable()
+    });
+    let mut d = diy_of(Nation::SovietUnion, Nation::UnitedStates);
+    d.add_card(&us_gold.id, 1);
+    assert!(
+        validate_deck(&d, &data)
+            .iter()
+            .any(|v| matches!(v, Violation::AllyGold { .. })),
+        "缺省（None）= 禁"
+    );
+    d.ally_gold_allowed = Some(false);
+    assert!(
+        validate_deck(&d, &data)
+            .iter()
+            .any(|v| matches!(v, Violation::AllyGold { .. })),
+        "显式关 = 禁"
+    );
+    assert!(can_add(us_gold, &d, &data, 0).is_err());
+    d.ally_gold_allowed = Some(true);
+    assert!(
+        !validate_deck(&d, &data)
+            .iter()
+            .any(|v| matches!(v, Violation::AllyGold { .. })),
+        "存档开 = 放行"
+    );
+    d.cards.remove(&us_gold.id);
+    assert!(
+        can_add(us_gold, &d, &data, 0).is_ok(),
+        "开关开 + 同名上限未触 = can_add 放行"
+    );
+    // 官方模式恒禁：存档开也不放行（#30）。
+    let mut off = deck_of(Nation::SovietUnion, Nation::UnitedStates);
+    off.ally_gold_allowed = Some(true);
+    off.add_card(&us_gold.id, 1);
+    assert!(
+        validate_deck(&off, &data)
+            .iter()
+            .any(|v| matches!(v, Violation::AllyGold { .. })),
+        "官方模式存档开仍禁"
+    );
+    assert!(can_add(us_gold, &off, &data, 0).is_err());
 }

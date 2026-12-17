@@ -64,24 +64,61 @@ const CELL_W: f32 = cell_width(GRID_W, GRID_COLS);
 const CELL_H: f32 = CELL_W * crate::widgets::card_tile::IMG_RATIO;
 /// 面板高 = 头部 + 两行国家格（行间 6 = 组件内 add_space 2 + item_spacing 4）+ 留白 + 底部键。
 const PANEL_H: f32 = GRID_TOP + CELL_H * 2.0 + 6.0 + GRID_FOOT_GAP + BTN_H + PAD;
+/// DIY 上限行高（旧库 `[data-dn-caps]`：主国/盟国两数字输入，仅 DIY 模式出现）。
+const CAPS_ROW_H: f32 = 44.0;
+/// 上限输入框尺寸（A.css `.kz-field input` 28px 高同源；宽装三位数字）。
+const CAPS_INPUT_W: f32 = 52.0;
+const CAPS_INPUT_H: f32 = 28.0;
 
 /// 新建卡组浮层状态（App 持有；内存态不落盘）。
-#[derive(Default)]
 pub struct DeckNewPage {
     modal: crate::widgets::modal::Modal,
     pub main: Option<Nation>,
     pub ally: Option<Nation>,
     mode_official: bool,
+    /// DIY 上限（T82b：打开 / 切模式时回显设置默认值，可临时改，仅本次新建生效——
+    /// 旧库 live.js setCaps + `[data-dn-caps]` 同款；随后随卡组存档）。
+    cap_main: u8,
+    cap_ally: u8,
+    /// 回显基准 = 打开时的设置值（切模式重灌用）。
+    cap_main_default: u8,
+    cap_ally_default: u8,
+}
+
+impl Default for DeckNewPage {
+    fn default() -> Self {
+        Self {
+            modal: crate::widgets::modal::Modal::default(),
+            main: None,
+            ally: None,
+            mode_official: true,
+            cap_main: 28,
+            cap_ally: 12,
+            cap_main_default: 28,
+            cap_ally_default: 12,
+        }
+    }
 }
 
 impl DeckNewPage {
     /// 打开（`main/ally` = 预选——卡组库筛选态联动，需求方 2026-12-12 指令：
     /// 筛了主国默认选上可换；筛选双国时 app.rs 直建不进浮层）。
-    pub fn open_with(&mut self, now: f64, main: Option<Nation>, ally: Option<Nation>) {
+    /// `caps_default` = 设置里的 DIY 上限默认值（主国 / 盟国；T82b 回显源）。
+    pub fn open_with(
+        &mut self,
+        now: f64,
+        main: Option<Nation>,
+        ally: Option<Nation>,
+        caps_default: (u8, u8),
+    ) {
         self.modal.open(now);
         self.main = main;
         self.ally = if main.is_some() { ally } else { None };
         self.mode_official = true;
+        self.cap_main_default = caps_default.0;
+        self.cap_ally_default = caps_default.1;
+        self.cap_main = caps_default.0;
+        self.cap_ally = caps_default.1;
     }
 
     /// 浮层可见（含关闭动画中）——app.rs 据此决定是否绘制。
@@ -100,15 +137,15 @@ impl DeckNewPage {
         self.modal.close(now);
     }
 
-    /// show → `Some((main, ally, mode))` = 用户点了创建（app.rs 写库并 close）。
-    /// `mode` = 头部切换钮的当前选择（`MODE_OFFICIAL` / `MODE_DIY`）——浮层只负责选，
-    /// 落库与模式语义在 app/kz-core（DIY 数据源随 M9 接入，此处不写死官方）。
+    /// show → `Some((main, ally, mode, 主国上限, 盟国上限))` = 用户点了创建（app.rs 写库并
+    /// close；上限仅 DIY 模式有效，随卡组存档——T82b）。`mode` = 头部切换钮的当前选择
+    /// （`MODE_OFFICIAL` / `MODE_DIY`）——浮层只负责选，落库与模式语义在 app/kz-core。
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
         media: &mut kz_media::CardMedia,
         icon_dir: &std::path::Path,
-    ) -> Option<(Nation, Nation, &'static str)> {
+    ) -> Option<(Nation, Nation, &'static str, u8, u8)> {
         let (t, done) = self.modal.progress(ui.ctx())?;
         if done {
             // 关闭动画走完：复位内存态，等下次 open_with。
@@ -129,10 +166,16 @@ impl DeckNewPage {
         let mut create = false;
         let mut close = false;
         let mut pick: Option<Nation> = None;
+        // DIY 模式加一行上限输入（旧库 [data-dn-caps] 同位），面板随之增高。
+        let panel_h = if self.mode_official {
+            PANEL_H
+        } else {
+            PANEL_H + CAPS_ROW_H
+        };
         crate::widgets::modal::panel(
             ui,
             "deck_new_panel",
-            Vec2::new(PANEL_W, PANEL_H),
+            Vec2::new(PANEL_W, panel_h),
             t,
             |ui, panel, p| {
                 // ── 头部：切换钮 / 标题 / ×，同一条中线 ──
@@ -157,6 +200,9 @@ impl DeckNewPage {
                     )
                 {
                     self.mode_official = !self.mode_official; // 建出的卡组模式随之切换（见 mode()）
+                                                              // 切模式重灌设置默认值（旧库 live.js:683 [data-dn-mode] 点击同口径）。
+                    self.cap_main = self.cap_main_default;
+                    self.cap_ally = self.cap_ally_default;
                 }
                 p.text(
                     Pos2::new(panel.center().x, head_cy),
@@ -225,6 +271,28 @@ impl DeckNewPage {
                     grid.show(&mut child, media, icon_dir, &mut |n| pick = Some(n));
                 }
 
+                // ── DIY 上限行（旧库 [data-dn-caps]：主国/盟国两数字输入，0..=40 夹取）──
+                if !self.mode_official {
+                    let band_cy = panel.top() + GRID_TOP + CELL_H * 2.0 + 6.0 + CAPS_ROW_H * 0.5;
+                    let mut x = panel.left() + PAD;
+                    x = caps_field(
+                        ui,
+                        x,
+                        band_cy,
+                        Id::unique("dn_cap_main"),
+                        "主国上限",
+                        &mut self.cap_main,
+                    ) + 28.0;
+                    caps_field(
+                        ui,
+                        x,
+                        band_cy,
+                        Id::unique("dn_cap_ally"),
+                        "盟国上限",
+                        &mut self.cap_ally,
+                    );
+                }
+
                 // ── 底部一行：提示（左）/ 取消 / 创建（右）──
                 let foot_cy = panel.bottom() - PAD - BTN_H * 0.5;
                 let ready = self.main.is_some() && self.ally.is_some();
@@ -290,7 +358,7 @@ impl DeckNewPage {
         if create {
             self.main
                 .zip(self.ally)
-                .map(|(main, ally)| (main, ally, self.mode()))
+                .map(|(main, ally)| (main, ally, self.mode(), self.cap_main, self.cap_ally))
         } else {
             None
         }
@@ -304,6 +372,71 @@ impl DeckNewPage {
             kz_core::MODE_DIY
         }
     }
+}
+
+/// DIY 上限数字输入（settings 页 num_row 同款缓冲口径：焦点内保留键入文本，焦点外
+/// 回显当前值；解析失败保持旧值；0..=40 夹取——旧库 input min=0 max=40）。返回输入框右缘 x。
+fn caps_field(ui: &mut egui::Ui, x: f32, cy: f32, id: Id, label: &str, value: &mut u8) -> f32 {
+    let font = style::label();
+    ui.painter().text(
+        pos2(x, cy),
+        Align2::LEFT_CENTER,
+        label,
+        font.clone(),
+        style::INK,
+    );
+    let label_w = crate::widgets::text::text_w(ui, label, &font);
+    let inp = pixel::snap_rect(
+        Rect::from_min_size(
+            pos2(x + label_w + 8.0, cy - CAPS_INPUT_H * 0.5),
+            Vec2::new(CAPS_INPUT_W, CAPS_INPUT_H),
+        ),
+        ui.ctx().pixels_per_point(),
+    );
+    let mut buf = ui
+        .data_mut(|d| d.get_temp::<String>(id))
+        .unwrap_or_else(|| value.to_string());
+    let edit = egui::TextEdit::singleline(&mut buf)
+        .id(id)
+        .desired_width(CAPS_INPUT_W)
+        .min_size(Vec2::new(CAPS_INPUT_W, CAPS_INPUT_H))
+        .font(font.clone())
+        .frame(egui::Frame::NONE);
+    let out = ui.put(inp, edit);
+    out.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::accesskit::Role::TextInput,
+            true,
+            format!("数值 {label} 输入"),
+        )
+    });
+    if out.changed() {
+        if let Some(v) = buf
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .map(|v| v.clamp(0, 40) as u8)
+            .filter(|v| *v != *value)
+        {
+            *value = v;
+        }
+    }
+    let keep = if out.has_focus() {
+        buf
+    } else {
+        value.to_string()
+    };
+    ui.data_mut(|d| d.insert_temp(id, keep));
+    // 下划线（1px ink，pixel:: 入口半像素口径——坑 #47）。
+    pixel::line(
+        ui.painter(),
+        [
+            pos2(inp.left(), inp.bottom()),
+            pos2(inp.right(), inp.bottom()),
+        ],
+        Stroke::new(1.0, style::INK),
+    );
+    inp.right()
 }
 
 /// 描边键（切换 / 取消共用）：1px ink 框 + 黑字，悬停淡灰底；返回是否点击。

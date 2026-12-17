@@ -14,6 +14,7 @@ pub mod decks;
 pub mod diy;
 pub mod home;
 pub mod pack_io;
+pub mod settings;
 
 use crate::style;
 
@@ -95,6 +96,7 @@ impl Page {
                 | Self::Board
                 | Self::Analysis
                 | Self::Diy
+                | Self::Settings
         )
     }
 
@@ -150,6 +152,11 @@ impl Route {
             ctx.request_repaint();
         }
         (style::MOTION_SMALL.open_ease)(t)
+    }
+
+    /// 本次切换时刻（T82：设置页进页 reload 一次的判定锚——值变 = 切过页）。
+    pub fn switched_at(&self) -> f64 {
+        self.switched_at
     }
 
     /// 未实现页的「建设中」空态（P8：空态样式待需求方过目，先按方案 A 中性排版）。

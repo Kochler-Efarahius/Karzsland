@@ -18,7 +18,7 @@ use kz_core::Nation;
 
 use super::state::{DiyEditorState, ZoomMode, CANVAS_H, CANVAS_W};
 use crate::style;
-use crate::widgets::pixel;
+use crate::widgets::{anim, pixel};
 
 /// 头行高（A.css `.iw-bar` 40px）与底行高（`.iw-ft` 36px）。
 const BAR_H: f32 = 40.0;
@@ -248,17 +248,19 @@ fn gear_zoom_display(ctx: &egui::Context, st: &DiyEditorState, wrap: Vec2) -> f3
     match st.zoom_mode {
         ZoomMode::Free => st.zoom,
         mode => {
-            let raw = ctx.animate_value_with_time(
-                egui::Id::unique("diy_zoom_gen"),
-                st.zoom_gen as f32,
-                style::MOTION_CANVAS_ZOOM.open_dur,
-            );
-            let p = if st.zoom_gen == 0 {
+            // 减少动效（产品 106）：M-17 缩放过渡直接到位（滚轮 / 拖动本就不缓动）。
+            let p = if st.zoom_gen == 0 || anim::reduce_motion(ctx) {
                 1.0
             } else {
-                (raw - (st.zoom_gen as f32 - 1.0)).clamp(0.0, 1.0)
+                let raw = ctx.animate_value_with_time(
+                    egui::Id::unique("diy_zoom_gen"),
+                    st.zoom_gen as f32,
+                    style::MOTION_CANVAS_ZOOM.open_dur,
+                );
+                (style::MOTION_CANVAS_ZOOM.open_ease)(
+                    (raw - (st.zoom_gen as f32 - 1.0)).clamp(0.0, 1.0),
+                )
             };
-            let p = (style::MOTION_CANVAS_ZOOM.open_ease)(p);
             let target = clamp_scale(gear_target(mode, wrap), wrap);
             st.zoom_from + (target - st.zoom_from) * p
         }

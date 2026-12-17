@@ -1119,7 +1119,11 @@ impl DiyPage {
         let alpha = t.clamp(0.0, 1.0);
         let panel = pixel::snap_rect(
             Rect::from_center_size(
-                Pos2::new(avail.center().x, avail.center().y + Overlay::rise_offset(t)),
+                // 减少动效（产品 106）：闸在 rise_offset 单点（位移直接到位，透明度照常）。
+                Pos2::new(
+                    avail.center().x,
+                    avail.center().y + Overlay::rise_offset(ui.ctx(), t),
+                ),
                 vec2(w + 16.0, h + 16.0),
             ),
             ui.ctx().pixels_per_point(),

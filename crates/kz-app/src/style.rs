@@ -158,6 +158,21 @@ pub fn label() -> FontId {
     FontId::new(12.5, FontFamily::Proportional)
 }
 
+/// 14px Medium 块题（设置页 `.block h2` 交互源实值；T82）。
+pub fn block_title_font() -> FontId {
+    FontId::new(14.0, FontFamily::Name(MEDIUM.into()))
+}
+
+/// 13px 行标签（设置页 `.row` 交互源实值；T82）。
+pub fn row_font() -> FontId {
+    FontId::new(13.0, FontFamily::Proportional)
+}
+
+/// 13px Medium 行内主题（设置页导入导出卡 `.io h3`；T82）。
+pub fn row_font_strong() -> FontId {
+    FontId::new(13.0, FontFamily::Name(MEDIUM.into()))
+}
+
 /// 11px（A.css `--fs-11`）辅助小字（紧凑列表池标记行等）。
 pub fn label_small() -> FontId {
     FontId::new(11.0, FontFamily::Proportional)

@@ -76,7 +76,12 @@ impl ToastHost {
             return;
         }
 
-        let y = (1.0 - appear) * style::SHIFT_MAX;
+        // 减少动效（产品 106）：上移 8px 位移直接到位，透明度照常淡入 / 淡出。
+        let y = if anim::reduce_motion(ctx) {
+            0.0
+        } else {
+            (1.0 - appear) * style::SHIFT_MAX
+        };
         let (fill, fg, framed, strong) = match kind {
             Kind::Success => (style::INK, style::ON_INK, false, false),
             Kind::Warn => (style::BG, style::INK, true, false),

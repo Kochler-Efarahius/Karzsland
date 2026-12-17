@@ -374,13 +374,18 @@ pub fn now_iso() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
+    iso_from_secs(secs)
+}
+
+/// epoch 秒 → UTC ISO8601（同 [`now_iso`] 算法；T83 备份列表显 mtime 用）。
+pub fn iso_from_secs(secs: u64) -> String {
     let (days, rem) = (secs / 86400, secs % 86400);
     let z = days as i64 + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
     let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100 + yoe / 400);
     let mp = (5 * doy + 2) / 153;
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };

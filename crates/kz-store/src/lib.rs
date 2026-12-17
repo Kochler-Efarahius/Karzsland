@@ -7,6 +7,7 @@
 //! - 数据安全基线（决策 #22）：全部写入走事务；启动安全副本 / 坏库自愈在 T26 接入
 
 pub mod analysis;
+pub mod backup;
 pub mod boards;
 pub mod db;
 pub mod decks;
@@ -14,6 +15,10 @@ pub mod diy;
 pub mod packs;
 pub mod settings;
 
+pub use backup::{
+    backup_valid, create_backup, daily_backup_needed, images_zip_path, list_backups, prune_backups,
+    restore, today_utc, BackupItem, BackupKind, RestoreReport, BACKUP_KEEP,
+};
 pub use boards::{new_board_id, BoardAsset};
 pub use db::{now_iso, open_user_db, Error, OpenReport, Result, Store};
 pub use decks::{new_deck_id, TrashEntry};

@@ -1,6 +1,7 @@
 //! 数值控件（T68）：滑杆 + 输入框 + ± 步进——产品 3.8「数值控件是滑杆加输入框，
 //! 带 ± 步进」。两位小数（解析/回显统一按 `decimals` 舍入，浮点参数 2 位）、
 //! 越界夹取、parse 失败保持旧值不出 panic（任务卡硬性）。
+//! T82c：精确输入开关（设置键 PRECISE_INPUT，缺省开）——关时只留滑杆本体。
 //!
 //! 样机交互源（坑 #30）：
 //! - 簇形态 = `common/base.js` `slider()` 第四轮「精确数值输入」：`kz-num` 簇
@@ -17,9 +18,29 @@
 use core::fmt::Debug;
 use core::hash::Hash;
 
-use egui::{Align, Align2, Margin, Sense, Stroke, Vec2};
+use egui::{Align, Align2, Context, Id, Margin, Sense, Stroke, Vec2};
 
 use crate::style;
+
+// ── 精确输入开关（T82c / 产品 90，设置键 PRECISE_INPUT）──
+// 存 egui ctx data（App 每帧写、本件读）：作用域随 Context，与 `anim::reduce_motion`
+// 同一套跨页零传递数据流。缺省 true = 输入框与 ± 步进照常显示（现状不变）。
+const PRECISE_INPUT_ID: &str = "kz_precise_input";
+
+/// 写入精确输入开关（App 从设置键 PRECISE_INPUT 读得后每帧喂入）。
+pub fn set_precise_input(ctx: &Context, on: bool) {
+    let id = Id::unique(PRECISE_INPUT_ID);
+    ctx.data_mut(|d| d.insert_temp(id, on));
+}
+
+/// 本帧是否显示精确数值输入簇（数值框 + ± 步进；缺省 true = 现状不变）。
+/// 关时 [`NumField`] 只留滑杆本体（改值走滑杆拖动）。
+pub fn precise_input(ctx: &Context) -> bool {
+    ctx.data(|d| {
+        d.get_temp::<bool>(Id::unique(PRECISE_INPUT_ID))
+            .unwrap_or(true)
+    })
+}
 
 /// 数值框高（A.css `.kz-field input` 28px）。
 const INPUT_H: f32 = 28.0;
@@ -106,10 +127,16 @@ impl<'a> NumField<'a> {
                 .color(style::DIM),
         );
         ui.add_space(4.0);
+        // 精确输入开关（T82c）：关 = 只留滑杆本体，数值框与 ± 步进簇整体不画。
+        let precise = precise_input(ui.ctx());
         ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             let cluster_w = BTN + GAP + NUM_W + GAP + BTN;
-            let slider_w = (ui.available_width() - cluster_w - GAP).max(30.0);
+            let slider_w = if precise {
+                (ui.available_width() - cluster_w - GAP).max(30.0)
+            } else {
+                ui.available_width()
+            };
             // 滑杆：占行左段，垂直居中（板工具先例：局部覆写宽与 inactive 轨色）。
             let (rect, _) = ui.allocate_exact_size(Vec2::new(slider_w, INPUT_H), Sense::hover());
             let mut rail = rect;
@@ -132,25 +159,28 @@ impl<'a> NumField<'a> {
                     *value = round_to(*value, decimals).clamp(min, max);
                 }
             });
-            // − 步进（kz-num 按钮：1px hair、悬停反白）。
-            ui.add_space(GAP);
-            let dec = step_button(ui, "−", &format!("数值 {label} 减"));
-            ui.add_space(GAP);
-            // 数值框（kz-num input：1px hair、可键入，随行内游标落位）。
-            let id = ui.make_persistent_id(("kz_num_input", id_salt));
-            let resp = value_input_flow(ui, id, value, min, max, decimals, NUM_W, INPUT_H, false);
-            resp.widget_info(|| {
-                egui::WidgetInfo::labeled(
-                    egui::accesskit::Role::TextInput,
-                    true,
-                    format!("数值 {label} 输入"),
-                )
-            });
-            ui.add_space(GAP);
-            let inc = step_button(ui, "+", &format!("数值 {label} 加"));
-            if dec || inc {
-                *value =
-                    round_to(*value + if inc { step } else { -step }, decimals).clamp(min, max);
+            if precise {
+                // − 步进（kz-num 按钮：1px hair、悬停反白）。
+                ui.add_space(GAP);
+                let dec = step_button(ui, "−", &format!("数值 {label} 减"));
+                ui.add_space(GAP);
+                // 数值框（kz-num input：1px hair、可键入，随行内游标落位）。
+                let id = ui.make_persistent_id(("kz_num_input", id_salt));
+                let resp =
+                    value_input_flow(ui, id, value, min, max, decimals, NUM_W, INPUT_H, false);
+                resp.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::accesskit::Role::TextInput,
+                        true,
+                        format!("数值 {label} 输入"),
+                    )
+                });
+                ui.add_space(GAP);
+                let inc = step_button(ui, "+", &format!("数值 {label} 加"));
+                if dec || inc {
+                    *value =
+                        round_to(*value + if inc { step } else { -step }, decimals).clamp(min, max);
+                }
             }
         });
     }
@@ -369,4 +399,66 @@ pub fn u32_field(
 #[must_use]
 pub fn fmt2(v: f64) -> String {
     format_value(round_to(v, 2), 2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::vec2;
+    use egui_kittest::{kittest::Queryable, Harness};
+
+    /// 旗标读写闭环：缺省 true（现状不变），set 后同一 Context 即时可读。
+    #[test]
+    fn precise_input_flag_defaults_true_and_roundtrips() {
+        let ctx = Context::default();
+        assert!(precise_input(&ctx), "缺省 = 精确输入开（现状不变）");
+        set_precise_input(&ctx, false);
+        assert!(!precise_input(&ctx));
+        set_precise_input(&ctx, true);
+        assert!(precise_input(&ctx));
+    }
+
+    /// 开关显示逻辑（产品 90）：开（缺省口径 = 现状）→ 滑杆 + 数值框 + ± 三件全在；
+    /// 关 → 数值输入框与 ± 步进簇消失，只剩滑杆本体（无障碍节点探针，坑 #21 口径）。
+    #[test]
+    fn precise_input_off_hides_value_cluster() {
+        // 裸 Harness 无字体（egui_kittest 起 Context 不装默认字体）——装内嵌子集。
+        let fonts = crate::app::dev_fonts();
+        let font_setup = move |ctx: &egui::Context| crate::style::install(ctx, fonts.clone());
+        // 开 = 缺省（不喂旗标即为现状路径）。
+        let mut v_on = 3.5_f64;
+        let mut on = Harness::builder()
+            .with_size(vec2(300.0, 64.0))
+            .with_context_setup(font_setup)
+            .build_ui(|ui| {
+                NumField::new(&mut v_on, "nf_on", "参数").show(ui);
+            });
+        on.run();
+        assert!(on.query_by_label_contains("数值 参数 输入").is_some());
+        assert!(on.query_by_label_contains("数值 参数 加").is_some());
+        assert!(on.query_by_label_contains("滑杆 参数").is_some());
+        // 关：簇整体隐藏，滑杆本体保留（改值仍可拖滑杆）。
+        let mut v_off = 3.5_f64;
+        let mut off = Harness::builder()
+            .with_size(vec2(300.0, 64.0))
+            .with_context_setup(|ctx| {
+                crate::style::install(ctx, crate::app::dev_fonts());
+            })
+            .build_ui(|ui| {
+                set_precise_input(ui.ctx(), false);
+                NumField::new(&mut v_off, "nf_off", "参数").show(ui);
+            });
+        off.run();
+        assert!(off.query_by_label_contains("数值 参数 输入").is_none());
+        assert!(off.query_by_label_contains("数值 参数 减").is_none());
+        assert!(off.query_by_label_contains("数值 参数 加").is_none());
+        assert!(
+            off.query_by_label_contains("滑杆 参数").is_some(),
+            "滑杆保留"
+        );
+        // 关态未交互 → 值不变（滑杆拖动改值路径由 analysis_page 既有交互覆盖）。
+        // 先释放 Harness（闭包仍借 v_off）再断言。
+        drop(off);
+        assert_eq!(v_off, 3.5, "关态未交互值不变");
+    }
 }

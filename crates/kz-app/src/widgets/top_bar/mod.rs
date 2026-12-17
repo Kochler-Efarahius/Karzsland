@@ -202,12 +202,22 @@ impl TopBar {
     ) -> TopBarOutput {
         let ctx = ui.ctx().clone();
         // M-02：展开度 0..1（高度与内容透明度共用一条进度，中档 300/180）。
-        let t = anim::toggle(
-            &ctx,
-            Id::unique("topbar_expand"),
-            self.expanded,
-            style::MOTION_MID,
-        );
+        // 减少动效（产品 106）：高度 remap 直接到位——透明度交叉淡与同一进度同源，
+        // 一并直取终值（此点无独立透明度落点，见 T82c 报告）。
+        let t = if anim::reduce_motion(&ctx) {
+            if self.expanded {
+                1.0
+            } else {
+                0.0
+            }
+        } else {
+            anim::toggle(
+                &ctx,
+                Id::unique("topbar_expand"),
+                self.expanded,
+                style::MOTION_MID,
+            )
+        };
         let height = egui::remap_clamp(t, 0.0..=1.0, BAR_H_COLLAPSED..=BAR_H_EXPANDED);
 
         let mut out = TopBarOutput::default();

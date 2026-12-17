@@ -509,10 +509,16 @@ impl CardsPage {
                 let mask_clicked = Overlay::mask(ui, t);
                 // 目标位（居中大卡带白边，按可用区推导）+ 当前位（从瓦片长大 / M-06 上移淡入兜底）
                 let target = centered_target(ui.max_rect(), IMG_RATIO, 10.0);
+                // 减少动效（产品 106）：放大类直接到位（t 仍驱动遮罩透明度照常过渡）。
+                let t_move = if anim::reduce_motion(ui.ctx()) {
+                    1.0
+                } else {
+                    t
+                };
                 let cur = match z.from {
-                    Some(f) => anim::lerp_rect(f, target, t),
+                    Some(f) => anim::lerp_rect(f, target, t_move),
                     None => {
-                        let dy = Overlay::rise_offset(t);
+                        let dy = Overlay::rise_offset(ui.ctx(), t);
                         egui::Rect::from_min_max(
                             egui::pos2(target.min.x, target.min.y + dy),
                             egui::pos2(target.max.x, target.max.y + dy),

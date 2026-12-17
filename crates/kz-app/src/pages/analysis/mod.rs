@@ -32,7 +32,7 @@ use kz_media::CardMedia;
 
 use crate::pages::Page;
 use crate::style;
-use crate::widgets::{browse, num_field};
+use crate::widgets::{anim, browse, num_field};
 
 mod charts;
 mod params;
@@ -628,18 +628,18 @@ impl AnalysisPage {
 
     /// M-16 显示帧：十二张图输入（prev→cur 插值）+ t* 显示值（旧→新滑移）。
     /// 进度 = 小档 180ms cubic_out（egui animate 驱动：动画中自动重绘，到位停）。
+    /// 减少动效（产品 106）：描线 / 滑移进度直接到位（直接显示终态数据）。
     fn build_disp(&self, ctx: &egui::Context) -> (ChartInputs, f32) {
-        let raw = ctx.animate_value_with_time(
-            egui::Id::unique("an_data_gen"),
-            self.gen as f32,
-            style::MOTION_SMALL.open_dur,
-        );
-        let p = if self.gen == 0 {
+        let p = if self.gen == 0 || anim::reduce_motion(ctx) {
             1.0
         } else {
-            (raw - (self.gen as f32 - 1.0)).clamp(0.0, 1.0)
+            let raw = ctx.animate_value_with_time(
+                egui::Id::unique("an_data_gen"),
+                self.gen as f32,
+                style::MOTION_SMALL.open_dur,
+            );
+            (style::MOTION_SMALL.open_ease)((raw - (self.gen as f32 - 1.0)).clamp(0.0, 1.0))
         };
-        let p = (style::MOTION_SMALL.open_ease)(p);
         let t_disp =
             self.prev_tstar as f32 + (self.params.tstar as f32 - self.prev_tstar as f32) * p;
         (

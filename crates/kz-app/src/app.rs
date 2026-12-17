@@ -194,6 +194,10 @@ enum PendingConfirm {
     PurgeTrash(String),
     /// T50：清空回收站（#101④「全部删除」）。
     TrashPurgeAll,
+    /// T83：手动备份（满 7 先移除最早一份的确认已过，执行侧再判滚动轮换）。
+    BackupNow,
+    /// T83：恢复备份（携带备份主文件名）。
+    RestoreBackup(String),
 }
 
 /// App 状态（T95 起字段 pub：bin 与测试驱动同一份结构——测试直接设 route / 卡牌库
@@ -265,6 +269,8 @@ pub struct App {
     pub pack_export: pages::pack_io::PackExportPage,
     /// zip 导入结果浮层（T51 / #101⑤，设置键可关）。
     pub pack_report: pages::pack_io::PackReportPage,
+    /// 设置页（T82 / 产品 §3.10）：控件改动入 pending_writes，落库在 settings_after_show。
+    pub settings_page: pages::settings::SettingsPage,
     /// 通用二次确认浮层（T29：删除卡组等危险操作共用）。
     pub confirm: widgets::confirm::ConfirmDialog,
     /// 加入卡组浮层（T31；内存态不落盘）。
@@ -282,6 +288,12 @@ pub struct App {
     pub diy_editor: pages::diy::DiyPage,
     /// 当前挂起的确认动作（T36：删除卡组 / 官方转 DIY 共用 confirm 浮层）。
     pending_confirm: PendingConfirm,
+    /// 减少动效旗标（T82 / #106：REDUCE_MOTION 缓存，每帧喂 `anim::set_reduce_motion`
+    /// 写 ctx data——动效件读同一 Context，跨页零传递）。
+    pub reduce_motion: bool,
+    /// 精确输入开关（T82c / 产品 90：PRECISE_INPUT 缓存，每帧喂
+    /// `num_field::set_precise_input` 写 ctx data——NumField 簇读同一 Context）。
+    pub precise_input: bool,
     /// 系统剪贴板（T47 粘贴导入读侧；写侧走 egui `copy_text` 平台出口）。
     clipboard: egui_winit::clipboard::Clipboard,
     /// DIY zip 导入后台回传（T79）：线程搬走 Store（Connection 单写者随迁），
@@ -388,6 +400,51 @@ pub fn build_app_ctx(
     let mut home = pages::home::HomePage::new();
     home.center_idx = center_idx;
     home.entrance_pending = with_preheat;
+    // 设置页（T82）：启动读一次键表（容错回落默认），减少动效旗标随之装配。
+    let mut settings_page = pages::settings::SettingsPage::default();
+    settings_page.reload(store.as_ref());
+    let reduce_motion = settings_page.reduce_motion();
+    // 精确输入开关（T82c）：同一套容错读（kz-core `bool_or`）作 ctx 旗标初值
+    // （缺省 true = NumField 簇照常显示；无库 = 缺省）。
+    let precise_input = store
+        .as_ref()
+        .and_then(|s| {
+            s.setting_get(kz_core::settings::keys::PRECISE_INPUT)
+                .ok()
+                .flatten()
+        })
+        .is_none_or(|v| kz_core::settings::bool_or(Some(v.as_str()), true));
+    // 键位表（T92）：启动从 settings 键 SHORTCUTS 读（kz-core 容错读 + kz-app 键名
+    // 转换，坏行 / 缺行回落默认表）——「重启还在」的读侧半边。
+    let hotkeys = store
+        .as_ref()
+        .and_then(|s| {
+            s.setting_get(kz_core::settings::keys::SHORTCUTS)
+                .ok()
+                .flatten()
+        })
+        .map(|raw| widgets::hotkeys::table_from_json(&raw))
+        .unwrap_or_else(widgets::hotkeys::default_table);
+    // 每日自动备份（T83 / 产品 93）：每天第一次启动建一份（含图片包）。后台线程
+    // 不挡首帧（决策 #67 响应红线；P3 冷启动优化不回退）——create_backup 自带
+    // 独立连接，不搬 Store（单写者不受影响，WAL 多连接读一致）；失败只留日志
+    // （备份是保险不是门槛，T26 安全副本同口径）。
+    if let Some(s) = store.as_ref() {
+        let db = s.db_path().to_path_buf();
+        let images = s.images_root().to_path_buf();
+        let backups = crate::pages::settings::backups_dir_of(&db);
+        std::thread::spawn(move || {
+            let today = kz_store::today_utc();
+            if !kz_store::daily_backup_needed(&backups, &today) {
+                return;
+            }
+            if let Err(e) =
+                kz_store::create_backup(&db, &images, &backups, kz_store::BackupKind::Daily)
+            {
+                tracing::warn!(error = %e, "每日自动备份失败（不影响本次使用）");
+            }
+        });
+    }
     App {
         data,
         // DIY 数据源（T18 视图 + T80 真数据）：卡牌库混合 / DIY 模式的 DIY 列表。
@@ -405,7 +462,7 @@ pub fn build_app_ctx(
         card_images,
         top_bar: widgets::top_bar::TopBar::new(),
         toast: widgets::toast::ToastHost::new(),
-        hotkeys: widgets::hotkeys::default_table(),
+        hotkeys,
         first_frame: true,
         perf_log: std::env::var_os("KARZS_PERF").is_some(),
         perf_frame_count: 0,
@@ -423,6 +480,7 @@ pub fn build_app_ctx(
         deck_trash: pages::deck_trash::DeckTrashPage::default(),
         pack_export: pages::pack_io::PackExportPage::default(),
         pack_report: pages::pack_io::PackReportPage::default(),
+        settings_page,
         confirm: widgets::confirm::ConfirmDialog::default(),
         deck_join: pages::deck_join::DeckJoinPage::default(),
         board_join: pages::board_join::BoardJoinPage::default(),
@@ -437,6 +495,8 @@ pub fn build_app_ctx(
             },
         ),
         pending_confirm: PendingConfirm::DeleteDeck,
+        reduce_motion,
+        precise_input,
         // SAFETY: 不传显示句柄（Windows 的 arboard 不需要；sw 探针同款，坑 #0 口径）。
         clipboard: unsafe { egui_winit::clipboard::Clipboard::new(None) },
         diy_import_rx: None,
@@ -520,11 +580,23 @@ impl App {
         let ctx = ui.ctx().clone();
         self.media.poll();
 
+        // 减少动效旗标每帧喂入（T82 / #106）：`widgets::anim` 闸从 ctx data 读，
+        // 位移类动效直接到位、透明度照常过渡。
+        widgets::anim::set_reduce_motion(&ctx, self.reduce_motion);
+        // 精确输入开关每帧喂入（T82c）：`widgets::num_field` 簇从 ctx data 读，
+        // 关时隐藏数值输入框与 ± 步进（只留滑杆本体）。
+        widgets::num_field::set_precise_input(&ctx, self.precise_input);
+
         #[cfg(debug_assertions)]
         widgets::anim_lab::show(ui);
 
         let (count, count_label) = self.top_bar(ui, &ctx);
         self.dev_shot_hooks(ui, count, count_label);
+        // T92：切离设置页 = 放弃录制（决策 #43「切页 = 放弃，该行回到修改前」——
+        // 录制未落库，回滚即清态）。
+        if self.route.current != pages::Page::Settings {
+            self.settings_page.cancel_recording();
+        }
         self.hotkeys(&ctx);
 
         // T80 刷新钩子：DIY 页保存 / 删除 / zip 导入置位的库变更标记 → 重建卡牌库
@@ -1078,7 +1150,7 @@ impl App {
             .hotkeys
             .iter()
             .find(|h| h.action == widgets::hotkeys::Action::FocusSearch)
-            .map(|h| format!("CTRL {}", format!("{:?}", h.key).to_uppercase()))
+            .map(|h| h.display())
             .unwrap_or_default();
         // 配色随屏区反相（决策 #56②）：首页第一屏白（scroll=0 → NORMAL），滚入
         // 黑屏区渐变到纯黑（#61 = 不透明）；第二→第三屏再渐变到墙观感色（#61 衔接
@@ -1324,8 +1396,12 @@ impl App {
         }
     }
 
-    /// 全局快捷键（查表分发；搜索下拉展开时整帧跳过——T91 焦点纪律）。
+    /// 全局快捷键（查表分发；搜索下拉展开时整帧跳过——T91 焦点纪律；T92 录制中
+    /// 整帧让路——按下的键归设置页录制器，不触发动作本身）。
     fn hotkeys(&mut self, ctx: &egui::Context) {
+        if self.settings_page.recording_active() {
+            return;
+        }
         if !self.top_bar.search_open {
             match widgets::hotkeys::poll(ctx, &self.hotkeys) {
                 // T77b：DIY 页 Ctrl+S = 保存（旧版 onKey L1079-1082 口径）——
@@ -1564,9 +1640,10 @@ impl App {
                         .unwrap_or_default();
                     self.deck_trash.open(ctx.time(), entries);
                 }
-                // zip 导出（T51 / #101⑤）：先开勾选浮层，确认后才 rfd 保存。
+                // zip 导出（T51 / #101⑤ / T82 产品 91）：按 EXPORT_DEFAULT 分流——
+                // image/both 跳过勾选浮层直接打含图包；code（默认）保持现行（开浮层）。
                 if std::mem::take(&mut self.decks_page.export_zip_request) {
-                    self.pack_export.open(ctx.time());
+                    self.export_deck_zip_with_default(ctx);
                 }
                 // zip 导入（T51）：rfd 选文件 → 备份 + 整包事务导入。
                 if std::mem::take(&mut self.decks_page.import_zip_request) {
@@ -1747,6 +1824,12 @@ impl App {
                 if std::mem::take(&mut self.diy_editor.requested_zip_import) {
                     self.import_diy_zip_from_dialog(ctx);
                 }
+            } else if self.route.current == pages::Page::Settings {
+                // T82 设置页（产品 §3.10）：进页 reload 一次 → 渲染 → 落库与请求分派。
+                self.settings_page
+                    .ensure_loaded(self.store.as_ref(), self.route.switched_at());
+                self.settings_page.show(ui);
+                self.settings_after_show(ctx);
             } else if self.route.current == pages::Page::Home {
                 // T22-②③：一二三屏+页底（hero M-19 + 轮播 + 今日一卡 + 页底三列）。
                 let shots_dir = self.shots_dir.clone();
@@ -1881,9 +1964,11 @@ impl App {
         // 新建卡组浮层（T28）：画在页面内容之上（不随 M-01 淡入透明）；
         // 「创建并进入编辑器」→ 关浮层 + 写库（M4 前编辑器未实装，回卡组库提示）。
         if self.deck_new.active() {
-            if let Some((m, a, mode)) = self.deck_new.show(ui, &mut self.media, &self.icon_dir) {
+            if let Some((m, a, mode, cm, ca)) =
+                self.deck_new.show(ui, &mut self.media, &self.icon_dir)
+            {
                 self.deck_new.close(ctx.time());
-                self.create_deck(ctx, m, a, mode);
+                self.create_deck(ctx, m, a, mode, Some((cm, ca)));
             }
         }
 
@@ -1898,6 +1983,8 @@ impl App {
                 }
                 PendingConfirm::PurgeTrash(id) => self.trash_purge_one(ctx, &id),
                 PendingConfirm::TrashPurgeAll => self.trash_purge_everything(ctx),
+                PendingConfirm::BackupNow => self.backup_now(ctx),
+                PendingConfirm::RestoreBackup(name) => self.restore_backup(ctx, &name),
             }
         }
 
@@ -2232,10 +2319,26 @@ impl App {
         let f_ally = self.decks_page.filter_ally;
         if let (Some(m), Some(a)) = (f_main, f_ally) {
             // 快捷入口没有模式开关（那是浮层里的选择）→ 官方卡组。
-            self.create_deck(ctx, m, a, kz_core::MODE_OFFICIAL);
+            self.create_deck(ctx, m, a, kz_core::MODE_OFFICIAL, None);
         } else {
-            self.deck_new.open_with(ctx.time(), f_main, f_ally);
+            let caps = self.diy_cap_defaults();
+            self.deck_new.open_with(ctx.time(), f_main, f_ally, caps);
         }
+    }
+
+    /// T82b：DIY 上限设置默认值（新建表单回显源；读侧容错 u8_or，T82 设置页同款）。
+    fn diy_cap_defaults(&self) -> (u8, u8) {
+        use kz_core::settings::{keys, u8_or};
+        let raw = |k: &str| {
+            self.store
+                .as_ref()
+                .and_then(|s| s.setting_get(k).ok())
+                .flatten()
+        };
+        (
+            u8_or(raw(keys::DIY_MAIN_CAP).as_deref(), 28),
+            u8_or(raw(keys::DIY_ALLY_CAP).as_deref(), 12),
+        )
     }
 
     /// 打开某套卡组的编辑器（T35：新建后 / 卡组库双击；#84：记为「上次编辑」）。
@@ -2674,6 +2777,278 @@ impl App {
 
     /// T51 zip 导入（产品 62）：rfd 选文件 → 备份 + 整包事务导入 → 结果浮层
     /// （设置键 import_result_popup 关时只 toast 摘要，#101⑤）。
+    /// 卡组库导出分流（T82 / 产品 91）：EXPORT_DEFAULT = image / both 跳过勾选浮层
+    /// 直接打含图 zip；code（默认档）保持现行行为——先开勾选浮层再导（M6 已验收
+    /// 交互不破坏）。zip 恒含卡组码，both 与 image 在整库档不可区分（偏差记 T82 报告）。
+    fn export_deck_zip_with_default(&mut self, ctx: &egui::Context) {
+        let raw = self.store.as_ref().and_then(|s| {
+            s.setting_get(kz_core::settings::keys::EXPORT_DEFAULT)
+                .ok()
+                .flatten()
+        });
+        match kz_core::settings::export_default_or(raw.as_deref()) {
+            kz_core::settings::ExportDefault::Image | kz_core::settings::ExportDefault::Both => {
+                self.export_zip(ctx, true)
+            }
+            kz_core::settings::ExportDefault::Code => self.pack_export.open(ctx.time()),
+        }
+    }
+
+    /// 设置页出后处理（T82）：待落库键值走 `setting_set`（失败 toast 不静默），
+    /// 各请求复用既有链路（T51 / T79 / T50）；「立即备份」T83 接入先出提示。
+    fn settings_after_show(&mut self, ctx: &egui::Context) {
+        for (key, value_json) in self.settings_page.take_writes() {
+            match self.store.as_mut() {
+                Some(store) => {
+                    if let Err(e) = store.setting_set(&key, &value_json) {
+                        self.toast.show(
+                            ctx,
+                            widgets::toast::Kind::Error,
+                            format!("设置「{key}」保存失败：{e}"),
+                        );
+                    } else if key == kz_core::settings::keys::REDUCE_MOTION {
+                        // 即时生效：缓存旗标同步，下一帧 anim 闸吃到新值（产品 90）。
+                        self.reduce_motion =
+                            kz_core::settings::bool_or(Some(value_json.as_str()), false);
+                    } else if key == kz_core::settings::keys::PRECISE_INPUT {
+                        // 即时生效（产品 90）：下一帧 NumField 簇按新值显隐（T82c）。
+                        self.precise_input =
+                            kz_core::settings::bool_or(Some(value_json.as_str()), true);
+                    } else if key == kz_core::settings::keys::SHORTCUTS {
+                        // 即时生效（T92 / 产品 103）：分发表整体重建，下一帧按新表
+                        // 命中——旧键不再触发、新键触发。
+                        self.hotkeys = widgets::hotkeys::table_from_json(&value_json);
+                    }
+                }
+                None => {
+                    self.toast
+                        .show(ctx, widgets::toast::Kind::Warn, "用户库未打开，设置不落库")
+                }
+            }
+        }
+        // 快捷键改键成功 / 恢复默认（T92 / M-18 成功提示走 M-03）。
+        if let Some(n) = self.settings_page.take_notice() {
+            let kind = if n.warn {
+                widgets::toast::Kind::Warn
+            } else {
+                widgets::toast::Kind::Success
+            };
+            self.toast.show(ctx, kind, n.msg);
+        }
+        // 导入与导出（T51 / T79 同链路）。
+        if std::mem::take(&mut self.settings_page.deck_zip_import_request) {
+            self.import_zip(ctx);
+        }
+        if std::mem::take(&mut self.settings_page.deck_zip_export_request) {
+            self.export_deck_zip_with_default(ctx);
+        }
+        if std::mem::take(&mut self.settings_page.diy_zip_export_request) {
+            self.export_diy_zip(ctx);
+        }
+        if std::mem::take(&mut self.settings_page.diy_zip_import_request) {
+            self.import_diy_zip_from_dialog(ctx);
+        }
+        // 数据与备份（T83）：手动备份满 7 先确认；恢复先二次确认。回收站 = 既有
+        // 浮层（T50 同链路，产品 95 不新画）。
+        if std::mem::take(&mut self.settings_page.backup_request) {
+            self.request_backup_now(ctx);
+        }
+        if let Some(name) = std::mem::take(&mut self.settings_page.restore_request) {
+            self.open_restore_confirm(ctx, name);
+        }
+        if std::mem::take(&mut self.settings_page.open_trash_request) {
+            let entries = self
+                .store
+                .as_ref()
+                .map(|s| s.trash_list())
+                .transpose()
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            self.deck_trash.open(ctx.time(), entries);
+        }
+    }
+
+    /// 「立即备份」（T83 / 产品 92 前半）：手动类满 7（[`kz_store::BACKUP_KEEP`]）
+    /// 先弹确认（草图态样「手动备份已满 7 份」：说明会移除最早一份），否则直接建。
+    fn request_backup_now(&mut self, ctx: &egui::Context) {
+        if self.store.is_none() {
+            self.toast
+                .show(ctx, widgets::toast::Kind::Warn, "用户库未打开，无法备份");
+            return;
+        }
+        let oldest = self
+            .settings_page
+            .backups()
+            .iter()
+            .filter(|b| b.kind == kz_store::BackupKind::Manual)
+            .nth(kz_store::BACKUP_KEEP - 1)
+            .map(|b| b.name.clone());
+        match oldest {
+            Some(name) => {
+                self.pending_confirm = PendingConfirm::BackupNow;
+                self.confirm.ask_detail(
+                    ctx.time(),
+                    "手动备份已满 7 份",
+                    "",
+                    vec![format!("将先移除最早的一份 {name}，再生成新备份。")],
+                    "继续备份",
+                );
+            }
+            None => self.backup_now(ctx),
+        }
+    }
+
+    /// 手动备份执行（同步——库份几 MB 级，T51 导出同步先例；完成刷列表 + toast）。
+    fn backup_now(&mut self, ctx: &egui::Context) {
+        let Some(store) = self.store.as_ref() else {
+            self.toast
+                .show(ctx, widgets::toast::Kind::Warn, "用户库未打开，无法备份");
+            return;
+        };
+        let db = store.db_path().to_path_buf();
+        let images = store.images_root().to_path_buf();
+        let backups = crate::pages::settings::backups_dir_of(&db);
+        match kz_store::create_backup(&db, &images, &backups, kz_store::BackupKind::Manual) {
+            Ok(item) => {
+                self.toast.show(
+                    ctx,
+                    widgets::toast::Kind::Success,
+                    format!(
+                        "已备份：{}（{}）",
+                        item.name,
+                        if item.has_images {
+                            "含图片"
+                        } else {
+                            "仅数据库"
+                        }
+                    ),
+                );
+            }
+            Err(e) => self
+                .toast
+                .show(ctx, widgets::toast::Kind::Error, format!("备份失败：{e}")),
+        }
+        // 成败都刷列表（失败也可能轮换过 / 列表展示要与磁盘一致）。
+        self.settings_page.reload_backups(Some(&backups));
+    }
+
+    /// 「恢复」二次确认浮层（T83 / G9 / 草图态样「恢复备份」：将恢复到 XX + 恢复前
+    /// 自动生成安全副本警示 + 取消 / 确认恢复）。
+    fn open_restore_confirm(&mut self, ctx: &egui::Context, name: String) {
+        // 行信息（类型 / 时间 / 含图片）从列表缓存取；缓存缺失（跨页陈旧）也能恢复，
+        // 只是描述行退化为纯名字。
+        let line = match self.settings_page.backups().iter().find(|b| b.name == name) {
+            Some(b) => format!(
+                "将恢复到 {}（{} · {} · {}）。",
+                b.name,
+                if b.kind == kz_store::BackupKind::Daily {
+                    "每日"
+                } else {
+                    "手动"
+                },
+                crate::pages::settings::backup_time_short(&b.modified),
+                if b.has_images {
+                    "含图片"
+                } else {
+                    "仅数据库"
+                }
+            ),
+            None => format!("将恢复到 {name}。"),
+        };
+        self.pending_confirm = PendingConfirm::RestoreBackup(name);
+        self.confirm.ask_detail(
+            ctx.time(),
+            "恢复备份",
+            "",
+            vec![
+                line,
+                "恢复前会自动生成一份安全副本；当前数据中较新的改动会被备份时的状态覆盖。"
+                    .to_owned(),
+            ],
+            "确认恢复",
+        );
+    }
+
+    /// 恢复执行（T83 / 产品 92 后半）：关库 → 校验 + 安全副本 + 换库 + 图片加性
+    /// 解包（kz-store `restore`，坏包在换库前拒绝）→ 重开库 → 全页缓存刷新。
+    /// 恢复后回落首页（拍板）：白板 / 编辑器工作副本已随离页 flush + 重置
+    /// （`leave_board_flush` 同模式），卡组 / DIY / 设置 / 回收站缓存这里重读。
+    fn restore_backup(&mut self, ctx: &egui::Context, name: &str) {
+        let Some(store) = self.store.as_ref() else {
+            self.toast
+                .show(ctx, widgets::toast::Kind::Warn, "用户库未打开，无法恢复");
+            return;
+        };
+        let db = store.db_path().to_path_buf();
+        let images = store.images_root().to_path_buf();
+        let backups = crate::pages::settings::backups_dir_of(&db);
+        // 换库前必须释放本进程连接（Connection 单写者约定 §2.3）：库句柄先出闸。
+        self.store = None;
+        let result = kz_store::restore(&db, &images, &backups, name);
+        // 无论成败都重开库：失败路径库文件未动，重开即恢复现场；成功路径载入新库
+        // （旧版本份恢复时自动迁移到最新 schema，open_user_db 同一入口）。
+        match kz_store::open_user_db(&db, &backups) {
+            Ok(report) => {
+                self.store = Some(report.store);
+                self.refresh_after_restore(ctx);
+                match result {
+                    Ok(r) => {
+                        let safety_note = match &r.safety {
+                            Some(s) => format!("安全副本 {s}"),
+                            None => "当前库异常，未生成安全副本".to_owned(),
+                        };
+                        let mut msg = format!("已恢复到 {name}（{safety_note}）");
+                        if r.images_included {
+                            msg.push_str(&format!("，图片写回 {} 个", r.images_restored));
+                        }
+                        self.toast.show(ctx, widgets::toast::Kind::Success, msg);
+                        if let Some(err) = r.image_error {
+                            // 库已换成功，图片失败显式报告（旧库 maintenance.py:115 口径）。
+                            self.toast.show(
+                                ctx,
+                                widgets::toast::Kind::Warn,
+                                format!("图片写回失败：{err}"),
+                            );
+                        }
+                    }
+                    Err(e) => self.toast.show(
+                        ctx,
+                        widgets::toast::Kind::Error,
+                        format!("恢复失败：{e}（当前库未受影响）"),
+                    ),
+                }
+            }
+            Err(e) => {
+                self.toast.show(
+                    ctx,
+                    widgets::toast::Kind::Error,
+                    format!("恢复后重开用户库失败：{e}"),
+                );
+            }
+        }
+    }
+
+    /// 恢复后的缓存刷新：卡组缓存 + 选中态、DIY 索引与 DIY 页库视图、设置页全部值
+    /// 与备份列表（卡组页 / DIY 页进页各读各的 store 数据，回落首页后天然重读）。
+    fn refresh_after_restore(&mut self, ctx: &egui::Context) {
+        self.refresh_decks(ctx);
+        self.decks_page.selected = None;
+        self.diy = load_diy_index(self.store.as_ref());
+        if let Some(store) = self.store.as_ref() {
+            self.diy_editor.refresh_library(store);
+        }
+        self.settings_page.reload(self.store.as_ref());
+        self.settings_page.reload_backups(
+            self.store
+                .as_ref()
+                .map(|s| crate::pages::settings::backups_dir_of(s.db_path()))
+                .as_deref(),
+        );
+        // 白板工作副本已随离页 flush + 重置（T55 口径）；恢复后回落首页（拍板）。
+        self.route.switch_to(pages::Page::Home, ctx.time());
+    }
+
     fn import_zip(&mut self, ctx: &egui::Context) {
         let Some(path) = rfd::FileDialog::new()
             .add_filter("zip 压缩包", &["zip"])
@@ -2907,18 +3282,33 @@ impl App {
     /// 创建卡组：写库 + 缓存刷新 + 进编辑器（product-spec 35 / T35 入口）。
     /// `mode` = 浮层里选的模式（`MODE_OFFICIAL` / `MODE_DIY`）；盟国 = 主国是硬性规则，
     /// 与接口 `decks_create` 同一守卫（`validate_deck::AllyEqMain` 只能事后提示，不能拦写入）。
+    /// `caps` = 浮层 DIY 上限（主国 / 盟国；仅 DIY 模式取用）——T82b 路线 B：随卡组存档
+    /// （旧库 decks 表 main_cap/ally_cap/ally_gold_allowed 同款三列，M3 起已有，零迁移），
+    /// 官方卡组恒 None（#30 固定规则）。
     fn create_deck(
         &mut self,
         ctx: &egui::Context,
         main: kz_core::Nation,
         ally: kz_core::Nation,
         mode: &'static str,
+        caps: Option<(u8, u8)>,
     ) {
         if main == ally {
             self.toast
                 .show(ctx, widgets::toast::Kind::Warn, "盟国不能与主国相同");
             return;
         }
+        // T82b：盟国金卡放行 = 创建时读设置存档（旧库该键未接线属死键，本版按任务口径生效）。
+        let ally_gold = if mode == kz_core::MODE_DIY {
+            let raw = self
+                .store
+                .as_ref()
+                .and_then(|s| s.setting_get(kz_core::settings::keys::DIY_ALLY_GOLD).ok())
+                .flatten();
+            Some(kz_core::settings::bool_or(raw.as_deref(), false))
+        } else {
+            None
+        };
         let Some(store) = self.store.as_mut() else {
             self.toast.show(
                 ctx,
@@ -2942,6 +3332,12 @@ impl App {
                 return;
             }
         };
+        let (main_cap, ally_cap) = if mode == kz_core::MODE_DIY {
+            let (cm, ca) = caps.unwrap_or((28, 12));
+            (Some(u16::from(cm)), Some(u16::from(ca)))
+        } else {
+            (None, None)
+        };
         let now = kz_store::now_iso();
         let deck = kz_core::Deck {
             id: kz_store::new_deck_id(),
@@ -2953,9 +3349,9 @@ impl App {
             cards: Default::default(),
             cover_card_id: None,
             highlighted: false,
-            main_cap: None,
-            ally_cap: None,
-            ally_gold_allowed: None,
+            main_cap,
+            ally_cap,
+            ally_gold_allowed: ally_gold,
             created_at: now.clone(),
             updated_at: now,
         };

@@ -717,6 +717,18 @@ pub(super) fn row_violations(
                     }
                 }
             }
+            Violation::MainSideCap { .. } => {
+                // DIY 主国侧超限（T82b，含总部）：主国 / 中立行整标（盟国行除外）。
+                for (code, n) in &deck.cards {
+                    if *n == 0 {
+                        continue;
+                    }
+                    let Some(c) = data.card(code) else { continue };
+                    if !(c.nation == deck.ally_nation && c.nation != deck.main_nation) {
+                        map.entry(code.clone()).or_insert_with(|| v.to_string());
+                    }
+                }
+            }
             Violation::AllyMissing | Violation::AllyEqMain => {}
         }
     }

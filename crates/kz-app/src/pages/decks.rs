@@ -1431,9 +1431,14 @@ fn paint_action_panel(
     let Some(deck_id) = page.selected.clone() else {
         return;
     };
-    let t = match page.panel_opened_at {
-        Some(t0) => (((ui.ctx().time() - t0) as f32) / 0.16).clamp(0.0, 1.0),
-        None => 1.0,
+    let t = if anim::reduce_motion(ui.ctx()) {
+        // 减少动效（产品 106）：面板滑出（clip 高 0→178）直接到位。
+        1.0
+    } else {
+        match page.panel_opened_at {
+            Some(t0) => (((ui.ctx().time() - t0) as f32) / 0.16).clamp(0.0, 1.0),
+            None => 1.0,
+        }
     };
     if t < 1.0 {
         ui.ctx().request_repaint();
