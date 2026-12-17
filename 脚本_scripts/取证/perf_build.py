@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TARGET = ROOT / "target" / "perf-probe"
 TARGET.mkdir(parents=True, exist_ok=True)
 WORK = Path(tempfile.mkdtemp(dir=TARGET, prefix="source-"))
+BUILD = TARGET / "build"  # 由 Cargo 创建并管理，源码副本不在此目录内。
 for name in ["Cargo.toml", "Cargo.lock"]:
     shutil.copyfile(ROOT / name, WORK / name)
 shutil.copytree(ROOT / "crates", WORK / "crates", ignore=shutil.ignore_patterns("tests"))
@@ -22,18 +23,14 @@ def inject(path, anchor, extra):
     file.write_text(text.replace(anchor, anchor + "\n" + extra), encoding="utf8")
 
 
-inject("main.rs", "let start = Instant::now();", 'kz_app::sw::BENCH_START.set(start).ok();')
 inject("main.rs", 'tracing::info!(cards = data.cards.len(), "启动");',
        'println!("DB_READY {}", start.elapsed().as_micros());')
-inject("sw/mod.rs", "mod window;", """
-pub static BENCH_START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-""")
 inject("sw/mod.rs", "struct SwApp {", """
     bench_n: usize,
     bench_limit: usize,
     samples: Vec<(u128, u128)>,
 """)
-inject("sw/mod.rs", "spawn_at: Instant::now(),", """
+inject("sw/mod.rs", "next_repaint: None,", """
     bench_n: 0,
     bench_limit: std::env::var("KZ_SAMPLE").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
     samples: Vec::with_capacity(600),
@@ -54,8 +51,8 @@ inject("sw/frame.rs", "let mut raw = self.egui_state.take_egui_input(&self.windo
     }
 """)
 inject("sw/frame.rs", "self.seg.present += seg_t0.elapsed().as_secs_f32() * 1000.0;", """
-    if self.app.preheat.is_none() {
-        let stamp = BENCH_START.get().expect("test clock").elapsed().as_micros();
+    {
+        let stamp = self.main_start.elapsed().as_micros();
         let draw = t0.elapsed().as_micros();
         if self.bench_n == 0 {
             println!("READY {} {} {} {} {}", stamp, self.app.route.current.key(), w, h, ppp);
@@ -79,5 +76,10 @@ inject("sw/frame.rs", "self.seg.present += seg_t0.elapsed().as_secs_f32() * 1000
         }
     }
 """)
+# Cargo 有时会沿用上一次临时源码目录的指纹。只清理探针目录里的本地包，保留依赖。
+if BUILD.exists():
+    subprocess.run(["cargo", "clean", "--frozen", "--release", "--target-dir", str(BUILD),
+                    "-p", "kz-core", "-p", "kz-store", "-p", "kz-media", "-p", "kz-app"],
+                   cwd=WORK, check=True)
 subprocess.run(["cargo", "build", "--frozen", "--release", "-p", "kz-app",
-                "--target-dir", str(TARGET)], cwd=WORK, check=True)
+                "--target-dir", str(BUILD)], cwd=WORK, check=True)

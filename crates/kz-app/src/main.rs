@@ -1,5 +1,5 @@
 //! karzsland · egui 桌面壳（界面沿用旧库「方案 A」实物设计，决策 #34）。
-//! 渲染后端 = 软渲染（决策 #66，glow/eframe 已删）：进程启动 → 数据加载 → sw 事件循环。
+//! 渲染后端 = 软渲染（决策 #66，glow/eframe 已删）：启动时并行加载数据和创建窗口。
 //! T95 lib 化后 App 渲染路径在 lib（app.rs），kittest 快照测试跑同一份。
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -17,26 +17,34 @@ fn main() -> Result<(), winit::error::EventLoopError> {
     // T26：日志先行（决策 #22 删除留痕 + 排错），serve 分流之后装——无头路径不写日志。
     let user_root = kz_app::app::user_root();
     kz_app::logging::init(&user_root.join("logs"));
-    let data = load_official().expect("官方数据加载失败：检查 KARZS_DATA_DIR 或 data/ 位置");
-    println!(
-        "Karzsland 卡兹大陆 v{} — 数据加载 {:?}（{} 卡）",
-        env!("CARGO_PKG_VERSION"),
-        start.elapsed(),
-        data.cards.len()
-    );
-    // T26 数据安全基线：启动滚动安全副本 ×3 + 坏库自愈（决策 #22）。
-    // 开库失败且无副本可救 → 降级 None（卡组功能缺失但界面可用，错误进日志）。
-    let report =
-        match kz_store::open_user_db(&user_root.join("user.db"), &user_root.join("backups")) {
-            Ok(r) => Some(r),
-            Err(e) => {
-                tracing::error!(error = %e, "用户库无法打开且无安全副本可恢复");
-                eprintln!("[kz] 用户库无法打开且无安全副本可恢复：{e}");
-                None
-            }
-        };
-    tracing::info!(cards = data.cards.len(), "启动");
-    kz_app::sw::run(data, report)
+    std::thread::scope(|scope| {
+        let startup = scope.spawn(|| {
+            let data =
+                load_official().expect("官方数据加载失败：检查 KARZS_DATA_DIR 或 data/ 位置");
+            println!(
+                "Karzsland 卡兹大陆 v{} — 数据加载 {:?}（{} 卡）",
+                env!("CARGO_PKG_VERSION"),
+                start.elapsed(),
+                data.cards.len()
+            );
+            // T26 数据安全基线：启动滚动安全副本 ×3 + 坏库自愈（决策 #22）。
+            // 开库失败且无副本可救 → 降级 None（卡组功能缺失但界面可用，错误进日志）。
+            let report = match kz_store::open_user_db(
+                &user_root.join("user.db"),
+                &user_root.join("backups"),
+            ) {
+                Ok(r) => Some(r),
+                Err(e) => {
+                    tracing::error!(error = %e, "用户库无法打开且无安全副本可恢复");
+                    eprintln!("[kz] 用户库无法打开且无安全副本可恢复：{e}");
+                    None
+                }
+            };
+            tracing::info!(cards = data.cards.len(), "启动");
+            (data, report)
+        });
+        kz_app::sw::run(start, startup)
+    })
 }
 
 /// `serve` 子命令（永不返回）。端口 `KARZS_PORT`（默认 8787，与旧库一致）。

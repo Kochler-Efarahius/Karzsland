@@ -574,7 +574,6 @@ impl DecksPage {
         );
 
         let located = self.located.clone();
-        let icon_dir = crate::app::icon_dir();
         // TextureHandle = Arc 克隆断开借用（闭包内还要写 selected/located）。
         let egg_tex = self.egg_texture(ui.ctx()).cloned();
         let mut new_request = false;
@@ -597,7 +596,7 @@ impl DecksPage {
                 ui.add_space(GAP);
                 let (crect, cresp) =
                     ui.allocate_exact_size(Vec2::new(tile_w, tile_h), egui::Sense::click());
-                paint_continue_card(ui, crect, &cresp, None, &icon_dir, media);
+                paint_continue_card(ui, crect, &cresp, None, icon_dir, media);
             });
             let cx = rest.center().x;
             let cy = rest.top() + rest.height() * 0.30;
@@ -794,7 +793,7 @@ impl DecksPage {
                                         rect,
                                         &resp,
                                         last_edited,
-                                        &icon_dir,
+                                        icon_dir,
                                         media,
                                     ) {
                                         if let Some(d) = last_edited {
@@ -826,7 +825,7 @@ impl DecksPage {
                                             di,
                                             data,
                                             diy,
-                                            &icon_dir,
+                                            icon_dir,
                                             media,
                                             egg_tex.as_ref(),
                                         );

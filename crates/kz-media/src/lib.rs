@@ -11,9 +11,9 @@
 //! 平台无关：路径由调用方注入，解码在本地线程，不碰平台 API。
 
 use std::collections::{HashMap, HashSet};
-use std::io::{Read as _, Write as _};
+use std::fs::File;
+use std::io::{BufReader, Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
@@ -51,28 +51,32 @@ pub const CONTAINER_VERSION_ENTRY: &str = "_kz_cards_v1";
 /// 缩略缓存（thumbs.zip）的版本条目名：源图内容或缓存口径变更时 bump，旧缓存自动重建。
 const THUMBS_VERSION_ENTRY: &str = "_kz_thumbs_v2";
 
+type Archive = ZipArchive<BufReader<File>>;
+type Cache = Mutex<Option<Archive>>;
+
+fn open_archive(path: &Path, version: &str) -> Option<Archive> {
+    let mut zip = ZipArchive::new(BufReader::new(File::open(path).ok()?)).ok()?;
+    if zip.by_name(version).is_err() {
+        eprintln!("[kz-media] 容器版本不符（{path:?}），缺少 {version}");
+        return None;
+    }
+    Some(zip)
+}
+
 /// 卡图资产源：容器优先（[`CONTAINER_VERSION_ENTRY`] 校验通过才信任），目录回落。
 /// `read` 按相对 imageRel 路径取原始字节，解码由调用方按内容嗅探（JPEG/WebP 同一入口）。
 pub struct CardSource {
     root: PathBuf,
-    zip: Mutex<Option<ZipArchive<std::fs::File>>>,
+    zip: Cache,
 }
 
 impl CardSource {
     /// `root` = 卡图目录；`zip_path` = 容器路径（None = 不用容器）。
     pub fn open(root: PathBuf, zip_path: Option<PathBuf>) -> Self {
-        let zip = zip_path.and_then(|p| {
-            let f = std::fs::File::open(&p).ok()?;
-            let mut z = ZipArchive::new(f).ok()?;
-            if z.by_name(CONTAINER_VERSION_ENTRY).is_err() {
-                eprintln!("[kz-media] 容器版本不符（{p:?}），回落目录");
-                return None;
-            }
-            Some(Mutex::new(Some(z)))
-        });
+        let zip = zip_path.and_then(|p| open_archive(&p, CONTAINER_VERSION_ENTRY));
         Self {
             root,
-            zip: zip.unwrap_or_else(|| Mutex::new(None)),
+            zip: Mutex::new(zip),
         }
     }
 
@@ -103,18 +107,12 @@ enum IconJob {
     Card(String),
 }
 
-/// 预热进度：`done` 供进度条，`finished` = zip 已收尾可打开（全部 worker 退出并 finish 之后才置位）。
-pub struct PreheatProgress {
-    pub done: Arc<AtomicUsize>,
-    pub finished: Arc<AtomicBool>,
-}
-
 /// 卡图纹理池：`grid_texture(id, rel)` 确保可用，`poll()` 每帧收割后台加载结果。
 pub struct CardMedia {
     source: Arc<CardSource>,
-    cache_zip_path: PathBuf,
+    cache_zip_path: Option<PathBuf>,
     /// 预热完成后打开的只读缓存（None = 未预热 / 打开失败走源图路径）。
-    cache_zip: Arc<Mutex<Option<ZipArchive<std::fs::File>>>>,
+    cache_zip: Arc<Cache>,
     grid: HashMap<String, TextureHandle>,
     order: Vec<String>,
     pending: HashSet<String>,
@@ -136,14 +134,18 @@ pub struct CardMedia {
 }
 
 impl CardMedia {
-    /// `source` = 卡图资产源（容器/目录）；`cache_zip_path` = 缩略图 zip 缓存（可不存在——预热后生成）。
-    pub fn new(ctx: Context, source: Arc<CardSource>, cache_zip_path: PathBuf) -> Self {
+    /// 指定缩略缓存时校验后复用同一份中央目录。None 表示禁用缓存，保留源图尺寸。
+    pub fn new(ctx: Context, source: Arc<CardSource>, cache_zip_path: Option<PathBuf>) -> Self {
         let (tx_done, rx) = channel::<(String, Option<TextureHandle>)>();
         // worker 池：线程数 = 逻辑核数（不写死）；每 worker 私有 job 队列，round-robin 分发。
         let workers = std::thread::available_parallelism()
             .map_or(2, |n| n.get())
             .max(2);
-        let cache_zip = Arc::new(Mutex::new(None));
+        let thumbnails = cache_zip_path.is_some();
+        let archive = cache_zip_path
+            .as_deref()
+            .and_then(|path| open_archive(path, THUMBS_VERSION_ENTRY));
+        let cache_zip = Arc::new(Mutex::new(archive));
         let mut txs = Vec::with_capacity(workers);
         for _ in 0..workers {
             let worker_ctx = ctx.clone();
@@ -153,7 +155,8 @@ impl CardMedia {
             let (tx, rx_job) = channel::<(String, String)>();
             std::thread::spawn(move || {
                 while let Ok((id, rel)) = rx_job.recv() {
-                    let tex = decode_or_cache(&worker_ctx, &source, &rel, &id, &cache_zip);
+                    let tex =
+                        decode_or_cache(&worker_ctx, &source, &rel, &id, &cache_zip, thumbnails);
                     let _ = tx_done.send((id, tex));
                 }
             });
@@ -443,114 +446,28 @@ impl CardMedia {
         self.icons.contains_key(key)
     }
 
-    /// 全量预热：启动时把全部卡图解码入 zip 缓存（worker 并行解码、串行流式落包）。
-    /// 已有可打开的缓存 = 视为完整，进度立即满格（秒过启动屏）；损坏的缓存删除重建。
-    /// 返回进度原子（done 计数），total 由调用方持有。
-    pub fn preheat(
-        &self,
-        items: Vec<(String, String)>,
-        cache_zip_path: PathBuf,
-    ) -> PreheatProgress {
-        let done = Arc::new(AtomicUsize::new(0));
-        let finished = Arc::new(AtomicBool::new(false));
-        if let Ok(f) = std::fs::File::open(&cache_zip_path) {
-            if let Ok(mut z) = ZipArchive::new(f) {
-                // 版本条目不符 = 缓存口径过期（如源图 JPEG→WebP 换代）→ 删重建。
-                if z.by_name(THUMBS_VERSION_ENTRY).is_ok() {
-                    // 缓存完整：进度立即满格（秒过启动屏），finished 置位（App 直接打开缓存）。
-                    done.fetch_add(items.len(), Ordering::Relaxed);
-                    finished.store(true, Ordering::Relaxed);
-                    return PreheatProgress { done, finished };
-                }
-                eprintln!("[kz-media] 缓存版本过期（无 {THUMBS_VERSION_ENTRY}），删除重建");
-            } else {
-                eprintln!("[kz-media] 缓存 zip 损坏，删除重建");
-            }
-            let _ = std::fs::remove_file(&cache_zip_path);
-        }
-        let d = done.clone();
-        let items = Arc::new(items);
-        let next = Arc::new(AtomicUsize::new(0));
-        let source = self.source.clone();
-        let Ok(out) = std::fs::File::create(&cache_zip_path) else {
-            // 缓存文件建不出来（盘满/权限）：跳过预热，运行时走源图路径。
-            eprintln!("[kz-media] 缓存 zip 创建失败，跳过预热");
-            done.fetch_add(items.len(), Ordering::Relaxed);
-            finished.store(true, Ordering::Relaxed);
-            return PreheatProgress { done, finished };
+    /// 主界面首帧已提交。缓存命中时不遍历卡表，缺失时在后台生成并切换句柄。
+    pub fn preheat<'a>(&self, cards: impl Iterator<Item = (&'a String, &'a String)>) {
+        let Some(path) = &self.cache_zip_path else {
+            return;
         };
-        // ZipWriter 的 finish（写中央目录）发生在最后引用 drop 时；由监工线程在
-        // join 全部 worker 后 drop，保证 App 在 finished 置位时打开必然成功。
-        let zw = Arc::new(Mutex::new(ZipWriter::new(out)));
-        // 版本条目先行（单线程写，无竞态）：open/preheat 靠它识别缓存口径。
-        if let Ok(mut zw) = zw.lock() {
-            let _ = zw.start_file(THUMBS_VERSION_ENTRY, zip_options());
+        if self.cache_zip.lock().is_ok_and(|g| g.is_some()) {
+            return;
         }
-        let mut handles = Vec::new();
-        let workers = std::thread::available_parallelism()
-            .map_or(2, |n| n.get())
-            .max(2);
-        for _ in 0..workers {
-            let d = d.clone();
-            let items = items.clone();
-            let next = next.clone();
-            let source = source.clone();
-            let zw2 = zw.clone();
-            handles.push(std::thread::spawn(move || loop {
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                if i >= items.len() {
-                    break;
-                }
-                let (id, rel) = &items[i];
-                if let Some(img) = half_rgba(&source, rel) {
-                    // 条目 = q85 JPEG 文件字节（~25KB）——运行时按图像文件解压解码，闭环。
-                    let mut jpg = Vec::with_capacity(32 * 1024);
-                    let rgb = img.to_rgb8();
-                    let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 85);
-                    let _ = enc.write_image(
-                        rgb.as_raw(),
-                        img.width(),
-                        img.height(),
-                        image::ExtendedColorType::Rgb8,
-                    );
-                    if let Ok(mut zw) = zw2.lock() {
-                        if zw.start_file(format!("{id}.jpg"), zip_options()).is_ok() {
-                            let _ = zw.write_all(&jpg);
-                        }
-                    }
-                }
-                d.fetch_add(1, Ordering::Relaxed);
-            }));
-        }
-        // 监工线程：join 全部 worker → 最后一个 zw 引用随监工结束 drop（finish 写中央目录）→ 置 finished。
-        let f = finished.clone();
+        let path = path.clone();
+        let items: Vec<_> = cards.map(|(id, rel)| (id.clone(), rel.clone())).collect();
+        let source = self.source.clone();
+        let cache = self.cache_zip.clone();
         std::thread::spawn(move || {
-            for h in handles {
-                let _ = h.join();
+            if let Err(e) = build_cache(&path, &source, items) {
+                eprintln!("[kz-media] 缩略图缓存未建成，继续使用源图：{e}");
+                return;
             }
-            drop(zw);
-            f.store(true, Ordering::Relaxed);
+            let zip = open_archive(&path, THUMBS_VERSION_ENTRY);
+            if let Ok(mut g) = cache.lock() {
+                *g = zip;
+            }
         });
-        PreheatProgress { done, finished }
-    }
-
-    /// 预热完成后打开缓存句柄（供运行时按条目解压）。失败 = 缓存不可用，走源图路径。
-    pub fn open_cache(&mut self) -> bool {
-        if let Ok(g) = self.cache_zip.lock() {
-            if g.is_some() {
-                return true;
-            }
-        }
-        if let Ok(f) = std::fs::File::open(&self.cache_zip_path) {
-            if let Ok(z) = ZipArchive::new(f) {
-                if let Ok(mut g) = self.cache_zip.lock() {
-                    *g = Some(z);
-                }
-                return true;
-            }
-            eprintln!("[kz-media] 缓存 zip 打开失败（损坏？），走源图路径");
-        }
-        false
     }
 
     fn touch(&mut self, id: &str) {
@@ -559,6 +476,71 @@ impl CardMedia {
             self.order.push(v);
         }
     }
+}
+
+// 在同目录写临时文件，进程中断只留下可复用的临时文件。拿到独占锁后才能截断。
+fn build_cache(
+    path: &Path,
+    source: &CardSource,
+    mut items: Vec<(String, String)>,
+) -> zip::result::ZipResult<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("zip.tmp");
+    let out = File::options()
+        .write(true)
+        .read(true)
+        .create(true)
+        .truncate(false)
+        .open(&tmp)?;
+    out.try_lock().map_err(std::io::Error::from)?;
+    out.set_len(0)?;
+    let mut zip = ZipWriter::new(&out);
+    // 保持目录局部性，给前台解码与光栅化留出 CPU。队列有界，避免积压整包图片。
+    items.sort_unstable_by(|a, b| a.1.cmp(&b.1));
+    let workers = std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, 4));
+    std::thread::scope(|scope| -> zip::result::ZipResult<()> {
+        let (tx, rx) = std::sync::mpsc::sync_channel(workers);
+        for chunk in items.chunks(items.len().div_ceil(workers).max(1)) {
+            let tx = tx.clone();
+            scope.spawn(move || {
+                for (id, rel) in chunk {
+                    let Some(img) = source
+                        .read(rel)
+                        .and_then(|bytes| CardSource::decode(&bytes))
+                    else {
+                        continue;
+                    };
+                    let mut jpg = Vec::with_capacity(32 * 1024);
+                    let rgb = half_size(img).into_rgb8();
+                    let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 85);
+                    if enc
+                        .write_image(
+                            rgb.as_raw(),
+                            rgb.width(),
+                            rgb.height(),
+                            image::ExtendedColorType::Rgb8,
+                        )
+                        .is_ok()
+                        && tx.send((id, jpg)).is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(tx);
+        for (id, jpg) in rx {
+            zip.start_file(format!("{id}.jpg"), zip_options())?;
+            zip.write_all(&jpg)?;
+        }
+        Ok(())
+    })?;
+    zip.start_file(THUMBS_VERSION_ENTRY, zip_options())?;
+    zip.finish()?;
+    std::fs::rename(tmp, path)?;
+    Ok(())
 }
 
 /// 图片字节 → (宽, 高)（内容嗅探，坑 #70：不认扩展名）。失败 = None（非法/不支持格式）。
@@ -593,41 +575,48 @@ pub fn encode_png_rgba(rgba: &[u8], w: u32, h: u32) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// worker 侧解码：zip 缓存命中 → 解压小 JPEG（~2ms）；未命中 → 经 CardSource 读源图全解码（异常路径）。
+/// 只在锁内复制压缩字节，解码及源图回退都不占缓存锁。
+fn cached_image(cache: &Cache, id: &str) -> Option<image::DynamicImage> {
+    let mut bytes = Vec::new();
+    {
+        let mut guard = cache.lock().ok()?;
+        let mut entry = guard.as_mut()?.by_name(&format!("{id}.jpg")).ok()?;
+        bytes.reserve(32 * 1024);
+        entry.read_to_end(&mut bytes).ok()?;
+    }
+    CardSource::decode(&bytes)
+}
+
 fn decode_or_cache(
     ctx: &Context,
     source: &CardSource,
     rel: &str,
     id: &str,
-    cache_zip: &Arc<Mutex<Option<ZipArchive<std::fs::File>>>>,
+    cache_zip: &Cache,
+    thumbnails: bool,
 ) -> Option<TextureHandle> {
     #[cfg(debug_assertions)]
-    let t0 = std::time::Instant::now(); // 仅诊断日志用（审计 finding 3）
-                                        // 锁内只拷字节（by_name + read，微秒-毫秒级）；JPEG 解码在锁外并行——
-                                        // 否则 16 worker 被 Mutex 串行化成 1 线程（实测 271ms/张，T15 轮）。
-    let (bytes, from_zip) = {
-        let mut guard = cache_zip.lock().ok()?;
-        match guard.as_mut() {
-            Some(z) => match z.by_name(&format!("{id}.jpg")) {
-                Ok(mut f) => {
-                    let mut buf = Vec::with_capacity(32 * 1024);
-                    f.read_to_end(&mut buf).ok()?;
-                    (buf, true)
-                }
-                // zip 里没有（预热遗漏/新卡）→ 源图。
-                _ => (source.read(rel)?, false),
-            },
-            // 缓存未打开（预热期不应有 job；防御走源图）。
-            None => (source.read(rel)?, false),
-        }
-    };
-    let rgba = match CardSource::decode(&bytes) {
-        Some(img) => img.to_rgba8(),
+    let t0 = std::time::Instant::now();
+    let cached = cached_image(cache_zip, id);
+    #[cfg(debug_assertions)]
+    let from_zip = cached.is_some();
+    // 预热中也只保留半尺寸瓦片，DIY 的绝对路径已经指向缩略图。
+    let image = match cached {
+        Some(img) => img,
         None => {
-            eprintln!("[kz-media] 解码失败 {id}（zip={from_zip}）");
-            return None;
+            let bytes = source.read(rel)?;
+            let Some(img) = CardSource::decode(&bytes) else {
+                eprintln!("[kz-media] 瓦片解码失败 {id}");
+                return None;
+            };
+            if thumbnails && !Path::new(rel).is_absolute() {
+                half_size(img)
+            } else {
+                img
+            }
         }
     };
+    let rgba = image.into_rgba8();
     let color = egui::ColorImage::from_rgba_unmultiplied(
         [rgba.width() as usize, rgba.height() as usize],
         rgba.as_raw(),
@@ -644,39 +633,24 @@ fn decode_or_cache(
 /// 缩略源图：优先 thumbs.zip（半尺寸 JPEG，避免逐文件读盘——审计 finding 2），
 /// 未命中 / 缓存未打开回落 CardSource（容器/目录）。
 fn art_source(
-    cache_zip: &Arc<Mutex<Option<ZipArchive<std::fs::File>>>>,
+    cache_zip: &Cache,
     key: &str,
     source: &CardSource,
     rel: &str,
 ) -> Option<image::DynamicImage> {
     let id = key.strip_prefix("art:")?;
-    let bytes = {
-        let mut guard = cache_zip.lock().ok()?;
-        guard.as_mut().and_then(|z| {
-            let mut f = z.by_name(&format!("{id}.jpg")).ok()?;
-            let mut buf = Vec::with_capacity(32 * 1024);
-            f.read_to_end(&mut buf).ok()?;
-            Some(buf)
-        })
-    };
-    match bytes {
-        Some(b) => CardSource::decode(&b),
-        None => match source.read(rel).and_then(|b| CardSource::decode(&b)) {
-            Some(img) => Some(img),
-            None => {
-                eprintln!("[kz-media] art 源图解码失败 {key}");
-                None
-            }
-        },
+    let image = cached_image(cache_zip, id).or_else(|| CardSource::decode(&source.read(rel)?));
+    if image.is_none() {
+        eprintln!("[kz-media] art 源图解码失败 {key}");
     }
+    image
 }
 
 /// 源图 → 半尺寸图（瓦片纹理口径 208×293）。
-fn half_rgba(source: &CardSource, rel: &str) -> Option<image::DynamicImage> {
-    let img = CardSource::decode(&source.read(rel)?)?;
+fn half_size(img: image::DynamicImage) -> image::DynamicImage {
     let w = (img.width() / 2).max(1);
     let h = (img.height() / 2).max(1);
-    Some(img.resize_exact(w, h, image::imageops::FilterType::Triangle))
+    img.resize_exact(w, h, image::imageops::FilterType::Triangle)
 }
 
 /// 纯卡图裁切（旧库 `cards.py::art_crop` 数值）：横向 7%–93%、纵向 14.5%–57.5%，
@@ -760,6 +734,58 @@ mod tests {
         assert_eq!((tiny.width(), tiny.height()), (ART_W, ART_H));
     }
 
+    #[test]
+    fn cache_rebuild_reuses_interrupted_file_and_respects_other_writer() {
+        let dir = std::env::temp_dir().join(format!("kz-cache-rebuild-{}", std::process::id()));
+        let path = dir.join("cache/thumbs.zip");
+        let tmp = path.with_extension("zip.tmp");
+        let source = CardSource::open(dir.clone(), None);
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = encode_png_rgba(&[255; 8 * 6 * 4], 8, 6).unwrap();
+        std::fs::write(dir.join("demo.png"), png).unwrap();
+        let items = || vec![("demo".to_string(), "demo.png".to_string())];
+        build_cache(&path, &source, items()).unwrap();
+        let zip = open_archive(&path, THUMBS_VERSION_ENTRY).expect("首次自动建目录");
+        assert!(zip.index_for_name("demo.jpg").is_some());
+        drop(zip);
+        assert!(open_archive(&path, "_wrong_version").is_none());
+
+        std::fs::write(&path, b"bad zip").unwrap();
+        std::fs::write(&tmp, b"in progress").unwrap();
+        let lock = File::options().read(true).write(true).open(&tmp).unwrap();
+        lock.try_lock().unwrap();
+        assert!(build_cache(&path, &source, items()).is_err());
+        drop(lock);
+        assert_eq!(std::fs::read(&path).unwrap(), b"bad zip");
+        assert_eq!(std::fs::read(&tmp).unwrap(), b"in progress");
+        build_cache(&path, &source, items()).unwrap();
+        assert!(!tmp.exists());
+        let cache = Mutex::new(open_archive(&path, THUMBS_VERSION_ENTRY));
+        let img = cached_image(&cache, "demo").unwrap();
+        assert_eq!((img.width(), img.height()), (4, 3));
+        drop(cache);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn grid_before_cache_uses_half_size_but_preserves_diy_thumbnail() {
+        let dir = std::env::temp_dir().join(format!("kz-grid-size-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("demo.png");
+        std::fs::write(&file, encode_png_rgba(&[255; 8 * 6 * 4], 8, 6).unwrap()).unwrap();
+        let source = CardSource::open(dir.clone(), None);
+        let ctx = Context::default();
+        let cache = Mutex::new(None);
+        let grid = decode_or_cache(&ctx, &source, "demo.png", "card", &cache, true).unwrap();
+        let diy =
+            decode_or_cache(&ctx, &source, file.to_str().unwrap(), "diy", &cache, true).unwrap();
+        let raw = decode_or_cache(&ctx, &source, "demo.png", "raw", &cache, false).unwrap();
+        assert_eq!(raw.resolution(), [8, 6]);
+        assert_eq!(grid.resolution(), [4, 3]);
+        assert_eq!(diy.resolution(), [8, 6]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// T39：缩略优先读 thumbs.zip（生产路径 = 免逐文件刷盘），未命中回落 CardSource。
     #[test]
     fn art_source_prefers_zip_then_card_source() {
@@ -778,7 +804,7 @@ mod tests {
             zw.finish().unwrap();
         }
         let zip = Arc::new(Mutex::new(Some(
-            ZipArchive::new(std::fs::File::open(&zip_path).unwrap()).unwrap(),
+            ZipArchive::new(BufReader::new(File::open(&zip_path).unwrap())).unwrap(),
         )));
         let source = Arc::new(CardSource::open(dir.clone(), None));
         let hit = art_source(&zip, "art:demo", &source, "missing.jpg").expect("zip 命中");

@@ -409,6 +409,8 @@ fn decks_star_toggle_reorders_and_fades() {
 #[test]
 fn decks_delete_confirm_flow() {
     let mut h = store_harness("delete", &deck_sample());
+    // 确认层金样的背景是未解码占位框，固定资源目录，避免依赖异步完成时机。
+    with_app_mut(&h, |a| a.icon_dir = PathBuf::from(".kittest-no-media"));
     // 选中 + 定位同一套（搜索跳转后立刻删的场景）。
     with_app_mut(&h, |a| {
         a.decks_page.selected = Some("d2".into());

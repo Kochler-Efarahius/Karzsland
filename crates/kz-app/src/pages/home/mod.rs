@@ -251,8 +251,7 @@ pub struct HomePage {
     snap: Option<Snap>,
     /// 上一帧视口高（resize 重吸附用：vh 变化时按屏序换算 scroll，防止屏错位）。
     last_vh: f32,
-    /// 入场动效待触发（bin 启动置位；**首页首帧**才设钟——构造时刻在预热后早已
-    /// 过期是「特效压根没有」的根因，用户实测 2026-12-11）。
+    /// 入场动效待触发。首页首帧才设钟，避免从其他页面进入时动效已经过期。
     pub entrance_pending: bool,
     /// 第一屏墨迹（#61 几何液体带：纯黑硬边、快甩成丝、存活 1s 后向内消失；首屏
     /// 完全滚出即清空）。坐标 = 屏 0 局部系。
@@ -318,7 +317,7 @@ impl HomePage {
         }
         self.last_vh = vh;
 
-        // M-19 入场钟：首页真正绘制的第一帧才起算（构造时刻早于预热完成数秒）。
+        // M-19 入场钟：首页真正绘制的第一帧才起算。
         if self.entrance_pending {
             self.entrance_pending = false;
             self.entered_at = Some(ctx.time());

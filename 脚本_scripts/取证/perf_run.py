@@ -13,7 +13,7 @@ import time
 from threading import Thread, Timer
 
 ROOT = Path(__file__).resolve().parents[2]
-EXE = ROOT / "target/perf-probe/release/karzsland.exe"
+EXE = ROOT / "target/perf-probe/build/release/karzsland.exe"
 BASE = ROOT / "用户数据_user/dev"
 BASE.mkdir(parents=True, exist_ok=True)
 RUN = Path(tempfile.mkdtemp(dir=BASE, prefix="P0-"))
@@ -110,7 +110,16 @@ def measure(label, user, page="home", frames=1):
                 _, us, actual, *size = line.split()
                 assert actual == page, line
                 result.update(main_ms=int(us)/1000, size=size)
-                if not frames:
+                if label == "preheat" and not frames:
+                    # 首帧已计时。等到后台原子发布，避免把后续十次测成反复冷建。
+                    cache = user / "cache/thumbs.zip"
+                    while not cache.is_file():
+                        if proc.poll() is not None or time.perf_counter() - start > 80:
+                            raise RuntimeError("后台缩略图缓存未完成")
+                        time.sleep(.05)
+                    result["cache_ready_ms"] = round((time.perf_counter() - start) * 1000, 2)
+                    close_test_window(proc)
+                elif not frames:
                     time.sleep(4)
                     cpu = cpu_ms(proc)
                     time.sleep(5)
@@ -146,7 +155,7 @@ def measure(label, user, page="home", frames=1):
 measure("fresh", RUN / "fresh")
 work = RUN / "test"
 (work / "cache").mkdir(parents=True)
-measure("preheat", work)
+measure("preheat", work, frames=0)
 seed(work / "user.db")
 for n in range(10):
     measure(f"warm{n}", work)

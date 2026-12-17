@@ -146,6 +146,18 @@ impl SwApp {
         let seg_t0 = Instant::now();
         buf.present().expect("present");
         self.seg.present += seg_t0.elapsed().as_secs_f32() * 1000.0;
+        if !self.painted_once {
+            self.painted_once = true;
+            println!(
+                "[sw] main→主界面首次提交 = {} ms",
+                self.main_start.elapsed().as_millis()
+            );
+            let _ = std::io::stdout().flush();
+            // 仅在真正提交首帧后启动，命中时不复制卡表。
+            self.app
+                .media
+                .preheat(self.app.data.cards.iter().map(|c| (&c.id, &c.image_rel)));
+        }
 
         // ── T60 白板导出后处理：app.rs（UI pass 内）rfd 定好保存路径后置位请求，
         //    渲染在主 pass 之后做——卡图 / 图片纹理像素只存在于本帧光栅化器的
@@ -255,16 +267,6 @@ impl SwApp {
                 self.frame_ms_n = 0;
                 self.seg = FrameSeg::default();
             }
-        }
-
-        // ── 首帧计时（S0 口径延续：spawn → 首绘完成）──
-        if !self.painted_once {
-            self.painted_once = true;
-            println!(
-                "[sw] 首帧（spawn→首绘完成）= {} ms",
-                self.spawn_at.elapsed().as_millis()
-            );
-            let _ = std::io::stdout().flush();
         }
     }
 }

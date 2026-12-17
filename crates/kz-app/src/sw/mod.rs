@@ -6,8 +6,6 @@
 //! 事件驱动：egui `set_request_repaint_callback` → EventLoopProxy → 立即
 //! request_redraw 或 ControlFlow::WaitUntil——无输入无动画时事件循环睡眠（省电，
 //! 实测静置 5s 帧数 = 1）。IME / 光标 / 剪贴板 = `handle_platform_output` 出口。
-//! 四数字（release，落首页全载口径）：首帧 112ms / 私有 76MB / 静止零重绘 ✓
-//! （exe 体积删 glow 后复测）。
 
 use rayon::prelude::*;
 use std::io::Write;
@@ -55,7 +53,7 @@ struct SwApp {
     exited: bool,
     /// request_repaint_after 的到点时刻（>0 delay 走 WaitUntil 而非忙等）。
     next_repaint: Option<std::time::Instant>,
-    spawn_at: Instant,
+    main_start: Instant,
     /// S3 帧耗时统计（KARZS_FPS=1 启用）：每 30 帧打印平均帧时间（M-19 动效 ~32 帧、dev-shot 70 帧均可出报）——真 App 无常驻
     /// 动画（静止零重绘），动效期帧率口径 = dev-shot 70 帧连续重绘窗口实测。
     fps_log: bool,
@@ -79,8 +77,8 @@ impl SwApp {
     fn new(
         el: &ActiveEventLoop,
         proxy: winit::event_loop::EventLoopProxy<SwEvent>,
-        data: kz_core::OfficialData,
-        report: Option<kz_store::OpenReport>,
+        main_start: Instant,
+        startup: Startup<'_>,
     ) -> Self {
         // 渲染器就绪前窗口不显示（决策 #48 黑屏纪律）：App 首帧 Visible(true) 命令弹出。
         let attrs = Window::default_attributes()
@@ -92,7 +90,6 @@ impl SwApp {
         clamp_initial_height(&window);
 
         let egui_ctx = egui::Context::default();
-        crate::style::install(&egui_ctx, crate::app::dev_fonts());
         // egui 重绘请求 → 事件循环（动画 / request_repaint_after / 页面纹理加载全走
         // 这条）；egui 只在「delay 变小」时回调，不会重复唤醒。
         // proxy 由 run_swtest 从 EventLoop 侧建好传入（ActiveEventLoop 无 create_proxy）。
@@ -100,9 +97,12 @@ impl SwApp {
             let _ = proxy.send_event(SwEvent::Repaint(info.delay));
         });
 
-        // 真实 App：bin 同款构造（state.json 启动落点 + 全量预热启动屏）。
+        // 真实 App：bin 同款构造（state.json 启动落点）。
         let st = crate::state::AppState::load(&crate::state::AppState::state_path());
         // T26：用户库句柄进 App（T27 卡组页起用）；坏库自愈提示首帧转 toast。
+        let (data, report) = startup
+            .join()
+            .unwrap_or_else(|e| std::panic::resume_unwind(e));
         let (store, recovery) = match report {
             Some(r) => {
                 let recovery = r
@@ -142,7 +142,7 @@ impl SwApp {
             seg: FrameSeg::default(),
             exited: false,
             next_repaint: None,
-            spawn_at: Instant::now(),
+            main_start,
         }
     }
 
@@ -169,23 +169,19 @@ impl SwApp {
 }
 
 /// ApplicationHandler 壳：SwApp 需要 ActiveEventLoop 才能建窗（resumed 时真正构造）。
-struct SwHost {
+struct SwHost<'a> {
     app: Option<SwApp>,
     proxy: winit::event_loop::EventLoopProxy<SwEvent>,
-    /// main.rs 加载好的官方数据（resumed 时 take 给 SwApp——避免双份加载）。
-    data: Option<kz_core::OfficialData>,
-    /// main.rs 开好的用户库（T26；开库失败降级为 None——卡组功能缺失但界面可用）。
-    report: Option<kz_store::OpenReport>,
+    main_start: Instant,
+    startup: Option<Startup<'a>>,
 }
 
-impl ApplicationHandler<SwEvent> for SwHost {
+impl ApplicationHandler<SwEvent> for SwHost<'_> {
     fn resumed(&mut self, el: &ActiveEventLoop) {
-        let data = self
-            .data
-            .take()
-            .expect("官方数据未传入（run 的 data 参数）");
-        let report = self.report.take();
-        let app = SwApp::new(el, self.proxy.clone(), data, report);
+        let Some(startup) = self.startup.take() else {
+            return;
+        };
+        let app = SwApp::new(el, self.proxy.clone(), self.main_start, startup);
         // 隐藏窗不收 RedrawRequested（Windows，eframe #5229 同款）——首绘由
         // about_to_wait 补画；首帧 App 发 Visible(true) 弹窗后走正常事件驱动。
         app.window.request_redraw();
@@ -250,20 +246,21 @@ impl ApplicationHandler<SwEvent> for SwHost {
     }
 }
 
+// 作用域线程保证建窗失败时也会等开库和安全副本操作结束。
+type Startup<'a> =
+    std::thread::ScopedJoinHandle<'a, (kz_core::OfficialData, Option<kz_store::OpenReport>)>;
+
 /// sw 主路径入口（唯一渲染后端，决策 #66；main.rs 直接调用）。
 /// # Errors
 /// 事件循环建立失败。
-pub fn run(
-    data: kz_core::OfficialData,
-    report: Option<kz_store::OpenReport>,
-) -> Result<(), winit::error::EventLoopError> {
+pub fn run(main_start: Instant, startup: Startup<'_>) -> Result<(), winit::error::EventLoopError> {
     let el = EventLoop::<SwEvent>::with_user_event().build()?;
     let proxy = el.create_proxy();
     let mut host = SwHost {
         app: None,
         proxy,
-        data: Some(data),
-        report,
+        main_start,
+        startup: Some(startup),
     };
     el.run_app(&mut host)
 }

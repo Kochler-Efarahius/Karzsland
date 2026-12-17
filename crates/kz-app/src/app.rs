@@ -2,7 +2,6 @@
 //! 测试跑的就是实机跑的，快照基线才有意义。main.rs 只留进程启动。
 
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -107,9 +106,9 @@ pub fn load_official() -> anyhow::Result<OfficialData> {
             .context("打开 relations.jsonl")?,
     )
     .context("解析 relations")?;
-    let hqs = load_hq_placeholders_from_reader(
+    let hqs = load_hq_placeholders_from_reader(std::io::BufReader::new(
         std::fs::File::open(root.join("AI索引_ai-index/hqs.json")).context("打开 hqs.json")?,
-    )
+    ))
     .context("解析 hqs")?;
     OfficialData::build(cards, relations, hqs).context("构建官方数据索引")
 }
@@ -167,7 +166,7 @@ pub fn dev_fonts() -> egui::FontDefinitions {
         };
         let data = match bytes {
             Some(b) => egui::FontData::from_owned(b),
-            None => egui::FontData::from_owned(embedded.to_vec()),
+            None => egui::FontData::from_static(embedded),
         };
         fonts
             .font_data
@@ -228,9 +227,6 @@ pub struct App {
     pub top_bar: widgets::top_bar::TopBar,
     pub toast: widgets::toast::ToastHost,
     pub hotkeys: Vec<widgets::hotkeys::Hotkey>,
-    pub preheat: Option<kz_media::PreheatProgress>,
-    pub preheat_total: usize,
-    pub start: Instant,
     pub first_frame: bool,
     /// T23 性能取证（KARZS_PERF=1 启用，构造读一次）：帧计数 + 每 5s 打印一次
     /// ——静止零重绘（Δ帧数=0）与动效帧间隔（连开浮层看节奏）的 release 测量通道。
@@ -307,7 +303,7 @@ pub struct App {
 /// 后端中立构造入口（S1 解耦；删 glow #66 后 = 唯一构造入口）：bin（sw 主路径）与
 /// kittest（with_context_setup）各自建好 Context 后都走这里，App 渲染路径只有一份。
 /// `media_img_dir = Some(空路径)` 时瓦片全灰底（T95 快照确定性，坑 #35 同款）；
-/// `with_preheat`：bin = true（启动屏全量预热）；测试 = false（headless 直接进主界面）；
+/// `with_preheat`：bin = true（读取已有缩略图缓存）；测试 = false（headless 直接进主界面）；
 /// `state`：调用方加载好传入（bin 读盘 / 测试手造——测试不碰真档）。
 pub fn build_app_ctx(
     ctx: &egui::Context,
@@ -320,14 +316,10 @@ pub fn build_app_ctx(
     let img_dir = media_img_dir
         .clone()
         .unwrap_or_else(|| data_root().join("卡牌图片_images"));
-    let thumbs_zip = match &media_img_dir {
-        // 测试：缩略图缓存同样指向空路径 → 走源图 → 源图也不存在 → 全灰底。
+    let thumbs_zip = with_preheat.then(|| match &media_img_dir {
         Some(_) => img_dir.join("thumbs.zip"),
-        None => user_root()
-            .join("cache/thumbs.zip")
-            .canonicalize()
-            .unwrap_or_else(|_| user_root().join("cache/thumbs.zip")),
-    };
+        None => user_root().join("cache/thumbs.zip"),
+    });
     // 卡图容器与卡图目录同级（data/cards.zip）；测试目录下若无容器 → 目录回落 → 灰底。
     let cards_zip = Some(img_dir.with_file_name("cards.zip"));
     let source = Arc::new(kz_media::CardSource::open(img_dir.clone(), cards_zip));
@@ -358,7 +350,7 @@ pub fn build_app_ctx(
     // refresh_diy_index 重建）。thumb_rel 以绝对路径落位——kz-media CardSource
     // 目录回落 `root.join(rel)` 对绝对路径整体替换，官方容器 / 目录链路不受影响。
     let diy = load_diy_index(store.as_ref());
-    let media = CardMedia::new(ctx.clone(), source, thumbs_zip.clone());
+    let media = CardMedia::new(ctx.clone(), source, thumbs_zip);
     let cards = pages::cards::CardsPage::new(&data);
     // 启动落点（决策 #56）：上次退出页；首次运行 / 键失效 → Home（新默认落点页）。
     let landing = state
@@ -391,27 +383,11 @@ pub fn build_app_ctx(
         .and_then(pages::Page::from_key)
         .and_then(|p| pages::Page::ALL.iter().position(|&x| x == p))
         .unwrap_or(0);
-    // bin 启动播 M-19 入场（首页**首帧**才设钟——entrance_pending；构造时刻早于
-    // 预热完成数秒，直接设 entered_at 会让动效从未播放，用户实测定位 2026-12-11）。
+    // bin 启动播 M-19 入场，首页首帧才设钟。
     // 测试走 build_app_with 恒 false = 终态，快照确定性不随时钟漂移。
     let mut home = pages::home::HomePage::new();
     home.center_idx = center_idx;
     home.entrance_pending = with_preheat;
-    // 全量预热（启动屏显示进度，完成前不进主界面——需求方 2026-12-09 建议）；
-    // 缓存已建全时预热秒过，跳过启动屏。测试构造不预热（见上）。
-    let preheat_total = data.cards.len();
-    let preheat = if with_preheat {
-        // 按 image_rel 排序：同目录连续 → 磁盘顺序读（HDD 上随机读是预热瓶颈，实测 46ms/张）。
-        let mut items: Vec<(String, String)> = data
-            .cards
-            .iter()
-            .map(|c| (c.id.clone(), c.image_rel.clone()))
-            .collect();
-        items.sort_by(|a, b| a.1.cmp(&b.1));
-        Some(media.preheat(items, thumbs_zip))
-    } else {
-        None
-    };
     App {
         data,
         // DIY 数据源（T18 视图 + T80 真数据）：卡牌库混合 / DIY 模式的 DIY 列表。
@@ -430,9 +406,6 @@ pub fn build_app_ctx(
         top_bar: widgets::top_bar::TopBar::new(),
         toast: widgets::toast::ToastHost::new(),
         hotkeys: widgets::hotkeys::default_table(),
-        preheat,
-        preheat_total,
-        start: Instant::now(),
         first_frame: true,
         perf_log: std::env::var_os("KARZS_PERF").is_some(),
         perf_frame_count: 0,
@@ -546,10 +519,6 @@ impl App {
 
         let ctx = ui.ctx().clone();
         self.media.poll();
-
-        if !self.splash(ui) {
-            return;
-        }
 
         #[cfg(debug_assertions)]
         widgets::anim_lab::show(ui);
@@ -1075,8 +1044,7 @@ impl App {
     fn first_frame(&mut self, ui: &egui::Ui) {
         if self.first_frame {
             self.first_frame = false;
-            println!("首帧（含渲染器初始化）：{:?}", self.start.elapsed());
-            // 首帧就绪才显示窗口：黑窗（渲染器初始化期）整段不出现，弹出来即加载/主界面。
+            // 主界面首帧显示窗口。
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::Visible(true));
             // T26 损坏自愈提示（决策 #22「换用安全副本并提示」）：sw 宿主启动时赋值，
@@ -1092,48 +1060,6 @@ impl App {
             // 外框 ≤ 工作区口径）：首帧 InnerSize 旧口径「屏逻辑高 − 40」没算标题栏/边框
             // 装饰，1.25 缩放下底边被任务栏盖 ≈36 逻辑像素（862 实测 > 824 目标，补记六十五）。
         }
-    }
-
-    /// 启动屏：预热未完成时画进度并返回 false（true = 已进主界面）。
-    fn splash(&mut self, ui: &mut egui::Ui) -> bool {
-        // 启动屏：全量预热完成前不进主界面（M-01 语义外的静态屏，进度条即时刷新）。
-        // finished = zip 已收尾（防 done 满格但中央目录未写的竞态）。
-        if let Some(ph) = &self.preheat {
-            let d = ph.done.load(Ordering::Relaxed);
-            let finished = ph.finished.load(Ordering::Relaxed);
-            if !finished || d < self.preheat_total {
-                // 启动屏保活：预热期间无输入事件也要逐帧刷进度（S1 事件驱动下
-                // glow/sw 同口径——glow 路径此前靠 OS 事件碰巧救场，属潜在冻屏缺陷根治）。
-                ui.ctx().request_repaint();
-                egui::CentralPanel::default().show(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(220.0);
-                        ui.label(egui::RichText::new("KARZSLAND  卡兹大陆").font(style::brand()));
-                        ui.add_space(24.0);
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "正在准备卡图 {d} / {}",
-                                self.preheat_total
-                            ))
-                            .font(style::label())
-                            .color(style::MUTED),
-                        );
-                        ui.add_space(12.0);
-                        ui.add(
-                            egui::ProgressBar::new(d as f32 / self.preheat_total.max(1) as f32)
-                                .desired_width(320.0),
-                        );
-                    });
-                });
-                return false;
-            }
-            // 预热完成：打开 zip 缓存句柄；失败也进主界面（运行时走源图路径，不影响可用）。
-            if !self.media.open_cache() {
-                eprintln!("[kz] 缓存 zip 不可用，运行时走源图路径");
-            }
-            self.preheat = None; // 预热完成，进入主界面
-        }
-        true
     }
 
     /// 顶栏：计数 + 配色 + 导航/搜索输出接线；返回 (命中数, 计数标签) 供取证钩子复用。
