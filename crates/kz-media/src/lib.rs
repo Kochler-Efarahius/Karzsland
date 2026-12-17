@@ -34,9 +34,6 @@ const GRID_IN_FLIGHT: usize = 64;
 /// 合并一批解码完成通知，避免立即重绘让每张图多触发一帧。
 const UPLOAD_DELAY: std::time::Duration = std::time::Duration::from_millis(3);
 
-/// blurw:* 高斯模糊 sigma（首页卡牌墙模糊层，#60；半尺寸像素）。
-const BLUR_SIGMA: f32 = 2.5;
-
 /// 纯卡图缩略（T39）：旧库 `cards.py::art_crop` 裁切框 横向 7%–93%、纵向 14.5%–57.5%，
 /// 再取居中正方形、不拉伸；缓存 40×40（1.25 缩放下清单行显示 28×28）。
 pub const ART_W: u32 = 40;
@@ -58,7 +55,19 @@ type Archive = ZipArchive<BufReader<File>>;
 type Cache = Mutex<Option<Archive>>;
 
 fn open_archive(path: &Path, version: &str) -> Option<Archive> {
-    let mut zip = ZipArchive::new(BufReader::new(File::open(path).ok()?)).ok()?;
+    // 文件缺失是常态（首启缓存未建 / 无容器的目录回落布局，调用方一律传 Some）——静默。
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(_) => return None,
+    };
+    // 文件在但中央目录不可读 = 拷贝中断 / 磁盘坏块（A5 F1）：留痕后不信任容器，回落目录。
+    let mut zip = match ZipArchive::new(BufReader::new(file)) {
+        Ok(zip) => zip,
+        Err(e) => {
+            eprintln!("[kz-media] 容器损坏（{path:?}）：{e}");
+            return None;
+        }
+    };
     if zip.by_name(version).is_err() {
         eprintln!("[kz-media] 容器版本不符（{path:?}），缺少 {version}");
         return None;
@@ -84,12 +93,16 @@ impl CardSource {
     }
 
     /// 容器命中读字节；否则目录文件。都没有 = None。
+    /// 条目读取失败（CRC 不符 / 截断，A5 F1）：留痕后穿透到目录回落，不再静默灰底。
     pub fn read(&self, rel: &str) -> Option<Vec<u8>> {
         if let Ok(mut g) = self.zip.lock() {
             if let Some(z) = g.as_mut() {
                 if let Ok(mut f) = z.by_name(rel) {
                     let mut buf = Vec::new();
-                    return f.read_to_end(&mut buf).ok().map(|_| buf);
+                    match f.read_to_end(&mut buf) {
+                        Ok(_) => return Some(buf),
+                        Err(e) => eprintln!("[kz-media] 容器条目读取失败 {rel}：{e}，回落目录"),
+                    }
                 }
             }
         }
@@ -103,7 +116,7 @@ impl CardSource {
 }
 
 /// icons 通道的 job：国家/版本图标走文件路径（crate assets，不在容器）；
-/// 卡图流（full:/art:/home:/blurw: 等）走 [`CardSource`]（rel = imageRel）。
+/// 卡图流（full:/art:/home: 等）走 [`CardSource`]（rel = imageRel）。
 #[derive(Debug)]
 enum IconJob {
     File(PathBuf),
@@ -178,11 +191,9 @@ impl CardMedia {
                     continue;
                 };
                 // key 前缀承载语义（"full:" 先例）：homeg:* = 首页宣传侧图（T22）落灰度
-                //（草图 grayscale(1) 口径）；home:* 同文件彩色版供中图；blurw:* =
-                // 首页卡牌墙高斯模糊版（#60：半尺寸+高斯——真模糊替代重影）；
+                //（草图 grayscale(1) 口径）；home:* 同文件彩色版供中图；
                 // art:* = 清单行纯卡图缩略（T39，优先读 thumbs.zip 免逐文件刷盘）。
                 let grayscale = key.starts_with("homeg:");
-                let blur = key.starts_with("blurw:");
                 let art = key.starts_with("art:");
                 let loaded = match job {
                     IconJob::Card(rel) if art => {
@@ -213,15 +224,6 @@ impl CardMedia {
                         art_of(&img)
                     } else if grayscale {
                         img.grayscale()
-                    } else {
-                        img
-                    };
-                    // blurw:*：先半尺寸到瓦片同口径（208×293）再高斯——与墙卡显示尺寸一致。
-                    let img = if blur {
-                        let w = (img.width() / 2).max(1);
-                        let h = (img.height() / 2).max(1);
-                        let half = img.resize_exact(w, h, image::imageops::FilterType::Triangle);
-                        image::DynamicImage::from(image::imageops::blur(&half, BLUR_SIGMA))
                     } else {
                         img
                     };
@@ -935,6 +937,56 @@ mod tests {
         }
         let fallback = CardSource::open(dir.clone(), Some(no_ver));
         assert_eq!(fallback.read("a.jpg").unwrap(), png);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A5 F1：容器条目数据区损坏（Stored 原样落盘 → 篡改一个字节 = CRC 必失败）→
+    /// 记日志并回落目录同名字节，不再静默 None（灰底无痕迹）；容器整体坏（中央目录
+    /// 不可读）同样不信任容器、走目录。
+    #[test]
+    fn card_source_corrupt_entry_or_archive_falls_back_to_dir() {
+        let dir = std::env::temp_dir().join(format!("kz-media-crc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut png = Vec::new();
+        image::DynamicImage::new_rgb8(10, 20)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        std::fs::write(dir.join("a.jpg"), &png).unwrap();
+        let zip_path = dir.join("cards.zip");
+        {
+            let mut zw = ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+            zw.start_file(CONTAINER_VERSION_ENTRY, zip_options())
+                .unwrap();
+            zw.start_file("a.jpg", zip_options()).unwrap();
+            zw.write_all(b"0123456789").unwrap();
+            zw.finish().unwrap();
+        }
+        // 篡改条目数据区一个字节：版本条目不动（容器仍可打开），该条目读取必 CRC 失败。
+        let mut raw = std::fs::read(&zip_path).unwrap();
+        let pos = raw
+            .windows(b"0123456789".len())
+            .position(|w| w == b"0123456789")
+            .expect("Stored 条目内容原样落盘");
+        raw[pos] ^= 0xFF;
+        std::fs::write(&zip_path, raw).unwrap();
+
+        let src = CardSource::open(dir.clone(), Some(zip_path.clone()));
+        // 修复前：CRC 失败 → 静默 None（不走目录）；修复后：日志 + 目录回落。
+        assert_eq!(
+            src.read("a.jpg").as_deref(),
+            Some(png.as_slice()),
+            "条目损坏回落目录同名字节"
+        );
+        // 容器整体坏（中央目录不可读）→ 不信任容器，同样走目录。
+        let bad = dir.join("bad.zip");
+        std::fs::write(&bad, b"bad zip").unwrap();
+        let fallback = CardSource::open(dir.clone(), Some(bad));
+        assert_eq!(
+            fallback.read("a.jpg").as_deref(),
+            Some(png.as_slice()),
+            "坏容器回落目录同名字节"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
