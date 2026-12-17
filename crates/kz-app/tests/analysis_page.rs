@@ -1078,3 +1078,93 @@ fn analysis_entry_restores_saved_params() {
         );
     });
 }
+
+/// DIY 卡组进分析页（M9 接入补测，需求方 2026-12-17 实机反馈）：此前
+/// resolve_deck_card 只查官方数据，DIY 卡组目标牌全被剔除 =「点击卡组后
+/// 未能正确进入卡组」。目标牌应按 DIY 16 位码解析出卡名 / 兵种。
+#[test]
+fn analysis_diy_deck_targets_resolve() {
+    let mut decks = deck_sample();
+    let mut d = decks[0].clone();
+    d.id = "diy0".into();
+    d.name = "DIY 测试卡组".into();
+    d.mode = kz_core::MODE_DIY.into();
+    d.cards = Default::default();
+    for _ in 0..3 {
+        d.add_card("D20261217000000A1", 1);
+    }
+    decks.push(d);
+    let diy = vec![kz_core::DiyCard {
+        code: "D20261217000000A1".into(),
+        name: "测试DIY坦克".into(),
+        nation: kz_core::Nation::SovietUnion,
+        cost: Some(4),
+        action_cost: Some(1),
+        attack: Some(5),
+        defense: Some(3),
+        rarity: kz_core::Rarity::Gold,
+        card_type: "坦克单位".into(),
+        series: "基础".into(),
+        text: "测试正文".into(),
+        keywords: vec!["闪击".into()],
+        thumb_rel: String::new(),
+        layout: serde_json::Value::Null,
+    }];
+    // 独立 harness（diy 列表须在首帧播种前注入——ensure_seeded 只在选中
+    // 变化时跑，事后补注不重播）。
+    let holder: HeldApp = Default::default();
+    let setup_holder = holder.clone();
+    let diy_for_ctx = diy.clone();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1440.0, 794.0))
+        .with_max_steps(1024)
+        .with_context_setup(move |ctx| {
+            let mut app = build_app_ctx(
+                ctx,
+                load_official().expect("官方数据加载失败"),
+                false,
+                Some(PathBuf::from(".kittest-no-media")),
+                AppState::default(),
+                None,
+            );
+            app.decks = decks;
+            app.diy = diy_for_ctx;
+            *setup_holder.lock().unwrap() = Some(app);
+        })
+        .build_ui_state(
+            move |ui, app: &mut HeldApp| {
+                app.lock()
+                    .unwrap()
+                    .as_mut()
+                    .expect("with_context_setup 未构造 App")
+                    .ui(ui);
+            },
+            holder,
+        );
+    goto_analysis(&h);
+    h.run();
+    h.get_by_label("卡组 DIY 测试卡组").click();
+    h.run();
+    with_app(&h, |a| {
+        assert_eq!(
+            a.analysis.selected.as_deref(),
+            Some("diy0"),
+            "点行应切到 DIY 卡组"
+        );
+        assert_eq!(
+            a.analysis.targets.first().map(|t| t.name.as_str()),
+            Some("测试DIY坦克"),
+            "DIY 目标牌应按码解析出卡名"
+        );
+        assert_eq!(
+            a.analysis.targets.first().map(|t| t.type_name.as_str()),
+            Some("坦克单位"),
+            "DIY 目标牌应带兵种灰字"
+        );
+        assert_eq!(
+            a.analysis.targets.first().map(|t| t.card_id.clone()),
+            Some(None),
+            "DIY 目标行无官方卡图 → card_id None（灰占位）"
+        );
+    });
+}

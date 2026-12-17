@@ -341,6 +341,7 @@ impl AnalysisPage {
         ui: &mut egui::Ui,
         decks: &[Deck],
         data: &OfficialData,
+        diy: &[kz_core::DiyCard],
         media: &mut CardMedia,
         mut store: Option<&mut kz_store::Store>,
     ) {
@@ -361,7 +362,7 @@ impl AnalysisPage {
         }
         // 参数播种 / 恢复：选中卡组变化（含首帧与「数据分析」带卡组进）→
         // 有存档恢复、无存档默认播种 + 目标牌置第一张（产品 75）。
-        self.ensure_seeded(decks, data, store.as_deref());
+        self.ensure_seeded(decks, data, diy, store.as_deref());
         // 帧首排空计算回包（后台结果在此上屏；界面帧永不等计算——产品 80）。
         self.poll_compute(ui.ctx());
         // 计算接入（产品 75「点卡即算」/ 79「带入并重新计算」——签名 diff

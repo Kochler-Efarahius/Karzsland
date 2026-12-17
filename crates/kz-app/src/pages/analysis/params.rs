@@ -215,6 +215,7 @@ impl AnalysisPage {
         &mut self,
         decks: &[Deck],
         data: &OfficialData,
+        diy: &[kz_core::DiyCard],
         store: Option<&kz_store::Store>,
     ) {
         let sel = self.selected.clone();
@@ -237,7 +238,7 @@ impl AnalysisPage {
                 .filter_map(|t| {
                     // 码不在卡表（卡组改过）= stale 行剔除；y/c 钳回控件域。
                     (deck.card_count(&t.card_id) > 0)
-                        .then(|| restore_target(t, data))
+                        .then(|| restore_target(t, data, diy))
                         .flatten()
                 })
                 .collect();
@@ -249,15 +250,15 @@ impl AnalysisPage {
             self.params.m = u32::from(deck.total_count()) + 1;
             self.targets.clear();
             for (code, &n) in deck.cards.iter().take(2) {
-                let Some(card) = resolve_deck_card(code, data) else {
+                let Some(rc) = resolve_deck_card(code, data, diy) else {
                     continue;
                 };
                 self.targets.push(PanelTarget {
                     code: code.clone(),
-                    card_id: Some(card.id.clone()),
-                    name: card.name.clone(),
-                    type_name: card.card_type.clone(),
-                    image_rel: card.image_rel.clone(),
+                    card_id: rc.card_id,
+                    name: rc.name,
+                    type_name: rc.type_name,
+                    image_rel: rc.image_rel,
                     y: u32::from(n),
                     c: 1,
                 });
@@ -855,20 +856,57 @@ impl AnalysisPage {
 /// 卡表键 → 官方卡（键域 = 卡 id——deck_edit / deckcode / store 加卡全以 id 入表；
 /// 历史数据若以 2 字符卡组码为键则回落 `by_import_code` 解析——T71 修正 T68 的
 /// 单一码域查找，真实卡组此前会静默落零目标）。
-fn resolve_deck_card<'a>(code: &str, data: &'a OfficialData) -> Option<&'a kz_core::Card> {
-    data.card(code)
-        .or_else(|| data.by_import_code.get(code).and_then(|id| data.card(id)))
+/// 卡码 → 展示解析视图（官方 / DIY 统一三字段；M9 DIY 卡组进分析页：
+/// 旧实现只查官方数据，DIY 卡组目标牌全被剔除 =「点击卡组未能正确进入」，
+/// 需求方 2026-12-17 实机反馈）。
+struct ResolvedCard {
+    /// 官方卡 id（缩略图来源）；DIY 卡 None（行内灰占位，DIY 缩略纹理
+    /// 另链路，第一版不接图）。
+    card_id: Option<String>,
+    name: String,
+    type_name: String,
+    image_rel: String,
 }
 
-/// 存档目标行 → 面板行（展示字段按官方数据现解析；码解析不到 = None → 剔除）。
-fn restore_target(t: &SavedTarget, data: &OfficialData) -> Option<PanelTarget> {
-    let card = resolve_deck_card(&t.card_id, data)?;
+fn resolve_deck_card(
+    code: &str,
+    data: &OfficialData,
+    diy: &[kz_core::DiyCard],
+) -> Option<ResolvedCard> {
+    if let Some(c) = data
+        .card(code)
+        .or_else(|| data.by_import_code.get(code).and_then(|id| data.card(id)))
+    {
+        return Some(ResolvedCard {
+            card_id: Some(c.id.clone()),
+            name: c.name.clone(),
+            type_name: c.card_type.clone(),
+            image_rel: c.image_rel.clone(),
+        });
+    }
+    // DIY 卡组：卡码 = DIY 16 位码（T80 口径），按码在 DIY 列表补位。
+    let d = diy.iter().find(|d| d.code == code)?;
+    Some(ResolvedCard {
+        card_id: None,
+        name: d.name.clone(),
+        type_name: d.card_type.clone(),
+        image_rel: d.thumb_rel.clone(),
+    })
+}
+
+/// 存档目标行 → 面板行（展示字段按官方 / DIY 数据现解析；码解析不到 = None → 剔除）。
+fn restore_target(
+    t: &SavedTarget,
+    data: &OfficialData,
+    diy: &[kz_core::DiyCard],
+) -> Option<PanelTarget> {
+    let card = resolve_deck_card(&t.card_id, data, diy)?;
     Some(PanelTarget {
         code: t.card_id.clone(),
-        card_id: Some(card.id.clone()),
-        name: card.name.clone(),
-        type_name: card.card_type.clone(),
-        image_rel: card.image_rel.clone(),
+        card_id: card.card_id,
+        name: card.name,
+        type_name: card.type_name,
+        image_rel: card.image_rel,
         y: t.y.clamp(1, 40),
         c: t.c.clamp(0, 99),
     })

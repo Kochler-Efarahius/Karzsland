@@ -457,13 +457,9 @@ impl BoardPage {
         self.panel_rect = panel_rect;
         self.side_rect = side_rect;
 
-        // 右栏（未来功能区待补）：空面板占位 = surface 底 + 左边框 hair 色，无内容。
+        // 右栏（未来功能区待补）：空面板占位 = surface 底，无内容、无边框线
+        // （需求方 2026-12-17 实机拍板：占位左边框去掉，空白区与画布同底融为一体）。
         ui.painter().rect_filled(side_rect, 0.0, style::BG);
-        pixel::line(
-            ui.painter(),
-            [side_rect.left_top(), side_rect.left_bottom()],
-            Stroke::new(1.0, style::HAIR),
-        );
 
         // 标签行（B1）：贴顶（顶栏下缘），横向区间 = 左栏右缘 → 右栏左缘。
         let row_rect = Rect::from_min_max(

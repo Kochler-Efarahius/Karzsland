@@ -596,13 +596,20 @@ fn t76_flash_gold_land_unit_renders() {
     let cost_ink = ink_count(&rendered, 30, 40, 200, 215, [255, 255, 255]);
     assert!(cost_ink > 300, "闪卡费用数字应为纯白（实测 {cost_ink}）");
 
-    // 卡名白（flashText 缺省 white）：middle @(521,105)
-    let name_ink = ink_count(&rendered, 260, 50, 780, 160, [255, 255, 255]);
-    assert!(name_ink > 300, "闪卡卡名应为白（实测 {name_ink}）");
+    // 卡名黑（需求方 2026-12-17 拍板：金色框架恒黑，flashText 开关不再决定
+    // 金卡字色）：middle @(521,105)
+    let name_ink = ink_count(&rendered, 260, 50, 780, 160, [0, 0, 0]);
+    assert!(name_ink > 300, "金闪卡卡名应为黑（实测 {name_ink}）");
+    let name_white = ink_count(&rendered, 260, 50, 780, 160, [255, 255, 255]);
+    assert_eq!(name_white, 0, "金闪卡卡名不得用白");
 
-    // 攻 5 白：124px @(223,986)
+    // 攻 5 白：124px @(223,986)——数值四项恒白不随金卡黑字
     let atk_ink = ink_count(&rendered, 210, 970, 360, 1120, [255, 255, 255]);
     assert!(atk_ink > 300, "闪卡攻数字应为白（实测 {atk_ink}）");
+
+    // 正文黑（金卡 ink 恒黑）：首行 y=1177 起（单位带词条 TEXT_UNIT_WITH_KW_Y）
+    let text_ink = ink_count(&rendered, 60, 1170, 940, 1260, [0, 0, 0]);
+    assert!(text_ink > 300, "金闪卡正文应为黑（实测 {text_ink}）");
 
     // 徽记：sov.png 133×127 pctScale(0)=1 @中心 (900,105)。旧版 drawImage 落在
     // 半像素位 (833.5,41.5)——canvas 双线性重采样与我们 paste_scaled 的整数取整

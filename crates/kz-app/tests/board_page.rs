@@ -3750,12 +3750,13 @@ fn t56r_three_column_geometry() {
         "页头删除后不应存在计数文本"
     );
 
-    // 右栏左边框 = hair 色（探针：右栏左缘 x=1179 列）。
+    // 右栏左边框已按需求方 2026-12-17 拍板去掉（探针：右栏左缘 x=1179 列
+    // = 纯 BG 白，不再有 hair 线）。
     let img = h.render().expect("渲染");
     let px = img.get_pixel(1179, 400).0;
     assert!(
-        pixel_near(px, [214, 214, 214]),
-        "右栏左缘应为 hair 边框（黑 41α 合成白 ≈ 214），实测 {px:?}"
+        pixel_near(px, [255, 255, 255]),
+        "右栏左缘不应再有 hair 边框（需求方拍板去掉），实测 {px:?}"
     );
     // 面板右缘 = 墨线（A.css .board-tools border-right ink；画在栏内末列 219）。
     let px = img.get_pixel(219, 400).0;

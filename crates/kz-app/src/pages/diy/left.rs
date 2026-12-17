@@ -1033,6 +1033,19 @@ fn art_section(ui: &mut egui::Ui, st: &mut DiyEditorState, now: f64) -> bool {
     ) {
         st.mark_dirty(now);
     }
+    // 插画高度（旧版 diy.js L691「插画高度」number，artHeight 0.2–3 步 0.05——
+    // T77 漏项，需求方 2026-12-17 实机补齐）。
+    if num_row(
+        ui,
+        "diy_art_height",
+        "插画高度",
+        &mut st.card.layout.art_height,
+        0.2,
+        3.0,
+        0.05,
+    ) {
+        st.mark_dirty(now);
+    }
     picked
 }
 

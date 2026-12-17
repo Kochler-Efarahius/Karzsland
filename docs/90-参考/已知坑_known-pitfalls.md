@@ -107,3 +107,4 @@
 | 96 | **woff2(brotli 容器)ab_glyph 不可解码**(T76 实踩):五国总部英文名字体(.woff2)无法直接加载;解法 = fontTools+brotli 离线转 ttf 落 data/diy-assets/fonts-private/(2026-12-17 已转 5 个),加载链按 family 命中 ttf;新遇 woff2 一律先转 ttf,勿试图在程序内解 brotli(禁新增依赖) |
 | 97 | **canvas 合成必须复刻 8-bit 预乘链**(T74 实证):premul=round(c·a/255)→over=round(dp·(255−sa)/255)→unpremul=round(p·255/a),三处 round 缺一不可;浮点直通在低 alpha 处色差可达 40——diy_render 全部图层走 composite.rs 同一链,新图层禁止自写合成 |
 | 98 | **kittest diy 系快照 AA/1px 抖动**(T80/T81 两度观察,#45 家族扩展):diy_skeleton 等含真渲染 1000×1404 纹理的快照在全量并行时偶发 1px 差异,单跑恒绿、stash 后 HEAD 基线同样复现——非代码回归;处置 = 全量复跑确认+单跑钉住,勿盲目重建快照 |
+| 99 | **素材甄别：通道存在 ≠ 真透明**（修订批三实锤，2026-12-17）：cornerIcon 11 件素材 `identify %A` 报 Blend（有 alpha 通道）但 `minima α=255` 全不透明 = 白底方块上卡；甄别用 `magick <file> -alpha extract -format '%[fx:round(minima*255)]'`（=255 即假透明）；旧库同名目录才是 4× 真透明版（diy.js `?v=4x` 缓存参数即指此）——从参照库拷素材后必须跑一遍 alpha minima 验证 |

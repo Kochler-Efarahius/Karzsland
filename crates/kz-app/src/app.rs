@@ -1768,6 +1768,7 @@ impl App {
                     ui,
                     &self.decks,
                     &self.data,
+                    &self.diy,
                     &mut self.media,
                     self.store.as_mut(),
                 );

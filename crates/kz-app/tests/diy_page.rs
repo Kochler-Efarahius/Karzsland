@@ -277,7 +277,7 @@ fn diy_zoom_gear_and_wheel() {
 fn diy_numfield_edit_triggers_render() {
     let mut h = diy_harness();
     wait_render(&mut h);
-    scroll_left_col(&mut h, 400.0);
+    scroll_left_col(&mut h, 740.0); // 680→740：2026-12-17 修订批（三）左栏新增「插画高度」行后内容下移，实测 740 可点
     let seq0 = with_app(&h, |a| a.diy_editor.st.render_seq);
     let cost0 = with_app(&h, |a| a.diy_editor.st.card.cost);
     // NumField 簇 a11y：`数值 费用 加`（num_field step_button 命名）。
@@ -301,7 +301,7 @@ fn diy_numfield_edit_triggers_render() {
 fn diy_keyword_chip_toggles() {
     let mut h = diy_harness();
     wait_render(&mut h);
-    scroll_left_col(&mut h, 680.0);
+    scroll_left_col(&mut h, 740.0); // 同上（680→740）
     h.get_by_label("词条 闪击").click();
     wait_settled(&mut h);
     with_app(&h, |a| {

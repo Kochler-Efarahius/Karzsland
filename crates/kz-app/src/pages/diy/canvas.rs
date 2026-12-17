@@ -105,9 +105,16 @@ pub fn show(ui: &mut egui::Ui, st: &mut DiyEditorState, texture: Option<&egui::T
     let zoom_disp = gear_zoom_display(ui.ctx(), st, wrap.size());
 
     // 平移钳制：拖动 / 档位 / 重排夹取；滚轮豁免（onWheel clamp:false 保光标锚点）。
-    let clamped = clamp_pan(st.pan, wrap.size(), zoom_disp);
+    // 旧版 setZoom（diy.js L600-608）档位切换恒居中（centerView L571-575 =
+    // (wrap − 卡面×zoom)/2）：非自由档 pan 由布局推导、每帧随 zoom_disp 归中
+    // （需求方 2026-12-17 实机拍板：卡面贴左上 = 复刻偏差）；过渡动画期间
+    // 随插值平滑归位。自由档不在此钳（拖动 / 滚轮各自处理，滚轮 clamp:false）。
     if st.zoom_mode != ZoomMode::Free {
-        st.pan = clamped;
+        let centered = Vec2::new(
+            (wrap.width() - CANVAS_W as f32 * zoom_disp) * 0.5,
+            (wrap.height() - CANVAS_H as f32 * zoom_disp) * 0.5,
+        );
+        st.pan = clamp_pan(centered, wrap.size(), zoom_disp);
     }
     st.zoom = zoom_disp;
 

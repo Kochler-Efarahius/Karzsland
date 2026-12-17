@@ -12,7 +12,8 @@
 //!   指令型仍画费用；行动费独立于攻（!order 即画，None 按 0）；
 //! - 字色（flashText white/black，L531：`rgb(255,255,255)`/`rgb(0,0,0)`——
 //!   纯白黑，任务书猜测的 #afae94/#3b3a40 系**不成立**）只作用卡名/词条/
-//!   正文/署名；费用/行动/攻/防恒白（L533）；
+//!   正文/署名；费用/行动/攻/防恒白（L533）；**金色框架恒黑**（需求方
+//!   2026-12-17 拍板偏差：金底白字不可读，不再随 flashText 开关）；
 //! - 词条 y：指令型 `1010 + nameSize(**原始字段缺省 72，不经 clamp**) + kw`、
 //!   单位型 `1114 + kw`（L576）；
 //! - 正文首行**无 common 的 +1**（L579-581），行距恒 70（L583）、latinDy=0；
@@ -124,7 +125,10 @@ pub(super) fn render(
     }
 
     // L531 字色：白/黑只作用卡名/词条/正文/署名（数值恒白，L532-533 注释原文）。
-    let ink = if style.flash_text_black {
+    // 需求方 2026-12-17 拍板偏差：**金色框架恒黑**（金底白字不可读；旧版靠
+    // flashText 手动开关，忘记切就白字压金底）——数值四项（费用/行动/攻/防）
+    // 仍恒白不随动。
+    let ink = if style.flash_color == "金色" || style.flash_text_black {
         consts::FLASH_TEXT_BLACK
     } else {
         consts::FLASH_TEXT_WHITE
@@ -173,7 +177,7 @@ pub(super) fn render(
 
     // L576 词条：指令型基用**原始字段**（num(s.nameSize, 72)，不经 clamp）、
     // 单位型 1114+kw。色 = canvas fillStyle 状态机照抄：卡名空 → L533 的白，
-    // 否则随字色（L565）。
+    // 否则随字色（L565）；金色框架恒黑（需求方拍板，同上）。
     let raw_name_size = style.name_size.unwrap_or(NAME_SIZE_DEFAULT);
     let has_kw = !style.keywords.is_empty();
     if has_kw {
@@ -182,7 +186,7 @@ pub(super) fn render(
         } else {
             KW_UNIT_Y as f32 + style.keyword_height
         };
-        let kw_color = if style.name.is_empty() {
+        let kw_color = if style.name.is_empty() && style.flash_color != "金色" {
             consts::FLASH_TEXT_WHITE
         } else {
             ink
