@@ -634,6 +634,68 @@ fn empty_db_creates_default_board_and_flush_on_leave() {
     assert_eq!(title2, "测评白板 1");
 }
 
+/// A6 审计 F1：离页 flush 落库失败（他连接 BEGIN EXCLUSIVE → board_update BUSY）
+/// → 不重置白板会话（工作副本保留待重试），解锁后按防抖节奏重试落库成功。
+#[test]
+fn leave_flush_failure_keeps_board_session_then_retries() {
+    let mut h = board_harness("leave-flush-fail");
+    h.run();
+    // 注入保存失败：另开一条 SQLite 连接 BEGIN EXCLUSIVE，board_update BUSY。
+    let db = with_app(&h, |a| {
+        a.store.as_ref().expect("store").db_path().to_path_buf()
+    });
+    let guard = kz_store::Store::open(&db).expect("开第二连接");
+    guard.conn().execute("BEGIN EXCLUSIVE", []).expect("锁库");
+
+    with_app_mut(&h, |a| {
+        a.board.add_object(rect((40.0, 40.0), (120.0, 80.0)))
+    });
+    // 切页时刻用 1.0（empty_db 同款：避免淡入不到 1 让 settle 跑满）。
+    h.state()
+        .lock()
+        .unwrap()
+        .as_mut()
+        .expect("app")
+        .route
+        .switch_to(Page::Decks, 1.0);
+    h.run_steps(2); // 切页后首帧 = 离页 flush 尝试 → BUSY 失败
+    let (loaded, dirty) = with_app(&h, |a| (a.board.loaded_id.clone(), a.board.dirty));
+    let id = loaded.expect("保存失败不应重置白板会话（A6 F1）");
+    assert!(dirty, "dirty 应保留待重试");
+    let stored = with_app(&h, |a| {
+        a.store
+            .as_ref()
+            .unwrap()
+            .board_get(&id)
+            .expect("读板")
+            .expect("板应在库")
+            .data
+            .objects
+            .len()
+    });
+    assert_eq!(stored, 0, "失败不该落库");
+
+    // 解锁 → retry_save_later 排的到点帧重试 → 落库成功 + 会话重置。
+    guard.conn().execute("COMMIT", []).expect("解锁");
+    h.run_steps(60); // ≥800ms 防抖
+    let (dirty, session, stored) = with_app(&h, |a| {
+        let stored = a
+            .store
+            .as_ref()
+            .unwrap()
+            .board_get(&id)
+            .expect("读板")
+            .expect("板应在库")
+            .data
+            .objects
+            .len();
+        (a.board.dirty, a.board.loaded_id.clone(), stored)
+    });
+    assert!(!dirty, "解锁后重试应落库清 dirty");
+    assert!(session.is_none(), "落库成功后白板会话应重置");
+    assert_eq!(stored, 1, "重试应把对象落库");
+}
+
 // ===== 取证（#[ignore] 显式运行；PNG 落 docs/07-验收/M7-测评白板_board/shots/，
 // 已 gitignore 不入库——决策 #51 纪律同 T53 探针）=====
 // 运行：cargo nextest run -p kz-app --test board_page t55_shots -- --ignored

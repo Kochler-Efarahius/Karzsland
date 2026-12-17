@@ -925,6 +925,50 @@ fn editor_save_failure_keeps_editor() {
     });
 }
 
+/// A6 审计 F1：离页 flush 落库失败（他连接 BEGIN EXCLUSIVE → deck_update BUSY）
+/// → 不重置编辑器会话（草稿 + 撤销栈保留待重试），解锁后按防抖节奏重试落库成功。
+#[test]
+fn editor_leave_flush_failure_keeps_session_then_retries() {
+    let data = load_official().expect("测试加载官方数据失败");
+    let card = t36_card(&data);
+    let mut deck = editor_deck(&data);
+    deck.id = "t38lf".into();
+    deck.cards.clear();
+    deck.add_card(&card.id, 1);
+    let mut h = store_harness("t38-leave-fail", std::slice::from_ref(&deck));
+    goto_deck_edit(&mut h, "t38lf");
+    h.run();
+    // 注入保存失败：另开一条 SQLite 连接 BEGIN EXCLUSIVE，deck_update BUSY。
+    let db = with_app(&h, |a| {
+        a.store.as_ref().expect("store").db_path().to_path_buf()
+    });
+    let guard = kz_store::Store::open(&db).expect("开第二连接");
+    guard.conn().execute("BEGIN EXCLUSIVE", []).expect("锁库");
+    h.get_by_label(&format!("增加 {}", card.name)).click();
+    h.run_steps(2); // 防抖未到点就切页
+    h.get_by_label("卡牌库").click();
+    h.run_steps(5); // 切页后首帧离页 flush 尝试落库（editor_leave_flushes 同款步数）
+    with_app(&h, |a| {
+        assert_eq!(a.route.current, kz_app::pages::Page::Cards, "没切到卡牌库");
+        assert!(
+            a.deck_edit.deck_id().is_some(),
+            "保存失败后编辑器会话被重置，草稿丢失（A6 F1）"
+        );
+        assert!(a.deck_edit.is_dirty(), "dirty 应保留待重试");
+    });
+    assert_eq!(stored_count(&h, "t38lf", &card.id), 1, "失败不该落库");
+    // 解锁 → retry_save_later 排的到点帧重试 → 落库成功 + 会话重置。
+    guard.conn().execute("COMMIT", []).expect("解锁");
+    settle_autosave(&mut h); // 50 帧 ≈ 833ms ≥ 800ms
+    assert_eq!(stored_count(&h, "t38lf", &card.id), 2, "解锁后重试没落库");
+    with_app(&h, |a| {
+        assert!(
+            a.deck_edit.deck_id().is_none(),
+            "重试落库成功后编辑器会话应重置"
+        );
+    });
+}
+
 /// T36：候选区列表形态也有加卡角标（T36 步骤 1「两种形态都要有 +」）。
 #[test]
 fn deck_edit_candidate_list_view() {

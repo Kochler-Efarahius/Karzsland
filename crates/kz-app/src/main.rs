@@ -19,8 +19,23 @@ fn main() -> Result<(), winit::error::EventLoopError> {
     kz_app::logging::init(&user_root.join("logs"));
     std::thread::scope(|scope| {
         let startup = scope.spawn(|| {
-            let data =
-                load_official().expect("官方数据加载失败：检查 KARZS_DATA_DIR 或 data/ 位置");
+            // A6 审计 F2：加载失败不再 expect 崩线程——release 无控制台、panic 不进
+            // 日志，双击 exe 即静默退出。改为日志留痕 + rfd 可见报错 + 非零码退出。
+            let data = match load_official() {
+                Ok(d) => d,
+                Err(e) => {
+                    tracing::error!(error = %e, "官方数据加载失败");
+                    eprintln!("[kz] 官方数据加载失败：{e:#}");
+                    let _ = rfd::MessageDialog::new()
+                        .set_title("卡兹大陆")
+                        .set_level(rfd::MessageLevel::Error)
+                        .set_description(format!(
+                            "官方数据加载失败：{e:#}\n\n请检查 data/ 目录是否完整，或用 KARZS_DATA_DIR 指定数据目录位置。"
+                        ))
+                        .show();
+                    std::process::exit(1);
+                }
+            };
             println!(
                 "Karzsland 卡兹大陆 v{} — 数据加载 {:?}（{} 卡）",
                 env!("CARGO_PKG_VERSION"),

@@ -302,6 +302,14 @@ pub struct App {
     /// 每日备份完成回传（T84 recents 备份事件）：后台线程建份成功 → 备份名经信道
     /// 回传，主线程每帧取走写 state.recents（App 状态不跨线程——线程安全路径）。
     daily_backup_rx: Option<std::sync::mpsc::Receiver<String>>,
+    /// 冷启动每日备份线程句柄（A6 挂账拍板 2026-12-18）：「恢复备份」换库前必须
+    /// join 收尾——备份线程持独立连接（含图片包可跑数秒），Windows 下文件占用会让
+    /// restore 换名失败或备份撕裂。
+    daily_backup_join: Option<std::thread::JoinHandle<()>>,
+    /// 本帧还在编辑器 / 白板页（离页 flush 的「刚离开首帧立即试一次」闸；A6 F1
+    /// 失败保留会话后，后续帧的落库重试以页内 save_due 到点为闸，不逐帧硬闯）。
+    editor_on_page: bool,
+    board_on_page: bool,
     /// 退出窗口尺寸已落键闸（T84：CloseRequested 与 exiting 兜底双路径只写一次）。
     window_size_saved: bool,
     /// 系统剪贴板（T47 粘贴导入读侧；写侧走 egui `copy_text` 平台出口）。
@@ -351,21 +359,32 @@ pub fn build_app_ctx(
     // （规则在 kz-core `sort_for_library`，接口列表与界面共用）。
     // 读失败 ≠ 没有卡组：让卡组库保持空态会让用户以为数据全丢（还会往同一个库上重建），
     // 所以把错误带到首帧 toast（`startup_decks_error`），列表仍留空。
-    let mut startup_decks_error = None;
+    let mut migrate_error = None;
+    let mut decks_read_error = None;
     // T98 / #91④ 启动即分类迁移：重判 mode + DIY 默认名全局重编号（幂等，无变更零写）。
     // 失败不阻塞启动（下次启动重试），但要让用户看见，而不是静默带着旧形态跑。
     if let Some(s) = store.as_mut() {
         if let Err(e) = s.migrate_deck_classification(&data) {
-            startup_decks_error = Some(format!("卡组分类迁移失败（{e}），名称与模式可能未更新"));
+            migrate_error = Some(e.to_string());
         }
     }
     let mut decks = match store.as_ref().map(kz_store::Store::deck_list) {
         None => Vec::new(),
         Some(Ok(list)) => list,
         Some(Err(e)) => {
-            startup_decks_error = Some(format!("卡组读取失败（{e}），本次以空列表启动"));
+            decks_read_error = Some(e.to_string());
             Vec::new()
         }
+    };
+    // A6 挂账拍板（2026-12-18）：迁移失败与读取失败并列一条提示（单槽会被后者
+    // 覆盖）；只有一个原因时只显示那一个。
+    let startup_decks_error = match (migrate_error, decks_read_error) {
+        (Some(m), Some(d)) => Some(format!(
+            "卡组分类迁移失败（{m}）；卡组读取失败（{d}），本次以空列表启动"
+        )),
+        (Some(m), None) => Some(format!("卡组分类迁移失败（{m}），名称与模式可能未更新")),
+        (None, Some(d)) => Some(format!("卡组读取失败（{d}），本次以空列表启动")),
+        (None, None) => None,
     };
     kz_core::deck::sort_for_library(&mut decks);
     // T80 / 产品 88 前半：DIY 卡牌库索引缓存（store 有则读一次；写侧变更由
@@ -447,25 +466,30 @@ pub fn build_app_ctx(
     // 独立连接，不搬 Store（单写者不受影响，WAL 多连接读一致）；失败只留日志
     // （备份是保险不是门槛，T26 安全副本同口径）。T84：建份成功经信道回传备份名，
     // 主线程写 state.recents 备份事件（App 状态不跨线程）。
-    let daily_backup_rx = store.as_ref().map(|s| {
-        let (tx, rx) = std::sync::mpsc::channel::<String>();
-        let db = s.db_path().to_path_buf();
-        let images = s.images_root().to_path_buf();
-        let backups = crate::pages::settings::backups_dir_of(&db);
-        std::thread::spawn(move || {
-            let today = kz_store::today_utc();
-            if !kz_store::daily_backup_needed(&backups, &today) {
-                return;
-            }
-            match kz_store::create_backup(&db, &images, &backups, kz_store::BackupKind::Daily) {
-                Ok(item) => {
-                    let _ = tx.send(item.name);
+    let (daily_backup_rx, daily_backup_join) = store
+        .as_ref()
+        .map(|s| {
+            let (tx, rx) = std::sync::mpsc::channel::<String>();
+            let db = s.db_path().to_path_buf();
+            let images = s.images_root().to_path_buf();
+            let backups = crate::pages::settings::backups_dir_of(&db);
+            // 判重接线 fix-B1（A1 审计 F5）：库份 + 当日图片包双条件——zip 打包失败过
+            // 的当天，下次启动自动补做（旧 daily_backup_needed 只看库份）。
+            let join = std::thread::spawn(move || {
+                let today = kz_store::today_utc();
+                if !kz_store::daily_backup_needed_full(&backups, &today, &images) {
+                    return;
                 }
-                Err(e) => tracing::warn!(error = %e, "每日自动备份失败（不影响本次使用）"),
-            }
-        });
-        rx
-    });
+                match kz_store::create_backup(&db, &images, &backups, kz_store::BackupKind::Daily) {
+                    Ok(item) => {
+                        let _ = tx.send(item.name);
+                    }
+                    Err(e) => tracing::warn!(error = %e, "每日自动备份失败（不影响本次使用）"),
+                }
+            });
+            (Some(rx), Some(join))
+        })
+        .unwrap_or((None, None));
     // 顶栏四统计勾选（T84 / TOPBAR_STATS）：容错读（缺行 / 坏行回落 ["cards","diy"]），
     // 顺序口径 = kz-core TOPBAR_STAT_KEYS（cards / diy / decks / boards）。
     let topbar_stats_raw = store
@@ -551,6 +575,9 @@ pub fn build_app_ctx(
         topbar_stats_shown,
         start_window_size,
         daily_backup_rx,
+        daily_backup_join,
+        editor_on_page: false,
+        board_on_page: false,
         window_size_saved: false,
         // SAFETY: 不传显示句柄（Windows 的 arboard 不需要；sw 探针同款，坑 #0 口径）。
         clipboard: unsafe { egui_winit::clipboard::Clipboard::new(None) },
@@ -727,27 +754,78 @@ impl App {
     }
 
     /// 离开编辑器（T36 / #84）：未落库改动（含未提交名称）最后 flush 一次，随后清会话 + 缓存重排。
+    /// 保存失败不重置会话（A6 审计 F1）：草稿 + 撤销栈留在页内可重试，重试以页内
+    /// save_due（retry_save_later 重排的 800ms）到点为闸，不逐帧硬闯。
     fn leave_editor_flush(&mut self, ui: &egui::Ui) {
-        // 离开编辑器（T36 / #84）：未落库改动（含未提交的名称）最后 flush 一次，
-        // 随后清编辑器会话 + 缓存重排。
-        if self.route.current != pages::Page::DeckEdit && self.deck_edit.deck_id().is_some() {
-            if let Some(draft) = self.deck_edit.draft_for_exit() {
-                self.persist_editor_deck(ui.ctx(), &draft);
-            }
-            self.deck_edit = pages::deck_edit::DeckEditPage::default();
-            self.refresh_decks(ui.ctx());
+        if self.route.current == pages::Page::DeckEdit {
+            self.editor_on_page = true;
+            return;
         }
-    }
-
-    /// 离开白板页（T55）：工作副本 flush 落库一次（本任务不做自动保存，T60 接），
-    /// 随后重置页面状态——下次进页 ensure_board 重新加载。编辑器离页 flush 同模式。
-    fn leave_board_flush(&mut self, ui: &egui::Ui) {
-        if self.route.current == pages::Page::Board || self.board.loaded_id.is_none() {
+        if self.deck_edit.deck_id().is_none() {
             return;
         }
         let ctx = ui.ctx().clone();
-        self.persist_board(&ctx);
+        let now = ctx.time();
+        // 刚离页的首帧：名称缓冲并入工作副本并立即落库一次（原行为，最后一次机会）。
+        if self.editor_on_page {
+            self.editor_on_page = false;
+            if let Some(draft) = self.deck_edit.draft_for_exit() {
+                if !self.persist_editor_deck(ui.ctx(), &draft) {
+                    self.request_save_retry(&ctx); // 失败：会话保留，等下一个到点帧
+                    return;
+                }
+            }
+            self.deck_edit = pages::deck_edit::DeckEditPage::default();
+            self.refresh_decks(ui.ctx());
+            return;
+        }
+        // 之后的帧：以页内 800ms 防抖到点为闸（retry_save_later 重排的节奏）重试。
+        if let Some(draft) = self.deck_edit.take_save_request(now) {
+            if !self.persist_editor_deck(ui.ctx(), &draft) {
+                self.request_save_retry(&ctx);
+                return;
+            }
+            self.deck_edit = pages::deck_edit::DeckEditPage::default();
+            self.refresh_decks(ui.ctx());
+        } else if self.deck_edit.is_dirty() {
+            self.request_save_retry(&ctx); // dirty 未到点：短暂自唤醒等闸（事件驱动循环无输入不醒）
+        }
+    }
+
+    /// 离开白板页（T55）：工作副本 flush 落库一次，随后重置页面状态——下次进页
+    /// ensure_board 重新加载。编辑器离页 flush 同模式；保存失败不重置会话（A6 审计
+    /// F1），重试以页内 save_due 到点为闸。
+    fn leave_board_flush(&mut self, ui: &egui::Ui) {
+        if self.route.current == pages::Page::Board {
+            self.board_on_page = true;
+            return;
+        }
+        if self.board.loaded_id.is_none() {
+            return;
+        }
+        let ctx = ui.ctx().clone();
+        let now = ctx.time();
+        // 刚离页的首帧：立即 flush 一次（原行为）；之后的帧以 800ms 防抖到点为闸。
+        let due_now = self.board_on_page || self.board.take_save_request(now);
+        self.board_on_page = false;
+        if due_now && !self.persist_board(&ctx) {
+            // 失败：dirty + 重试钟留页内（persist_board 已 toast），会话保留待重试。
+            self.board.retry_save_later(now);
+            self.request_save_retry(&ctx);
+            return;
+        }
+        if self.board.board_for_save().is_some() {
+            self.request_save_retry(&ctx); // dirty 未到点：短暂自唤醒等闸
+            return;
+        }
         self.board = pages::board::BoardPage::default();
+    }
+
+    /// 保存重试等待期的自唤醒（决策 #67 事件驱动循环无输入不醒）：离页 flush 有
+    /// dirty 未到点时，不唤醒就永远等不到落库帧。100ms 轮询只发生在「有草稿等重试」
+    /// 的窗口，落库成功 / 会话重置后归零。
+    fn request_save_retry(&mut self, ctx: &egui::Context) {
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
 
     /// 白板工作副本落库（`board_for_save` = dirty 才有值；失败 toast 出声保留 dirty，
@@ -3096,6 +3174,13 @@ impl App {
         let db = store.db_path().to_path_buf();
         let images = store.images_root().to_path_buf();
         let backups = crate::pages::settings::backups_dir_of(&db);
+        // 冷启动每日备份线程可能仍在跑（含图片包可跑数秒）：先 join 收尾再换库——
+        // 它持独立连接，Windows 下文件占用会让 restore 换名失败或备份撕裂（A6 挂账
+        // 拍板 2026-12-18）。恢复是显式动作，阻塞等秒级可接受；句柄取走（None）后
+        // 不会重复 join。
+        if let Some(handle) = self.daily_backup_join.take() {
+            let _ = handle.join();
+        }
         // 换库前必须释放本进程连接（Connection 单写者约定 §2.3）：库句柄先出闸。
         self.store = None;
         let result = kz_store::restore(&db, &images, &backups, name);
@@ -3556,7 +3641,9 @@ impl App {
         if let Some(draft) = self.deck_edit.draft_for_exit() {
             if let Some(store) = self.store.as_mut() {
                 if let Err(e) = store.deck_update(&draft, &kz_store::now_iso()) {
-                    eprintln!("[kz] 退出时编辑器落库失败: {e}");
+                    // 失败留痕走 tracing（A6 审计 F3：eprintln 在 release 无控制台 =
+                    // 什么都没有；与同文件每日备份失败 warn 同口径）。
+                    tracing::warn!(error = %e, "退出时编辑器落库失败");
                 }
             }
         }
@@ -3569,7 +3656,7 @@ impl App {
             if let Some(mut board) = self.board.board_for_save() {
                 board.updated_at = now.clone();
                 if let Err(e) = store.board_update(&board, &now) {
-                    eprintln!("[kz] 退出时白板落库失败: {e}");
+                    tracing::warn!(error = %e, "退出时白板落库失败");
                 }
             }
         }
@@ -3592,7 +3679,7 @@ impl App {
         }
         let path = state::AppState::state_path();
         if let Err(e) = self.state.save(&path) {
-            eprintln!("[kz] state.json 落盘失败（不影响退出）: {e}");
+            tracing::warn!(error = %e, "state.json 落盘失败（不影响退出）");
         }
     }
 
@@ -3612,7 +3699,102 @@ impl App {
         if let Err(e) =
             store.setting_set(kz_core::settings::keys::WINDOW_SIZE, &format!("[{w}, {h}]"))
         {
-            eprintln!("[kz] 窗口尺寸保存失败（不影响退出）: {e}");
+            tracing::warn!(error = %e, "窗口尺寸保存失败（不影响退出）");
         }
+    }
+}
+
+/// A6 挂账拍板（2026-12-18）恢复/每日备份并发的回归测试：restore_backup 必须先
+/// join 冷启动每日备份线程（不管在跑多久），返回前线程已收尾——否则 Windows 下
+/// 备份线程的独立连接占着库文件，restore 换名失败或备份撕裂。注入一条慢线程作
+/// 「在跑的每日备份」，断言 restore 返回时它已完成（标记文件已落）+ 换库生效。
+#[cfg(test)]
+mod restore_backup_join {
+    use super::*;
+
+    /// 空数据集 App（不加载真实 data/——restore 链路只碰用户库与缓存刷新）。
+    fn empty_data() -> OfficialData {
+        kz_core::OfficialData::build(Vec::new(), Vec::new(), Vec::new()).expect("空数据集应可构建")
+    }
+
+    fn deck(id: &str, name: &str) -> kz_core::Deck {
+        kz_core::Deck {
+            id: id.into(),
+            name: name.into(),
+            mode: kz_core::MODE_OFFICIAL.into(),
+            main_nation: kz_core::Nation::SovietUnion,
+            ally_nation: kz_core::Nation::UnitedStates,
+            hq_name: None,
+            cards: Default::default(),
+            cover_card_id: None,
+            highlighted: false,
+            main_cap: None,
+            ally_cap: None,
+            ally_gold_allowed: None,
+            created_at: "2026-12-18T00:00:00Z".into(),
+            updated_at: "2026-12-18T00:00:00Z".into(),
+        }
+    }
+
+    #[test]
+    fn restore_waits_for_daily_backup_thread_then_swaps_db() {
+        // 独立临时目录（单元测试无 CARGO_TARGET_TMPDIR；nextest 每测试独立进程）。
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("kz-b4a-restore-{}-{nanos}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let db = dir.join("user.db");
+        let mut store = kz_store::Store::open(&db).expect("开临时用户库");
+        store
+            .deck_insert(&deck("d1", "备份里的卡组"))
+            .expect("样例 1");
+        let images = store.images_root().to_path_buf();
+        let backups = crate::pages::settings::backups_dir_of(&db);
+        // 恢复目标（只含 d1）+ 当日日备（让 build_app_ctx 拉起的真线程判重直接
+        // 退出，不与注入线程抢跑——本测试专测 join 时序）。
+        let target = kz_store::create_backup(&db, &images, &backups, kz_store::BackupKind::Manual)
+            .expect("建恢复目标");
+        kz_store::create_backup(&db, &images, &backups, kz_store::BackupKind::Daily)
+            .expect("建当日日备以静默真线程");
+        // 备份之后再写第二套：恢复成功 = 它被换掉。
+        store
+            .deck_insert(&deck("d2", "备份之后新写的"))
+            .expect("样例 2");
+
+        let ctx = egui::Context::default();
+        let mut app = build_app_ctx(
+            &ctx,
+            empty_data(),
+            false,
+            Some(std::path::PathBuf::from("kz-b4a-no-media")),
+            state::AppState::default(),
+            Some(store),
+        );
+        // 注入「仍在跑的每日备份线程」：300ms 后落标记（替换真句柄——真的那份已
+        // 被日备判重静默，收尾即退）。
+        let marker = dir.join("backup-thread-done");
+        let marker_in_thread = marker.clone();
+        let handle = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            std::fs::write(marker_in_thread, b"done").expect("落标记");
+        });
+        app.daily_backup_join = Some(handle);
+
+        // 恢复：返回时注入线程必须已收尾（join 生效），库内容回到备份时点。
+        app.restore_backup(&ctx, &target.name);
+
+        assert!(
+            marker.exists(),
+            "restore 返回时每日备份线程还没收尾：恢复没有先 join（A6 挂账）"
+        );
+        assert_eq!(
+            app.decks.iter().map(|d| d.id.as_str()).collect::<Vec<_>>(),
+            vec!["d1"],
+            "恢复后卡组应回到备份时点（d2 被换掉）"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
