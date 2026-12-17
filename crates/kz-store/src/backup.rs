@@ -10,8 +10,9 @@
 //! - 数据库快照 = `VACUUM INTO`（独立连接读一致快照，含 WAL 未 checkpoint 内容；
 //!   先写 `.tmp` 校验后原子换名——旧库 `_backup_to` store.py:448 口径）。
 //! - 恢复 = 名字校验 → 坏包拒绝（库与图片 zip 都在换库前验）→ 自动安全副本
-//!   （manual 类入列表，旧库 restore_backup store.py:73 同口径）→ 清 `-wal`/`-shm`
-//!   残留后覆盖主文件（[`crate::db`] 自愈同款纪律）→ 图片**加性解包**（只覆盖
+//!   （manual 类入列表，旧库 restore_backup store.py:73 同口径）→ 覆盖主文件
+//!   （整拷同目录临时文件 + 原子换名——fix-B2，中途失败主库不动）→ 清
+//!   `-wal`/`-shm` 残留（[`crate::db`] 自愈同款纪律）→ 图片**加性解包**（只覆盖
 //!   同名、不删现有文件；越界名字跳过）。
 //! - 图片包范围 = [`images_root`] 整目录（白板 `images/<boardId>/` + DIY 插画
 //!   `images/diy/`——DIY 插画是用户上传内容不可再生，随库一起走；可再生缓存
@@ -238,7 +239,9 @@ pub fn prune_backups(backups_dir: &Path, kind: BackupKind, keep: usize, exclude:
 // ─────────────────────────── 恢复 ───────────────────────────
 
 /// 恢复一份备份到 `db_path`（调用方必须先释放自己的库连接——单写者约定）。
-/// 任何失败都发生在换库之前（坏包拒绝），`db_path` 原样不动。
+/// 任何失败都发生在换库之前（坏包拒绝），或换库本身以同目录临时文件 + 原子
+/// 换名完成（fix-B2：拷贝 / 换名失败删临时文件，`db_path` 与 `-wal`/`-shm`
+/// 原样不动——中途失败不留半截主库）。
 pub fn restore(
     db_path: &Path,
     images_root: &Path,
@@ -268,14 +271,25 @@ pub fn restore(
             None
         }
     };
-    // 换库：先清 `-wal`/`-shm` 残留（旧日志污染新库，db.rs 自愈同款纪律），
-    // 再整文件覆盖。
+    // 换库（fix-B2 原子覆盖）：先把备份整拷到**同目录临时文件**（同卷 rename 才
+    // 原子），拷贝 / 换名任一步失败 → 删临时文件、主库与其 `-wal`/`-shm` 原样
+    // 不动——中途失败（磁盘满 / 文件锁）不再留半截主库，docstring 与界面
+    // 「当前库未受影响」在换库这一步也成立。换名成功后再清旧库 `-wal`/`-shm`
+    // 残留（旧日志会污染新库，db.rs 自愈同款纪律；单写者约定下调用方在 restore
+    // 返回前不会重开库，时机后移不引入并发打开）。
+    let tmp = db_path.with_extension("db.restore-tmp");
+    let swapped = std::fs::copy(&target, &tmp).and_then(|_| std::fs::rename(&tmp, db_path));
+    if let Err(e) = swapped {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.into());
+    }
     for suffix in ["-wal", "-shm"] {
         let mut p = db_path.as_os_str().to_owned();
         p.push(suffix);
-        let _ = std::fs::remove_file(PathBuf::from(p));
+        if let Err(e) = std::fs::remove_file(PathBuf::from(p)) {
+            tracing::warn!(error = %e, file = %db_path.display(), "旧库 -wal/-shm 残留清理失败");
+        }
     }
-    std::fs::copy(&target, db_path)?;
     // 图片加性写回（只覆盖同名 / 新增，不删现有文件；失败已换库，显式回报）。
     let (images_restored, image_error) = if images_included {
         match restore_images(&zip_path, images_root) {

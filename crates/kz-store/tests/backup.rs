@@ -475,3 +475,42 @@ fn rusqlite_like_seed(path: &std::path::Path) -> rusqlite::Connection {
         .unwrap();
     conn
 }
+
+/// fix-B2（A8 / R5 专项）：恢复覆盖必须原子——先整拷到同目录临时文件再换名，
+/// 拷贝失败主库字节原样不动（此前 `fs::copy` 直盖主库，中途失败留半截库且
+/// `-wal`/`-shm` 已被删）；成功路径无临时文件残留、数据回备份时点。
+#[test]
+fn restore_swap_is_atomic_on_copy_failure() {
+    let b = Bench::new("restore-atomic");
+    let mut store = Store::open(&b.db).unwrap();
+    let d = deck(&new_deck_id(), "要保住的套", "2026-12-12T00:00:00Z");
+    store.deck_insert(&d).unwrap();
+    let item = create_backup(&b.db, &b.images, &b.backups, BackupKind::Manual).unwrap();
+    // 备份后的改动（恢复成功后应消失；拷贝失败后必须原样还在）。
+    let later = deck(&new_deck_id(), "备份后的套", "2026-12-13T00:00:00Z");
+    store.deck_insert(&later).unwrap();
+    drop(store);
+    let before = std::fs::read(&b.db).unwrap();
+    // 堵死临时文件落点（换名用的同目录路径上放一个目录）→ 整拷第一步失败。
+    let tmp = b.db.with_extension("db.restore-tmp");
+    std::fs::create_dir(&tmp).unwrap();
+    let err = restore(&b.db, &b.images, &b.backups, &item.name);
+    assert!(err.is_err(), "拷贝失败必须整体失败，实得 {err:?}");
+    assert_eq!(
+        std::fs::read(&b.db).unwrap(),
+        before,
+        "拷贝失败主库字节必须原样（不留半截库）"
+    );
+    std::fs::remove_dir(&tmp).unwrap();
+    // 清障后正常恢复：数据回备份时点，且无临时文件残留。
+    restore(&b.db, &b.images, &b.backups, &item.name).unwrap();
+    assert!(!tmp.exists(), "成功路径不得留 .restore-tmp 残留");
+    let store = Store::open(&b.db).unwrap();
+    assert!(store.deck_get(&d.id).unwrap().is_some());
+    assert!(
+        store.deck_get(&later.id).unwrap().is_none(),
+        "正常恢复回备份时点"
+    );
+    drop(store);
+    b.cleanup();
+}

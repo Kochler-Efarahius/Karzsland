@@ -2541,6 +2541,67 @@ fn diy_next_code_meta_and_templates() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// fix-B2（A2 F2 / A4 F1）：保存入口的图路径字段安全闸——HTTP 直通的脏
+/// `imagePath` / `image_rel`（`..` / 反斜杠 / 绝对前缀）一律 409 rule_rejected、
+/// 不入库（库行是删除 / 导出读侧越界的源头，闸在 store 保存侧一处收口）；
+/// 合法形态照常 200。
+#[test]
+fn diy_save_rejects_dirty_path_fields() {
+    let (st, dir) = state_with_store("diy-dirty-path");
+    let r = router(st);
+    let (status, body) = send(
+        &r,
+        "POST",
+        "/api/v1/diy/cards",
+        Some(r#"{"card":{"name":"脏图卡","imagePath":"..\\secret.png"}}"#),
+    );
+    expect_error(
+        StatusCode::CONFLICT,
+        "rule_rejected",
+        (status, body),
+        "脏 imagePath",
+    );
+    let (_status, list) = send(&r, "GET", "/api/v1/diy/cards", None);
+    assert_eq!(list["total"], 0, "脏路径卡不得入库");
+    let (status, body) = send(
+        &r,
+        "PUT",
+        "/api/v1/diy/cards/BBBBBBBBBBBB0001",
+        Some(r#"{"card":{"name":"脏图卡","typeImagePath":"diy/../x.png"}}"#),
+    );
+    expect_error(
+        StatusCode::CONFLICT,
+        "rule_rejected",
+        (status, body),
+        "脏 typeImagePath",
+    );
+    let (status, body) = send(
+        &r,
+        "POST",
+        "/api/v1/diy/templates",
+        Some(r#"{"template":{"name":"脏预设","kind":"corner","image_rel":"../x.png"}}"#),
+    );
+    expect_error(
+        StatusCode::CONFLICT,
+        "rule_rejected",
+        (status, body),
+        "脏 image_rel",
+    );
+    let (_status, tpls) = send(&r, "GET", "/api/v1/diy/templates", None);
+    assert_eq!(tpls["total"], 0, "脏路径预设不得入库");
+    // 合法形态照常。
+    let (status, tpl) = send(
+        &r,
+        "POST",
+        "/api/v1/diy/templates",
+        Some(
+            r#"{"template":{"name":"干净预设","kind":"corner","image_rel":"diy/templates/ok.png"}}"#,
+        ),
+    );
+    assert_eq!(status, StatusCode::OK, "{tpl}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[test]
 fn diy_export_import_roundtrip_report() {
     let (st, dir) = state_with_store("diy-pack");

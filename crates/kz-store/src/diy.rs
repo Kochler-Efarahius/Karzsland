@@ -109,6 +109,36 @@ fn is_client_code(s: &str) -> bool {
             .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
 }
 
+/// DIY 库内相对路径闸（fix-B2 安全闸；A2 F1/F2 与 A4 F1 的根治点，HTTP 与
+/// zip 两条入口共用）：`image_rel` / `type_image_rel` / `corner_image_rel` /
+/// 模板 `image_rel` 在保存、删文件、导出读盘前统一校验。合法形态 = `diy/`
+/// 开头的库内相对路径：只用 `/` 分隔、组件非空且无 `.` / `..`、无反斜杠
+/// （Windows `Path::join` 视其为分隔符，会逃出 diy 根）、无盘符 / 绝对前缀。
+/// 全部落盘函数（[`Store::diy_image_put`] 等）的派生值天然合规，
+/// `diy/templates/{id}.{ext}` 子目录形态合法；查证无任何合法数据指向 DIY 根
+/// 之外（官方素材 `data/diy-assets` 只经 App 层装配注入，不进库）。
+fn diy_rel_ok(rel: &str) -> bool {
+    let Some(rest) = rel.strip_prefix("diy/") else {
+        return false;
+    };
+    !rest.contains('\\')
+        && rest
+            .split('/')
+            .all(|seg| !seg.is_empty() && seg != "." && seg != "..")
+}
+
+/// 模板预设 id 闸（fix-B2，A2 F1）：字符集与 [`new_diy_template_id`] 产出一致
+/// （小写字母数字），长度 1–40。id 会被拼进模板图文件名
+/// （`diy/templates/{id}.{ext}`），含 `..` / 反斜杠 / 字符集外字符的 id 一律
+/// 重发号（导入）或拒绝（保存）。
+fn diy_template_id_ok(id: &str) -> bool {
+    !id.is_empty()
+        && id.chars().count() <= 40
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+}
+
 impl Store {
     /// DIY 文件根 = db 父目录 / `diy`（与 tech-design「用户数据_user/diy/」同源定位，
     /// images_root 同法；db.rs 白名单限迁移分支，故在此派生）。
@@ -187,6 +217,21 @@ impl Store {
         now: &str,
     ) -> Result<DiyCardFull> {
         kz_core::diy::validate_card(card).map_err(Error::Rule)?;
+        // 图路径字段安全闸（fix-B2 F2）：GUI / zip 链路的 rel 都是落盘函数派生值
+        // （天然合规），HTTP 直通入口可喂 `..` / 反斜杠脏路径——入库后删除 /
+        // 导出读侧会沿它越界删 / 读文件，故保存侧直接拒绝。
+        for (field, rel) in [
+            ("imagePath", card.image_rel.as_deref()),
+            ("typeImagePath", card.type_image_rel.as_deref()),
+            ("cornerImagePath", card.corner_image_rel.as_deref()),
+        ] {
+            if rel.is_some_and(|r| !diy_rel_ok(r)) {
+                let shown: String = rel.unwrap_or_default().chars().take(60).collect();
+                return Err(Error::Rule(format!(
+                    "图路径字段 {field} 非法（只接受 diy/ 开头的库内相对路径）：{shown}"
+                )));
+            }
+        }
         let mut card = card.clone().normalized();
         let (existed, version) = if card.code.is_empty() {
             let code = match client_code {
@@ -501,6 +546,19 @@ impl Store {
         if name.is_empty() || name.chars().count() > 40 {
             return Err(Error::Rule("预设名需为 1–40 字".to_owned()));
         }
+        // 安全闸（fix-B2 F1/F2）：预设 id 会被拼进模板图文件名
+        // （`diy/templates/{id}.{ext}`），字符集与 [`new_diy_template_id`] 产出
+        // 一致；图路径字段只接受 diy/ 根内相对路径。
+        if !diy_template_id_ok(&tpl.id) {
+            return Err(Error::Rule(
+                "预设 id 非法（限 1–40 位小写字母数字）".to_owned(),
+            ));
+        }
+        if tpl.image_rel.as_deref().is_some_and(|rel| !diy_rel_ok(rel)) {
+            return Err(Error::Rule(
+                "预设图路径非法（只接受 diy/ 开头的库内相对路径）".to_owned(),
+            ));
+        }
         let color_rgb = tpl.color_rgb.map(|c| format!("{},{},{}", c[0], c[1], c[2]));
         self.write_tx(|conn| {
             conn.execute(
@@ -561,11 +619,17 @@ impl Store {
             Ok(())
         })?;
         if let Some(rel) = existing.image_rel {
-            let file = self
-                .diy_root()
-                .join(rel.strip_prefix("diy/").unwrap_or(&rel));
-            if let Err(e) = std::fs::remove_file(file) {
-                tracing::warn!(error = %e, id, "DIY 预设图清理失败");
+            // 越界闸（fix-B2 F3）：只删 DIY 根目录内的文件——脏 rel（修前入库
+            // 数据）原样 join 会逃出 diy 根删任意文件；越界一律不碰，库行已照删。
+            if diy_rel_ok(&rel) {
+                let file = self
+                    .diy_root()
+                    .join(rel.strip_prefix("diy/").unwrap_or(&rel));
+                if let Err(e) = std::fs::remove_file(file) {
+                    tracing::warn!(error = %e, id, "DIY 预设图清理失败");
+                }
+            } else {
+                tracing::warn!(id, rel = %rel, "预设图路径越界（DIY 根目录外），仅删库行不动文件");
             }
         }
         Ok(())
@@ -640,7 +704,11 @@ impl Store {
             // 按码派生文件名在 diy 根目录兜底匹配；发现的文件名回写 cards.json
             // 路径字段（旧版 cards.json 同构——旧版导入查图的唯一线索）。
             let pick = |field: Option<&str>, prefix: String| -> Option<String> {
-                if let Some(rel) = field {
+                // 越界闸（fix-B2 F3 读侧）：形状非法的 rel（反斜杠 / `..` 等，
+                // basename 回落也拦不住 Windows join）不读盘，回落到码派生前缀
+                // 兜底匹配（文件名来自目录列举，天然在根内）。
+                let valid = field.filter(|rel| diy_rel_ok(rel));
+                if let Some(rel) = valid {
                     let name = rel.rsplit('/').next().unwrap_or(rel).to_owned();
                     if root.join(&name).is_file() {
                         return Some(name);
@@ -683,7 +751,9 @@ impl Store {
         let mut tpl_images: Vec<(String, Vec<u8>)> = Vec::new();
         for tpl in &templates {
             let mut item = serde_json::to_value(tpl).map_err(|e| Error::BadData(e.to_string()))?;
-            if let Some(rel) = &tpl.image_rel {
+            // 越界闸（fix-B2 F3 读侧）：形状非法的 rel 不读盘不进包（脏 rel 原样
+            // join 会把 DIY 根外的文件内容打进导出 zip）。
+            if let Some(rel) = tpl.image_rel.as_deref().filter(|rel| diy_rel_ok(rel)) {
                 // 预设图在 diy/templates/ 子目录——按 rel 相对路径读（basename
                 // 只取 zip 条目名）；文件名回写 templates.json `image` 字段
                 // （旧版 templates.json 同构保留——导入查预设图的唯一线索，
@@ -1056,11 +1126,24 @@ impl Store {
         }
 
         // 预设导入（卡事务后逐条，失败计数不中断；去重 = 同 id 或同名同类型）。
+        // fix-B2 F3：templates.json 存在但解析失败不再静默当空表——记 skipped 且
+        // partial = true（partial = !skipped.is_empty() 自动成立）；文件缺失 =
+        // 无预设段，仍是合法形态（现状保持）。
         let mut templates_imported = 0usize;
         let mut template_failures = 0usize;
-        let tpl_data: Vec<serde_json::Value> = read_zip_string(&mut ar, "templates.json")
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let tpl_data: Vec<serde_json::Value> = match read_zip_string(&mut ar, "templates.json") {
+            None => Vec::new(),
+            Some(s) => match serde_json::from_str(&s) {
+                Ok(v) => v,
+                Err(_) => {
+                    skipped.push(DiySkipped {
+                        code: String::new(),
+                        reason: "templates.json 解析失败，预设整段跳过".to_owned(),
+                    });
+                    Vec::new()
+                }
+            },
+        };
         let existing_tpls = self.diy_template_list()?;
         let mut used_ids: BTreeSet<String> = existing_tpls.iter().map(|t| t.id.clone()).collect();
         let mut used_pairs: BTreeSet<(String, String)> = existing_tpls
@@ -1069,14 +1152,31 @@ impl Store {
             .collect();
         let tpl_root = root.join("templates");
         for item in tpl_data.iter().take(200) {
+            // 非对象条目不再静默跳过（fix-B2 F3）：与卡侧「条目不是对象」同款
+            // 记 skipped，并计入预设失败数（与「类型非法」分支同口径）。
             let Some(obj) = item.as_object() else {
+                template_failures += 1;
+                skipped.push(DiySkipped {
+                    code: String::new(),
+                    reason: "预设条目不是对象".to_owned(),
+                });
                 continue;
             };
             let tid_raw = obj.get("id").and_then(|v| v.as_str()).unwrap_or("");
-            let tid = if !tid_raw.is_empty() && tid_raw.chars().count() <= 40 {
+            // id 闸（fix-B2 F1）：字符集与 [`new_diy_template_id`] 产出一致才采用
+            // ——id 会拼进模板图文件名（`diy/templates/{id}.{ext}`），`..` /
+            // 反斜杠 / 字符集外 id 原样采用可穿越 DIY 根写盘。非法 id 走既有
+            // 「重新发号」分支保留预设本体，改号对照记入 reasons（键 = 包内旧 id）。
+            let tid = if diy_template_id_ok(tid_raw) {
                 tid_raw.to_owned()
             } else {
-                new_diy_template_id(rng)
+                let reissued = new_diy_template_id(rng);
+                if !tid_raw.is_empty() {
+                    reasons
+                        .entry(tid_raw.to_owned())
+                        .or_insert_with(|| format!("预设 id 非法，已重新发号：{reissued}"));
+                }
+                reissued
             };
             if used_ids.contains(&tid) {
                 skipped.push(DiySkipped {
@@ -2832,7 +2932,7 @@ mod tests {
         // 同名同类型 → 跳过
         let zip1 = craft_zip(&[
             ("cards.json", empty_cards.clone()),
-            ("templates.json", tpl_json("tAAA1111111111111", "角标一号")),
+            ("templates.json", tpl_json("taaa1111111111111", "角标一号")),
         ]);
         let r1 = store
             .diy_zip_import(&zip1, "a.zip", &mut rng, "2026-12-17T10:00:00Z")
@@ -2857,18 +2957,390 @@ mod tests {
         // 新 id 新名 → 导入成功，"r,g,b" 字符串色值兼容
         let zip3 = craft_zip(&[
             ("cards.json", empty_cards),
-            ("templates.json", tpl_json("tBBB2222222222222", "角标三号")),
+            ("templates.json", tpl_json("tbbb2222222222222", "角标三号")),
         ]);
         let r3 = store
             .diy_zip_import(&zip3, "c.zip", &mut rng, "2026-12-17T10:02:00Z")
             .unwrap();
         assert_eq!(r3.templates_imported, 1);
         let got = store
-            .diy_template_get("tBBB2222222222222")
+            .diy_template_get("tbbb2222222222222")
             .unwrap()
             .unwrap();
         assert_eq!(got.color_rgb, Some([9, 8, 7]));
         assert_eq!(got.offset_x, 2.0);
         assert_eq!(got.scale, 1.2);
+    }
+
+    /// fix-B2 F1（A2）：zip 导入的模板 id 原本只判「非空 ≤40 字」即采用，
+    /// `..` / 反斜杠 id 拼进 `diy/templates/{id}.{ext}` 可写到 DIY 根之外。
+    /// 闸后：字符集外 id 一律重新发号（预设本体保留、reasons 记改号对照），
+    /// 越界文件一个都不存在。
+    #[test]
+    fn zip_import_template_traversal_id_reissued() {
+        let tmp = TempDb::new("ziptrav");
+        let mut store = tmp.store();
+        let mut rng = Rng::new(48);
+        let zip = craft_zip(&[
+            ("cards.json", json_bytes(&serde_json::json!([]))),
+            (
+                "templates.json",
+                json_bytes(&serde_json::json!([
+                    { "id": "../../evil", "kind": "corner", "name": "穿越预设", "image": "a.png" },
+                    { "id": "..\\evil2", "kind": "corner", "name": "反斜杠预设", "image": "b.png" },
+                    { "id": "tABC123", "kind": "corner", "name": "大写预设" }
+                ])),
+            ),
+            ("template-images/a.png", PNG_MAGIC.to_vec()),
+            ("template-images/b.png", PNG_MAGIC.to_vec()),
+        ]);
+        let report = store
+            .diy_zip_import(&zip, "trav.zip", &mut rng, "2026-12-17T10:00:00Z")
+            .unwrap();
+        assert_eq!(report.imported, 0);
+        assert_eq!(report.templates_imported, 3, "预设本体保留，id 全部重发号");
+        let tpls = store.diy_template_list().unwrap();
+        assert_eq!(tpls.len(), 3);
+        for t in &tpls {
+            assert!(
+                t.id.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()),
+                "重发号后 id 必须与发号字符集一致（小写字母数字）：{}",
+                t.id
+            );
+            if let Some(rel) = &t.image_rel {
+                assert!(
+                    rel.starts_with("diy/templates/"),
+                    "预设图只落 templates/ 下：{rel}"
+                );
+            }
+        }
+        assert!(
+            report.reasons.contains_key("../../evil"),
+            "改号对照进 reasons（键 = 包内旧 id）：{:?}",
+            report.reasons
+        );
+        // 越界文件一个都不存在（原样拼路径会写出临时目录根的 evil.png / evil2.png）。
+        assert!(!tmp.0.join("evil.png").exists(), "穿越写文件");
+        assert!(!tmp.0.join("evil2.png").exists(), "反斜杠穿越写文件");
+        // 图全部按新 id 挂在 templates/ 内（两张带图预设）。
+        let tpl_dir = tmp.diy_dir().join("templates");
+        let planted: Vec<String> = std::fs::read_dir(&tpl_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(planted.len(), 2, "只有两张合法命名预设图：{planted:?}");
+    }
+
+    /// fix-B2 F2（A2）：卡 / 预设保存的图路径字段安全闸——脏路径（`..` / 反斜杠 /
+    /// 绝对前缀 / 空组件）直接拒绝不入库（HTTP 直通入口的堵点），合法形态照常。
+    #[test]
+    fn save_rejects_dirty_rel_paths() {
+        let tmp = TempDb::new("dirtyrel");
+        let mut store = tmp.store();
+        let mut rng = Rng::new(49);
+        let dirty = [
+            "../secret.png",
+            "..\\secret.png",
+            "diy/../secret.png",
+            "/etc/passwd",
+            "C:/Windows/secret.png",
+            "diy//x.png",
+        ];
+        for rel in dirty {
+            let mut card = make_card("脏图卡");
+            card.image_rel = Some(rel.to_owned());
+            let err = store.diy_card_save(&card, None, &mut rng, "t").unwrap_err();
+            assert!(matches!(err, Error::Rule(_)), "{rel} 应拒：{err:?}");
+            assert!(store.diy_card_list().unwrap().is_empty(), "{rel} 不得入库");
+        }
+        // type / corner 两个字段同闸。
+        let mut card = make_card("脏种类图卡");
+        card.type_image_rel = Some("..\\t.png".to_owned());
+        assert!(matches!(
+            store.diy_card_save(&card, None, &mut rng, "t").unwrap_err(),
+            Error::Rule(_)
+        ));
+        let mut card = make_card("脏角标卡");
+        card.corner_image_rel = Some("diy/templates/../c.png".to_owned());
+        assert!(matches!(
+            store.diy_card_save(&card, None, &mut rng, "t").unwrap_err(),
+            Error::Rule(_)
+        ));
+        // 合法形态照常保存（三字段全带）。
+        let code = "202612161200F001";
+        let mut ok = make_card("干净图卡");
+        ok.image_rel = Some(format!("diy/{code}.png"));
+        ok.type_image_rel = Some(format!("diy/{code}_type.jpg"));
+        ok.corner_image_rel = Some(format!("diy/{code}_corner.webp"));
+        let saved = store.diy_card_save(&ok, Some(code), &mut rng, "t").unwrap();
+        assert_eq!(saved.image_rel.as_deref(), Some("diy/202612161200F001.png"));
+        // 预设：脏 image_rel / 脏 id 同拒（id 会拼进模板图文件名）。
+        let tpl = |id: &str, rel: Option<String>| DiyTemplatePreset {
+            id: id.to_owned(),
+            kind: DiyPresetKind::Corner,
+            name: "预设".to_owned(),
+            image_rel: rel,
+            color_rgb: None,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            scale: 1.0,
+            text: None,
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+        assert!(matches!(
+            store
+                .diy_template_save(&tpl("tok1", Some("../x.png".to_owned())), "t")
+                .unwrap_err(),
+            Error::Rule(_)
+        ));
+        for bad_id in ["Tpl-1", "t_1", "../../evil", ""] {
+            assert!(matches!(
+                store
+                    .diy_template_save(&tpl(bad_id, None), "t")
+                    .unwrap_err(),
+                Error::Rule(_)
+            ));
+        }
+        assert!(
+            store.diy_template_list().unwrap().is_empty(),
+            "脏预设零入库"
+        );
+        // 合法预设照常（templates/ 子目录 rel 合法）。
+        store
+            .diy_template_save(&tpl("tok2", Some("diy/templates/tok2.png".to_owned())), "t")
+            .unwrap();
+        assert_eq!(store.diy_template_list().unwrap().len(), 1);
+    }
+
+    /// fix-B2 F3（A2 / A4 F1）：删除 / 导出读侧的越界闸——库里的脏 image_rel
+    /// （修前数据）只在 DIY 根目录内生效：删除不碰根外文件（库行照删），导出
+    /// 不把根外文件打进包（干净卡 / templates/ 合法 rel 照常打包）。
+    #[test]
+    fn template_delete_and_export_contain_dirty_rel() {
+        let tmp = TempDb::new("tdirty");
+        let mut store = tmp.store();
+        let mut rng = Rng::new(50);
+        // 正常卡 + 图（导出对照）。
+        let saved = store
+            .diy_card_save(&make_card("干净卡"), None, &mut rng, "t")
+            .unwrap();
+        store
+            .diy_image_put(&saved.code, &data_url(PNG_MAGIC))
+            .unwrap();
+        // 脏行直写（模拟修前入库的数据；现在的保存闸已拒新脏行）。
+        let victim = tmp.0.join("victim.png");
+        std::fs::write(&victim, b"victim").unwrap();
+        store
+            .write_tx(|conn| {
+                conn.execute(
+                    "INSERT INTO diy_templates(id, kind, name, image_rel, offset_x, offset_y, \
+                     scale, created_at, updated_at) \
+                     VALUES('tdirty0001', 'corner', '脏行', '../victim.png', 0, 0, 1, 't', 't')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        store.diy_template_delete("tdirty0001").unwrap();
+        assert!(
+            store.diy_template_get("tdirty0001").unwrap().is_none(),
+            "库行照删"
+        );
+        assert!(victim.exists(), "DIY 根目录之外的文件一律不碰");
+
+        // 导出：卡与预设的脏 rel 不打包根外文件。
+        let secret = tmp.0.join("secret.png");
+        std::fs::write(&secret, b"secret").unwrap();
+        let secret2 = tmp.0.join("secret2.png");
+        std::fs::write(&secret2, b"secret2").unwrap();
+        store
+            .write_tx(|conn| {
+                conn.execute(
+                    "UPDATE diy_cards SET image_rel = '..\\secret.png' WHERE id = ?1",
+                    params![saved.code],
+                )?;
+                conn.execute(
+                    "INSERT INTO diy_templates(id, kind, name, image_rel, offset_x, offset_y, \
+                     scale, created_at, updated_at) \
+                     VALUES('tdirty0002', 'corner', '脏行二', '../secret2.png', 0, 0, 1, 't', 't')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        // 干净预设（templates/ 子目录合法形态）照常导出。
+        let tid = "tokay0001";
+        store
+            .diy_template_image_put(tid, &data_url(PNG_MAGIC))
+            .unwrap();
+        store
+            .diy_template_save(
+                &DiyTemplatePreset {
+                    id: tid.to_owned(),
+                    kind: DiyPresetKind::Corner,
+                    name: "干净预设".to_owned(),
+                    image_rel: Some(format!("diy/templates/{tid}.png")),
+                    color_rgb: None,
+                    offset_x: 0.0,
+                    offset_y: 0.0,
+                    scale: 1.0,
+                    text: None,
+                    created_at: String::new(),
+                    updated_at: String::new(),
+                },
+                "t",
+            )
+            .unwrap();
+        let (icon_dir, _ger) = icons_dir("dirty");
+        let bytes = store.diy_zip_export(&icon_dir).unwrap();
+        let names = zip_names(&bytes);
+        assert!(
+            !names.contains("images/secret.png"),
+            "卡脏 rel 不得把根外文件打进包：{names:?}"
+        );
+        assert!(
+            !names.contains("template-images/secret2.png"),
+            "预设脏 rel 不得把根外文件打进包：{names:?}"
+        );
+        assert!(
+            names
+                .iter()
+                .any(|n| n.starts_with(&format!("images/{}.", saved.code))),
+            "干净卡图照常打包（脏 rel 回落到码派生兜底）"
+        );
+        assert!(
+            names.contains(&format!("template-images/{tid}.png")),
+            "templates/ 子目录合法 rel 照常打包"
+        );
+        // 根外文件本体原样。
+        assert_eq!(std::fs::read(&secret).unwrap(), b"secret");
+        // 导出后删脏行预设：库行删、文件不碰。
+        store.diy_template_delete("tdirty0002").unwrap();
+        assert!(secret2.exists(), "删除侧同样不碰根外文件");
+    }
+
+    /// fix-B2 F3（A2）：templates.json 解析失败 / 非对象条目不再静默——逐处记
+    /// skipped 且 partial = true；无预设段（文件缺失）仍是合法形态。
+    #[test]
+    fn zip_import_bad_templates_json_marks_partial() {
+        let tmp = TempDb::new("badtpl");
+        let mut store = tmp.store();
+        let mut rng = Rng::new(51);
+        // 坏 JSON：卡正常入库，预设整段记 skipped + partial。
+        let zip = craft_zip(&[
+            (
+                "cards.json",
+                json_bytes(&serde_json::json!([card_json(
+                    "202612161200E001",
+                    "坏预设包卡"
+                )])),
+            ),
+            ("templates.json", b"{oops not json".to_vec()),
+        ]);
+        let r1 = store
+            .diy_zip_import(&zip, "坏预设.zip", &mut rng, "2026-12-17T10:00:00Z")
+            .unwrap();
+        assert_eq!(r1.imported, 1);
+        assert_eq!(r1.templates_imported, 0);
+        assert!(r1.partial, "解析失败必须 partial");
+        assert!(
+            r1.skipped
+                .iter()
+                .any(|s| s.reason.contains("templates.json 解析失败")),
+            "{:?}",
+            r1.skipped
+        );
+        // 非对象条目：逐条记 skipped；好条目照常导入。
+        let zip2 = craft_zip(&[
+            ("cards.json", json_bytes(&serde_json::json!([]))),
+            (
+                "templates.json",
+                json_bytes(&serde_json::json!([
+                    "notanobject",
+                    { "id": "tgood1111111111", "kind": "corner", "name": "好预设" }
+                ])),
+            ),
+        ]);
+        let r2 = store
+            .diy_zip_import(&zip2, "混包.zip", &mut rng, "2026-12-17T10:01:00Z")
+            .unwrap();
+        assert_eq!(r2.templates_imported, 1);
+        assert_eq!(r2.template_failures, 1, "非对象条目计失败");
+        assert!(r2.partial);
+        assert!(r2.skipped.iter().any(|s| s.reason.contains("条目不是对象")));
+        // 无 templates.json = 合法形态（现状保持）。
+        let zip3 = craft_zip(&[("cards.json", json_bytes(&serde_json::json!([])))]);
+        let r3 = store
+            .diy_zip_import(&zip3, "无预设.zip", &mut rng, "2026-12-17T10:02:00Z")
+            .unwrap();
+        assert!(!r3.partial);
+        assert!(r3.skipped.is_empty());
+    }
+
+    /// fix-B2 安全闸单元测试：`diy_rel_ok` / `diy_template_id_ok` 的拒收 / 接受
+    /// 形态逐项列出；发号产物恒过 id 闸（闸不得误伤自家产出）。
+    #[test]
+    fn diy_rel_and_template_id_gates() {
+        // rel：被拒形态。
+        let bad_rels = [
+            "",                       // 空
+            "diy",                    // 缺 diy/ 前缀
+            "diy/",                   // 尾空组件
+            "diy//x.png",             // 中间空组件
+            "../x.png",               // .. 穿越（无前缀）
+            "diy/../x.png",           // .. 组件
+            "diy/templates/../x.png", // 子目录里的 ..
+            "diy/..\\x.png",          // 反斜杠
+            "..\\..\\x.png",          // 反斜杠 + 穿越
+            "/diy/x.png",             // 绝对前缀
+            "C:/diy/x.png",           // 盘符
+            "C:\\diy\\x.png",         // 盘符 + 反斜杠
+            "diy/.",                  // 点组件
+            "data/diy-assets/x.png",  // 指向只读官方素材区（无 diy/ 前缀）
+            "templates/x.png",        // 相对但缺前缀（消费侧会 strip 失败原样 join）
+        ];
+        for rel in bad_rels {
+            assert!(!diy_rel_ok(rel), "应拒：{rel:?}");
+        }
+        // rel：被接受形态（全部生产者派生值）。
+        let good_rels = [
+            "diy/202612161200AAAA.png",
+            "diy/202612161200AAAA_type.jpg",
+            "diy/202612161200AAAA_corner.webp",
+            "diy/202612161200AAAA_thumb.png",
+            "diy/templates/t20261216120000abcd.png",
+            "diy/templates/abc123.webp",
+        ];
+        for rel in good_rels {
+            assert!(diy_rel_ok(rel), "应收：{rel:?}");
+        }
+        // id：被拒形态（含穿越 / 反斜杠 / 大写 / 符号 / 空 / 超长）。
+        let bad_ids = [
+            "",
+            "../../evil",
+            "..\\evil",
+            "TABC123",
+            "t-1",
+            "t_1",
+            "t x",
+            "t中文",
+            "t/evil",
+            &"a".repeat(41),
+        ];
+        for id in bad_ids {
+            assert!(!diy_template_id_ok(id), "应拒：{id:?}");
+        }
+        // id：被接受形态 + 发号产物恒过闸。
+        assert!(diy_template_id_ok("t20261217093011abcd"));
+        assert!(diy_template_id_ok("tpurge"));
+        assert!(diy_template_id_ok(&"a".repeat(40)), "40 字上限内合法");
+        let mut rng = Rng::new(1);
+        for _ in 0..20 {
+            let id = new_diy_template_id(&mut rng);
+            assert!(diy_template_id_ok(&id), "发号产物必须过闸：{id}");
+        }
     }
 }
