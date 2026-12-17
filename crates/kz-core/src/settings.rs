@@ -266,28 +266,26 @@ pub fn validate_value(key: &str, value_json: &str) -> Result<(), String> {
 // （如 TOPBAR_STATS 存着旧单 bool "true"）。读取方一律走这些纯函数——
 // 解析失败 / 成员越界回落默认值，不让坏行把界面打死。
 
-/// TOPBAR_STATS 读侧：失败 / 含未知项 → 默认 `["cards","diy"]`（旧版现行）。
+/// TOPBAR_STATS 读侧：缺行 / 非 JSON 数组 / 全未知成员坏行 → 默认 `["cards","diy"]`
+/// （旧版现行）；未知成员逐个剔除；**空数组 = 全不显示，原样返回空**
+/// （需求方拍板「允许全隐藏」，写侧 [`validate_value`] 同口径）。
 pub fn topbar_stats_or(raw: Option<&str>) -> Vec<&'static str> {
-    let parsed: Option<Vec<&'static str>> = raw.and_then(|s| {
-        serde_json::from_str::<Vec<String>>(s).ok().map(|list| {
-            let keys: Vec<&'static str> = list
-                .iter()
-                .filter_map(|x| TOPBAR_STAT_KEYS.iter().find(|k| **k == x.as_str()).copied())
-                .collect();
-            // 去重保序（校验层已拒重写，这里兜底旧坏行）。
-            let mut seen: Vec<&'static str> = Vec::new();
-            for k in keys {
-                if !seen.contains(&k) {
-                    seen.push(k);
-                }
+    let Some(list) = raw.and_then(|s| serde_json::from_str::<Vec<String>>(s).ok()) else {
+        return vec!["cards", "diy"];
+    };
+    // 去重保序（校验层已拒重写，这里兜底旧坏行）。
+    let mut seen: Vec<&'static str> = Vec::new();
+    for x in &list {
+        if let Some(k) = TOPBAR_STAT_KEYS.iter().find(|k| **k == x.as_str()).copied() {
+            if !seen.contains(&k) {
+                seen.push(k);
             }
-            seen
-        })
-    });
-    match parsed {
-        Some(v) if !v.is_empty() => v,
-        _ => vec!["cards", "diy"],
+        }
     }
+    if seen.is_empty() && !list.is_empty() {
+        return vec!["cards", "diy"]; // 原非空但全未知成员 = 坏行，不让坏行把界面打死
+    }
+    seen
 }
 
 /// EXPORT_DEFAULT 读侧：失败 → [`ExportDefault::Code`]（旧版现行默认档）。
@@ -463,6 +461,7 @@ mod tests {
             topbar_stats_or(Some("[\"decks\",\"cards\"]")),
             vec!["decks", "cards"]
         );
+        // 全未知成员 = 坏行 → 默认（空数组除外，见 topbar_stats_all_hidden_stays_empty）。
         assert_eq!(topbar_stats_or(Some("[\"bogus\"]")), vec!["cards", "diy"]);
         assert_eq!(topbar_stats_or(None), vec!["cards", "diy"]);
         assert_eq!(export_default_or(Some("\"image\"")), ExportDefault::Image);
@@ -484,6 +483,20 @@ mod tests {
             let d = default_value_json(k).unwrap();
             assert!(validate_value(k, d).is_ok(), "键 {k} 默认值必须自洽：{d}");
         }
+    }
+
+    /// A3 F5（需求方拍板「允许全隐藏」）：存档空数组 = 全不显示，读侧原样返回空，
+    /// 不再回落默认两项；回落只发生在缺行 / 非 JSON 数组 / 全未知成员坏行。
+    #[test]
+    fn topbar_stats_all_hidden_stays_empty() {
+        assert_eq!(topbar_stats_or(Some("[]")), Vec::<&str>::new());
+        assert_eq!(topbar_stats_or(None), vec!["cards", "diy"]);
+        assert_eq!(topbar_stats_or(Some("not json")), vec!["cards", "diy"]);
+        // 部分未知成员：剔坏留好（既有容错不变）。
+        assert_eq!(
+            topbar_stats_or(Some("[\"cards\",\"bogus\"]")),
+            vec!["cards"]
+        );
     }
 
     #[test]

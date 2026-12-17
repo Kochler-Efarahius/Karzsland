@@ -1,6 +1,5 @@
 //! 卡组库页测试：网格、新建浮层、星标 / 删除 / 加入、1px 描边。
 
-use crate::editor::editor_deck;
 use crate::harness::*;
 
 // 这些布局金样使用未加载的国家图标。真实图标由 decks_continue_card 等单独验证。
@@ -29,8 +28,12 @@ fn create_deck_rejects_same_nation() {
 /// 回归（A3）：顶栏「卡组」模式下按回车 = 点第一行卡组。
 /// 修复前：`results` 是 decks 下标，却拿去索引 `data.cards` → 回车跳到卡牌库并选中一张无关卡
 /// （同一下拉里点行是对的，两条路径的下标域不一致）。
+/// release 下不编：灌查询走 `debug_prime_search`，该钩子是 debug-only
+///（top_bar/mod.rs `#[cfg(debug_assertions)]`，不入 release）。
+#[cfg(debug_assertions)]
 #[test]
 fn deck_search_enter_picks_deck() {
+    use crate::editor::editor_deck;
     use kz_app::pages::Page;
     let data = load_official().expect("官方数据加载失败");
     let deck = editor_deck(&data); // 名称「苏美卡组」

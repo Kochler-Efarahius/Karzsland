@@ -114,14 +114,22 @@ pub fn next_default_name(existing: &[String], nation: Nation) -> String {
 }
 
 /// T98 / #91⑤：DIY 默认名「{主国}DIY卡组 N」——N = 全库 DIY 默认名最大号 + 1
-/// （**全局递增**跨主国，拍板示例「美国DIY卡组 44」）。
+/// （**全局递增**跨主国，拍板示例「美国DIY卡组 44」）。只认默认名形态：
+/// 「DIY卡组 」前必须是合法国家标签（[`nation_from_label`]）、尾号必须非空纯数字
+/// ——自定义名（如「xxxDIY卡组 99」）不占号，与 [`migrate_deck_names`] 的
+/// 「自定义名保留且不占号」同口径。
 pub fn next_default_diy_name(existing: &[String], nation: Nation) -> String {
     const TAG: &str = "DIY卡组 ";
     let max = existing
         .iter()
         .filter_map(|n| {
             let idx = n.rfind(TAG)?;
-            n[idx + TAG.len()..].parse::<u32>().ok()
+            nation_from_label(&n[..idx])?;
+            let tail = &n[idx + TAG.len()..];
+            if tail.is_empty() || !tail.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            tail.parse::<u32>().ok()
         })
         .max()
         .unwrap_or(0);
@@ -494,7 +502,10 @@ pub fn validate_deck(deck: &Deck, data: &crate::index::OfficialData) -> Vec<Viol
             out.push(Violation::NotBuildable { code: code.clone() });
         }
         let ally_side = card.nation == deck.ally_nation && card.nation != deck.main_nation;
-        if card.nation != deck.main_nation
+        // 国家合法性只管官方模式（决策 #82：DIY 完全不限国家——与 can_add_side
+        // 的 unrestricted_nation 同口径；其余上限不受此闸影响）。
+        if !diy
+            && card.nation != deck.main_nation
             && card.nation != deck.ally_nation
             && card.nation != crate::model::Nation::Neutral
         {
@@ -512,10 +523,10 @@ pub fn validate_deck(deck: &Deck, data: &crate::index::OfficialData) -> Vec<Viol
             });
         }
         if ally_side {
-            ally_n += n as u16;
+            ally_n = ally_n.saturating_add(n as u16);
         } else {
             // 主国侧 = 主国 + 中立（旧库 main_count = total − ally 同口径；未知码跳过）。
-            main_side_n += n as u16;
+            main_side_n = main_side_n.saturating_add(n as u16);
         }
     }
     // 总数按卡表全部张数（含未知/DIY 码，不能被脏码少算）；HQ 不在卡表。
@@ -588,7 +599,7 @@ fn official_content_ok(deck: &Deck, data: &crate::index::OfficialData) -> bool {
             return false;
         }
         if card.nation == deck.ally_nation && card.nation != deck.main_nation {
-            ally_n += n as u16;
+            ally_n = ally_n.saturating_add(n as u16);
             if card.rarity == crate::model::Rarity::Gold {
                 return false;
             }
@@ -613,9 +624,9 @@ pub fn side_counts(deck: &Deck, data: &crate::index::OfficialData) -> (u16, u16)
         };
         let card = &data.cards[idx];
         if card.nation == deck.ally_nation && card.nation != deck.main_nation {
-            ally_n += n as u16;
+            ally_n = ally_n.saturating_add(n as u16);
         } else {
-            main_n += n as u16;
+            main_n = main_n.saturating_add(n as u16);
         }
     }
     (main_n, ally_n)
@@ -740,7 +751,8 @@ fn can_add_side(
         return Err("盟国金卡".into());
     }
     let cap = copy_cap(rarity);
-    if current_count + 1 > cap {
+    // 饱和相加：脏数据（手改库 / 外部导入）在 debug 不 panic、release 不回绕放行。
+    if current_count.saturating_add(1) > cap {
         return Err(format!("同名上限 {cap} 张"));
     }
     // 侧上限先判，再判卡组总数上限（39，含盟国；HQ 不占）。
@@ -749,18 +761,18 @@ fn can_add_side(
     let (main_n, ally_n) = side_counts(deck, data);
     if ally_side {
         let ally_cap = cap_ally(deck);
-        if ally_n + 1 > ally_cap {
+        if ally_n.saturating_add(1) > ally_cap {
             return Err(format!("盟国 {ally_cap} 张上限"));
         }
     } else if deck.mode == MODE_DIY {
         let (m, _, _) = diy_caps(deck);
-        if main_n + 1 + 1 > m {
+        if main_n.saturating_add(2) > m {
             return Err(format!("主国 {m} 张上限（含总部）"));
         }
     }
     let total_cap = cap_cards(deck);
     let total = deck.total_count();
-    if total + 1 > total_cap {
+    if total.saturating_add(1) > total_cap {
         return Err(format!("卡组总数 {total_cap} 张上限"));
     }
     Ok(())

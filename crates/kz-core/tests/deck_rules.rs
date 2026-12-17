@@ -273,6 +273,126 @@ fn can_add_matrix() {
     assert!(can_add(sov_iron, &d, &data, 0).is_ok());
 }
 
+/// A3 F1（决策 #82）：validate_deck 与 can_add 同口径——DIY 模式不报国家违规，
+/// 官方模式照旧报；其余上限（盟国金、总数 39）在 DIY 模式一律不变。
+#[test]
+fn diy_mode_validate_deck_allows_foreign_nation() {
+    let data = load_all();
+    let french = find(&data, &|c: &Card| {
+        c.nation == Nation::France && c.buildable()
+    });
+    let us_gold = find(&data, &|c: &Card| {
+        c.nation == Nation::UnitedStates && c.rarity == Rarity::Gold && c.buildable()
+    });
+    let mut d = deck_of(Nation::SovietUnion, Nation::UnitedStates);
+    d.add_card(&french.id, 1);
+    d.add_card(&us_gold.id, 1);
+    assert!(
+        validate_deck(&d, &data)
+            .iter()
+            .any(|v| matches!(v, Violation::NationNotAllowed { .. })),
+        "官方模式别国卡仍报 NationNotAllowed"
+    );
+    d.mode = MODE_DIY.into();
+    let vs = validate_deck(&d, &data);
+    assert!(
+        !vs.iter()
+            .any(|v| matches!(v, Violation::NationNotAllowed { .. })),
+        "DIY 模式别国卡不报国家违规：{vs:?}"
+    );
+    assert!(
+        vs.iter().any(|v| matches!(v, Violation::AllyGold { .. })),
+        "DIY 其余上限不变：盟国金卡缺省仍报：{vs:?}"
+    );
+    d.add_card(&french.id, 39);
+    assert!(
+        validate_deck(&d, &data)
+            .iter()
+            .any(|v| matches!(v, Violation::MainCap { .. })),
+        "DIY 其余上限不变：总数超 39 仍报 MainCap"
+    );
+}
+
+/// A3 F4：脏库极大张数（u16 饱和域）必须拒绝，而不是 debug panic / release 回绕放行
+///（复核确认 total=65535 时 `total + 1` 回绕会放行超限卡）。
+#[test]
+fn dirty_huge_counts_reject_not_overflow() {
+    let data = load_all();
+    let pool: Vec<&Card> = data
+        .cards
+        .iter()
+        .filter(|c| c.nation == Nation::UnitedStates && c.buildable())
+        .take(300)
+        .collect();
+    assert!(
+        pool.len() >= 258,
+        "数据前提：美国可构筑卡 ≥258 张（实得 {}）",
+        pool.len()
+    );
+    let mut d = deck_of(Nation::SovietUnion, Nation::UnitedStates);
+    for c in &pool {
+        d.cards.insert(c.id.clone(), 255);
+    }
+    assert_eq!(d.total_count(), u16::MAX, "总数饱和在 u16::MAX");
+    let vs = validate_deck(&d, &data);
+    assert!(
+        vs.iter().any(|v| matches!(
+            v,
+            Violation::MainCap {
+                count: 65535,
+                cap: 39
+            }
+        )),
+        "总数上限拒绝：{vs:?}"
+    );
+    assert!(
+        vs.iter().any(|v| matches!(
+            v,
+            Violation::AllyCap {
+                count: 65535,
+                cap: 12
+            }
+        )),
+        "盟国侧计数饱和后仍拒绝：{vs:?}"
+    );
+    // can_add：饱和侧计数 +1 仍超上限 → Err（修复前回绕放行 / debug panic）。
+    let sov = data
+        .cards
+        .iter()
+        .find(|c| c.nation == Nation::SovietUnion && c.buildable())
+        .expect("苏联可构筑卡");
+    assert!(can_add(sov, &d, &data, 0).is_err(), "总数饱和 +1 拒绝");
+    assert!(
+        can_add(pool[0], &d, &data, 255).is_err(),
+        "同名 255 +1 与盟国侧饱和都拒绝"
+    );
+    // side_counts 饱和：主国侧 0、盟国侧 u16::MAX。
+    assert_eq!(side_counts(&d, &data), (0, u16::MAX));
+}
+
+/// R5a A7：next_default_diy_name 只认默认名形态「{合法国家标签}DIY卡组 N」——
+/// 自定义名「xxxDIY卡组 99」不占号（与 migrate_deck_names 自定义名保留不占号同口径）。
+#[test]
+fn diy_default_name_only_default_shape_occupies() {
+    // 自定义名不占号；合法他国默认名占号（全局号）。
+    let names = vec!["xxxDIY卡组 99".to_string(), "美国DIY卡组 7".to_string()];
+    assert_eq!(
+        next_default_diy_name(&names, Nation::SovietUnion),
+        "苏联DIY卡组 8",
+        "自定义名不占号，合法默认名占号"
+    );
+    // 前缀不是合法国家标签不占号；尾号非纯数字不占号（与 is_default_name 同口径）。
+    let bad = vec!["快乐DIY卡组 5".to_string(), "苏联DIY卡组 +5".to_string()];
+    assert_eq!(
+        next_default_diy_name(&bad, Nation::SovietUnion),
+        "苏联DIY卡组 1"
+    );
+    assert_eq!(
+        next_default_diy_name(&[], Nation::SovietUnion),
+        "苏联DIY卡组 1"
+    );
+}
+
 /// 决策 #82：DIY 模式放开国家限制；官方卡与 DIY 卡共用同名/上限规则。
 #[test]
 fn diy_mode_unrestricted_nation_and_diy_entries() {
