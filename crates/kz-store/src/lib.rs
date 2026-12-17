@@ -23,4 +23,7 @@ pub use backup::{
 pub use boards::{new_board_id, BoardAsset};
 pub use db::{now_iso, open_user_db, Error, OpenReport, Result, Store};
 pub use decks::{new_deck_id, TrashEntry};
-pub use packs::{ImportReport, ImportedDeck};
+pub use diy::{diy_zip_probe, DiyZipProbe};
+pub use packs::{
+    import_needs_confirm, pack_probe, ImportReport, ImportedDeck, PackProbe, IMPORT_CONFIRM_BYTES,
+};

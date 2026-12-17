@@ -79,3 +79,51 @@ fn settings_survive_reopen_and_reject_bad_values() {
 
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// fix-B6a 任务 3（A1 挂账拍板 A）：库里已存的坏 JSON（旧版直写库 / 迁移残留，
+/// 绕过写侧校验）读取时回落默认值，不再报 `Error::BadData` 把界面打死。
+#[test]
+fn bad_json_falls_back_to_default() {
+    let dir = temp_dir("settings-badjson");
+    let store = Store::open(&dir.join("user.db")).unwrap();
+
+    // 直插坏 JSON（setting_set 的写侧校验会拒，必须走原生 SQL 模拟历史残留）。
+    store
+        .conn()
+        .execute(
+            &format!(
+                "INSERT INTO settings(key, value_json) VALUES('{}', '{{\"oops\"')
+                 ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+                keys::CONFIRM_DELETE_DECK
+            ),
+            [],
+        )
+        .unwrap();
+    // 修前：Err(BadData)；修后：回落默认值 true。
+    assert!(
+        store
+            .setting_get_typed::<bool>(keys::CONFIRM_DELETE_DECK)
+            .unwrap(),
+        "坏 JSON 回落默认值 true"
+    );
+
+    // 合法 JSON 但类型不符（bool 键存了数字）→ 同类坏行，一样回落默认不报错。
+    store
+        .conn()
+        .execute(
+            &format!(
+                "UPDATE settings SET value_json = '3' WHERE key = '{}'",
+                keys::CONFIRM_DELETE_DECK
+            ),
+            [],
+        )
+        .unwrap();
+    assert!(
+        store
+            .setting_get_typed::<bool>(keys::CONFIRM_DELETE_DECK)
+            .unwrap(),
+        "类型不符同样回落默认值"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}

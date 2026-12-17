@@ -271,3 +271,48 @@ fn deck_trash_flow_restore_and_purge() {
     assert!(s.trash_list().expect("列表").is_empty());
     assert!(s.deck_list().expect("列表").is_empty());
 }
+
+/// fix-B6a 任务 4（A7 挂账拍板 A）：恢复遇未删除同名卡组 → 走 zip 导入同款
+/// `unique_name` 改「(2)」；无重名 → 原名恢复。
+#[test]
+fn trash_restore_renames_on_live_name_conflict() {
+    let dir = temp_dir("trash-rename");
+    let mut s = Store::open(&dir.join("user.db")).expect("打开临时库");
+    let now = kz_store::now_iso();
+
+    // 删掉「X」→ 新建「X」→ 恢复旧的 → 旧的变成「X (2)」。
+    s.deck_insert(&deck("d0", "X", "2026-12-16T00:00:00Z"))
+        .expect("插入旧 X");
+    s.deck_delete("d0", &now).expect("软删旧 X");
+    s.deck_insert(&deck("d1", "X", "2026-12-16T00:00:01Z"))
+        .expect("插入新 X");
+
+    s.trash_restore("d0").expect("恢复旧 X");
+    assert_eq!(
+        s.deck_get("d0").expect("查询").expect("旧 X 应回活").name,
+        "X (2)",
+        "恢复遇同名改名 (2)"
+    );
+    assert_eq!(
+        s.deck_get("d1").expect("查询").expect("新 X 在库").name,
+        "X",
+        "在库同名卡组不动"
+    );
+    assert!(
+        s.trash_list().expect("列表").iter().all(|e| e.id != "d0"),
+        "trash 行已删"
+    );
+
+    // 无重名 → 原名恢复。
+    s.deck_insert(&deck("d2", "Y", "2026-12-16T00:00:02Z"))
+        .expect("插入 Y");
+    s.deck_delete("d2", &now).expect("软删 Y");
+    s.trash_restore("d2").expect("恢复 Y");
+    assert_eq!(
+        s.deck_get("d2").expect("查询").expect("Y 应回活").name,
+        "Y",
+        "无重名原名恢复"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}

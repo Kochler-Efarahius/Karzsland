@@ -109,7 +109,9 @@ impl Store {
     /// 恢复（T50 卡组、T61 起含白板、T81 起 DIY 卡）：按 kind 分流回原表 + trash 行
     /// 删除（同事务；id 唯一不冲突）。快照先解析成原类型校验（坏快照不写库）；
     /// 白板行回活走 [`crate::boards::board_trash_restore_in_tx`]，DIY 行回活走
-    /// [`crate::diy::diy_trash_restore_in_tx`]。
+    /// [`crate::diy::diy_trash_restore_in_tx`]。卡组行回活遇未删除同名 →
+    /// [`kz_core::packs::unique_name`] 改「(2)」后恢复（fix-B6a 任务 4，与 zip
+    /// 导入通道口径统一；无重名原名恢复）。
     pub fn trash_restore(&mut self, id: &str) -> Result<()> {
         let (kind, payload): (String, String) = self
             .conn()
@@ -134,11 +136,23 @@ impl Store {
             } else {
                 let deck: Deck =
                     serde_json::from_str(&payload).map_err(|e| Error::BadData(format!("{e}")))?;
+                // 恢复遇未删除同名卡组 → zip 导入同款 `unique_name` 改「(2)」
+                // （fix-B6a 任务 4，A7 挂账拍板 A：两条「进库」路径口径统一）。
+                // 决策 #76「软删名号复用」只关于默认名编号，此处不动。
+                let mut taken: std::collections::BTreeSet<String> = {
+                    let mut stmt = conn
+                        .prepare("SELECT name FROM decks WHERE deleted_at IS NULL AND id <> ?1")?;
+                    let rows = stmt
+                        .query_map(params![id], |r| r.get::<_, String>(0))?
+                        .collect::<std::result::Result<Vec<_>, _>>()?;
+                    rows.into_iter().collect()
+                };
+                let name = kz_core::packs::unique_name(&deck.name, &mut taken);
                 conn.execute(
-                    "UPDATE decks SET deleted_at = NULL WHERE id = ?1",
-                    params![id],
+                    "UPDATE decks SET deleted_at = NULL, name = ?2 WHERE id = ?1",
+                    params![id, name],
                 )?;
-                deck.name
+                name
             };
             conn.execute("DELETE FROM trash WHERE id = ?1", params![id])?;
             Ok(name)

@@ -1111,11 +1111,12 @@ impl Store {
             cleanup_files(&written);
             return Err(e);
         }
+        // 改号对照（fix-B6a 任务 1，A2 挂账拍板 A）：mapping 键唯一，同包重复
+        // 旧 id 时首条保住（含保留码的「旧→旧」），后续改号并列记进 reasons。
         for plan in &plans {
             if plan.old_id.is_empty() {
                 continue;
             }
-            mapping.insert(plan.old_id.clone(), plan.card.code.clone());
             if plan.old_id != plan.card.code {
                 reasons.entry(plan.old_id.clone()).or_insert_with(|| {
                     plan.changed_reason
@@ -1123,6 +1124,17 @@ impl Store {
                         .unwrap_or_else(|| "自动改号".to_owned())
                 });
             }
+            if mapping.contains_key(&plan.old_id) {
+                if plan.old_id != plan.card.code {
+                    let note = reasons.entry(plan.old_id.clone()).or_default();
+                    if !note.is_empty() {
+                        note.push('；');
+                    }
+                    note.push_str(&format!("同包重复码，另一张改号 → {}", plan.card.code));
+                }
+                continue;
+            }
+            mapping.insert(plan.old_id.clone(), plan.card.code.clone());
         }
 
         // 预设导入（卡事务后逐条，失败计数不中断；去重 = 同 id 或同名同类型）。
@@ -1144,7 +1156,13 @@ impl Store {
                 }
             },
         };
-        let existing_tpls = self.diy_template_list()?;
+        // 卡事务已提交、图已落盘：这里的读失败不再让整个导入报 Err（fix-B6a
+        // 任务 2，A2 挂账拍板 A）——报失败调用方会按「导入失败」重导，出改号
+        // 重复卡。降级 = 记一笔 skipped、按空表去重继续。
+        let existing_tpls = match self.diy_template_list() {
+            Ok(v) => v,
+            Err(e) => tpl_list_degraded(e, &mut skipped),
+        };
         let mut used_ids: BTreeSet<String> = existing_tpls.iter().map(|t| t.id.clone()).collect();
         let mut used_pairs: BTreeSet<(String, String)> = existing_tpls
             .iter()
@@ -1310,6 +1328,17 @@ impl Store {
             partial,
         })
     }
+}
+
+/// 卡事务提交后预设清单读失败的降级（fix-B6a 任务 2，A2 挂账拍板 A）：
+/// 记一笔 skipped（partial 随之置真）、按空表继续，不算导入失败。
+fn tpl_list_degraded(e: crate::Error, skipped: &mut Vec<DiySkipped>) -> Vec<DiyTemplatePreset> {
+    tracing::warn!(error = %e, "卡事务已提交，预设清单读取失败按空表继续");
+    skipped.push(DiySkipped {
+        code: String::new(),
+        reason: "预设去重清单读取失败，按空表继续".to_owned(),
+    });
+    Vec::new()
 }
 
 /// 卡行写入核心（`Store::diy_card_write` / zip 整包导入共用；调用方先定码与
@@ -1668,6 +1697,79 @@ fn read_zip_string(ar: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str) -> Optio
     let mut s = String::new();
     f.read_to_string(&mut s).ok()?;
     Some(s)
+}
+
+/// DIY zip 探测结果（「导入确认浮层」数据源，fix-B6a 任务 5；只读探测不写库）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct DiyZipProbe {
+    /// 全部条目解压后总字节数（中央目录声明值之和）。
+    pub total_bytes: u64,
+    /// DIY 卡张数（cards.json 数组条目数）；None = 没数出来（原因在 `card_note`）。
+    pub card_count: Option<usize>,
+    pub card_note: Option<String>,
+    /// 模板预设个数（templates.json 数组条目数）；None = 没数出来（`template_note`）。
+    pub template_count: Option<usize>,
+    pub template_note: Option<String>,
+}
+
+/// DIY zip 探测（fix-B6a 任务 5）：只读 zip 中央目录，不解压全包、不写库。
+/// cards.json / templates.json 条目缺失、解压后超过
+/// [`crate::packs::PROBE_MANIFEST_BYTES`] 或解析失败 → 对应计数 None + 原因
+/// （templates.json 缺失 = 合法无预设段，计 0，与 [`Store::diy_zip_import`]
+/// 同口径）；总体积照常，只有 zip 本身打不开才 Err。
+pub fn diy_zip_probe(path: &std::path::Path) -> Result<DiyZipProbe> {
+    let file = std::fs::File::open(path)?;
+    let mut ar =
+        zip::ZipArchive::new(file).map_err(|_| Error::BadData("zip 文件非法".to_owned()))?;
+    let total_bytes = crate::packs::zip_uncompressed_total(&mut ar);
+    let (card_count, card_note) =
+        probe_count_json(&mut ar, "cards.json", Some("zip 缺少 cards.json"))?;
+    let (template_count, template_note) = probe_count_json(&mut ar, "templates.json", None)?;
+    Ok(DiyZipProbe {
+        total_bytes,
+        card_count,
+        card_note,
+        template_count,
+        template_note,
+    })
+}
+
+/// 探测清点单清单（卡组包 / DIY 包两形态同构；fix-B6a 任务 5）：条目缺失
+/// （`missing_note` 给了才记）、解压后超过 [`crate::packs::PROBE_MANIFEST_BYTES`]、
+/// 读取 / 解析失败 → (None, 原因)；`missing_note` 为 None 的缺失 = 合法空表，
+/// 计 Some(0)。
+fn probe_count_json<R: std::io::Read + std::io::Seek>(
+    ar: &mut zip::ZipArchive<R>,
+    name: &str,
+    missing_note: Option<&str>,
+) -> Result<(Option<usize>, Option<String>)> {
+    let mut entry = match ar.by_name(name) {
+        Ok(e) => e,
+        Err(_) => {
+            return Ok(match missing_note {
+                Some(reason) => (None, Some(reason.to_owned())),
+                None => (Some(0), None),
+            });
+        }
+    };
+    let size = entry.size();
+    if size > crate::packs::PROBE_MANIFEST_BYTES {
+        return Ok((
+            None,
+            Some(format!(
+                "{name} 解压后 {size} 字节，超过清点上限 {} 字节，未清点",
+                crate::packs::PROBE_MANIFEST_BYTES
+            )),
+        ));
+    }
+    let mut buf = String::new();
+    if let Err(e) = entry.read_to_string(&mut buf) {
+        return Ok((None, Some(format!("{name} 读取失败：{e}"))));
+    }
+    match serde_json::from_str::<Vec<serde_json::Value>>(&buf) {
+        Ok(items) => Ok((Some(items.len()), None)),
+        Err(e) => Ok((None, Some(format!("{name} 解析失败：{e}")))),
+    }
 }
 
 /// images/ 内按文件名前缀取图（码派生平铺；缺失 / 读失败 / 魔数非法 = None）。
@@ -2790,6 +2892,207 @@ mod tests {
             dst.diy_dir().join(format!("{code}.png")).exists(),
             "占码卡的图不受影响"
         );
+    }
+
+    /// fix-B6a 任务 1（A2 挂账）：同包两张卡共用同一个旧 id 时，mapping 原为
+    /// `insert` 后写覆盖前写——报告只见最后一张的去向。修后：首条保住（含保留
+    /// 码的「旧→旧」），后续改号并列记进 reasons；两卡本体都正确入库。
+    #[test]
+    fn zip_import_duplicate_old_id_reports_both_codes() {
+        let card_json = |id: &str, name: &str| {
+            serde_json::json!({
+                "id": id,
+                "name": name,
+                "template": "unit",
+                "type": "步兵单位",
+                "nation": "04苏联",
+            })
+        };
+
+        // 场景 A：旧码未被占用 → 第一张保留「旧→旧」，第二张因包内冲突改号。
+        let code = "202612161200DUP1";
+        let zip = craft_zip(&[(
+            "cards.json",
+            json_bytes(&serde_json::json!([
+                card_json(code, "甲"),
+                card_json(code, "乙"),
+            ])),
+        )]);
+        let tmp = TempDb::new("zipdup");
+        let mut store = tmp.store();
+        let mut rng = Rng::new(51);
+        let report = store
+            .diy_zip_import(&zip, "重复.zip", &mut rng, "2026-12-17T10:00:00Z")
+            .unwrap();
+        assert_eq!(report.imported, 2, "两张都入库");
+        assert_eq!(
+            report.mapping.get(code).map(String::as_str),
+            Some(code),
+            "首条保住「旧→旧」：{:?}",
+            report.mapping
+        );
+        assert_eq!(store.diy_card_list().unwrap().len(), 2);
+        let second = store
+            .diy_card_list()
+            .unwrap()
+            .into_iter()
+            .find(|c| c.code != code)
+            .expect("第二张改号入库");
+        assert_eq!(second.name, "乙");
+        let reason = report.reasons.get(code).cloned().unwrap_or_default();
+        assert!(reason.contains("码已被占用"), "包内冲突原因在案：{reason}");
+        assert!(
+            reason.contains(&format!("另一张改号 → {}", second.code)),
+            "第二张的新码并列可见：{reason}"
+        );
+
+        // 场景 B：旧码已被库占用 → 两张都改号，两条去向都在报告里。
+        let taken = "202612161200DUP2";
+        store
+            .diy_card_save(&make_card("占码卡"), Some(taken), &mut rng, "t")
+            .unwrap();
+        let zip2 = craft_zip(&[(
+            "cards.json",
+            json_bytes(&serde_json::json!([
+                card_json(taken, "丙"),
+                card_json(taken, "丁"),
+            ])),
+        )]);
+        let report2 = store
+            .diy_zip_import(&zip2, "重复2.zip", &mut rng, "2026-12-17T11:00:00Z")
+            .unwrap();
+        assert_eq!(report2.imported, 2);
+        let first_new = report2
+            .mapping
+            .get(taken)
+            .cloned()
+            .expect("首条改号对照在 mapping");
+        assert_ne!(first_new, taken);
+        assert_eq!(
+            store.diy_card_get(&first_new).unwrap().unwrap().name,
+            "丙",
+            "mapping 指向第一张"
+        );
+        let reason2 = report2.reasons.get(taken).cloned().unwrap_or_default();
+        assert!(reason2.contains("码已被占用"), "改号原因在案：{reason2}");
+        let second_code = reason2
+            .split("另一张改号 → ")
+            .nth(1)
+            .expect("第二张改号并列可见：{reason2}")
+            .trim()
+            .to_owned();
+        assert_ne!(first_new, second_code, "两张新码互不相同");
+        assert_eq!(
+            store.diy_card_get(&second_code).unwrap().unwrap().name,
+            "丁",
+            "reasons 指向第二张"
+        );
+    }
+
+    /// fix-B6a 任务 2（A2 挂账）：卡事务提交后的预设清单读失败降级——记一笔
+    /// skipped、不算导入失败。端到端触发（同一连接刚写完即读失败）无法在测试中
+    /// 构造（rusqlite 无故障注入面，SELECT 读的是同事务刚写过的表），这里单测
+    /// 降级函数本体；接线处 = diy_zip_import 内的一处 match。
+    #[test]
+    fn post_tx_template_read_failure_degrades_to_note() {
+        let mut skipped: Vec<DiySkipped> = Vec::new();
+        let got = tpl_list_degraded(Error::BadData("模拟读失败".to_owned()), &mut skipped);
+        assert!(got.is_empty(), "按空表继续");
+        assert_eq!(skipped.len(), 1, "记一笔不致命");
+        assert!(
+            skipped[0].reason.contains("预设"),
+            "原因可读：{}",
+            skipped[0].reason
+        );
+    }
+
+    /// fix-B6a 任务 5：diy_zip_probe 清点——正常包 / 缺 cards.json / 清单损坏。
+    #[test]
+    fn diy_zip_probe_counts_cards_and_templates() {
+        let dir = TempDb::new("zipprobe");
+        let good = craft_zip(&[
+            (
+                "cards.json",
+                json_bytes(&serde_json::json!([
+                    { "id": "202612161200E001", "name": "一", "template": "unit",
+                      "type": "步兵单位", "nation": "04苏联" },
+                    { "id": "202612161200E002", "name": "二", "template": "unit",
+                      "type": "步兵单位", "nation": "04苏联" }
+                ])),
+            ),
+            (
+                "templates.json",
+                json_bytes(&serde_json::json!([
+                    { "id": "tprobe111111111111", "kind": "corner", "name": "预设一" }
+                ])),
+            ),
+        ]);
+        let p = dir.0.join("good.zip");
+        std::fs::write(&p, &good).unwrap();
+        let probe = diy_zip_probe(&p).unwrap();
+        assert_eq!(probe.card_count, Some(2), "正常包数出 2 张");
+        assert_eq!(probe.card_note, None);
+        assert_eq!(probe.template_count, Some(1), "正常包数出 1 个预设");
+        assert_eq!(probe.template_note, None);
+        assert!(probe.total_bytes > 0);
+
+        // 缺 cards.json：张数 None + 原因；templates.json 缺失 = 合法无预设段 → Some(0)。
+        let p2 = dir.0.join("missing.zip");
+        std::fs::write(
+            &p2,
+            craft_zip(&[("templates.json", json_bytes(&serde_json::json!([])))]),
+        )
+        .unwrap();
+        let probe2 = diy_zip_probe(&p2).unwrap();
+        assert_eq!(probe2.card_count, None);
+        assert!(
+            probe2
+                .card_note
+                .as_deref()
+                .unwrap_or_default()
+                .contains("缺少"),
+            "原因可读：{:?}",
+            probe2.card_note
+        );
+        assert_eq!(probe2.template_count, Some(0), "缺失模板段计 0");
+        assert_eq!(probe2.template_note, None);
+
+        // cards.json 损坏 → 张数 None + 原因；templates.json 损坏 → 个数 None + 原因。
+        let p3 = dir.0.join("corrupt.zip");
+        std::fs::write(
+            &p3,
+            craft_zip(&[
+                ("cards.json", b"{oops".to_vec()),
+                ("templates.json", b"[broken".to_vec()),
+            ]),
+        )
+        .unwrap();
+        let probe3 = diy_zip_probe(&p3).unwrap();
+        assert_eq!(probe3.card_count, None);
+        assert!(
+            probe3
+                .card_note
+                .as_deref()
+                .unwrap_or_default()
+                .contains("cards.json"),
+            "原因可读：{:?}",
+            probe3.card_note
+        );
+        assert_eq!(probe3.template_count, None);
+        assert!(
+            probe3
+                .template_note
+                .as_deref()
+                .unwrap_or_default()
+                .contains("templates.json"),
+            "原因可读：{:?}",
+            probe3.template_note
+        );
+
+        // 非 zip 文件：Err。
+        let p4 = dir.0.join("garbage.bin");
+        std::fs::write(&p4, b"not a zip").unwrap();
+        assert!(diy_zip_probe(&p4).is_err(), "非 zip 报错");
     }
 
     #[test]

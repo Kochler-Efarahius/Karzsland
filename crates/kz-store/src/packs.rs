@@ -199,3 +199,80 @@ fn prune_pack_backups(backups_dir: &Path) {
 fn zip_err(e: zip::result::ZipError) -> Error {
     Error::BadData(format!("zip 处理失败：{e}"))
 }
+
+/// 导入确认阈值（fix-B6a 任务 5，需求方拍板）：解压后总体积超过 1 GiB 时，
+/// 界面层先弹确认再导入。导出给界面层用。
+pub const IMPORT_CONFIRM_BYTES: u64 = 1 << 30;
+
+/// 探测清点的单清单条目解压后上限（fix-B6a 任务 5；超过不数、给原因——
+/// 压缩炸弹不进确认浮层的清点路径）。
+pub(crate) const PROBE_MANIFEST_BYTES: u64 = 16 << 20;
+
+/// 纯函数：该包是否需要导入确认（解压后总体积与 [`IMPORT_CONFIRM_BYTES`]
+/// 比较；恰好等于阈值不确认，超过才确认）。
+pub fn import_needs_confirm(total_bytes: u64) -> bool {
+    total_bytes > IMPORT_CONFIRM_BYTES
+}
+
+/// 卡组包探测结果（「导入确认浮层」数据源，fix-B6a 任务 5；只读探测不写库）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct PackProbe {
+    /// 全部条目解压后总字节数（中央目录声明值之和）。
+    pub total_bytes: u64,
+    /// 卡组套数（decks.json 数组条目数）；None = 没数出来（原因在 `deck_note`）。
+    pub deck_count: Option<usize>,
+    pub deck_note: Option<String>,
+}
+
+/// 卡组包探测（fix-B6a 任务 5）：只读 zip 中央目录，不解压全包、不写库。
+/// decks.json 缺失 / 解压后超过 [`PROBE_MANIFEST_BYTES`] / 解析失败 → 套数
+/// None + 原因，总体积照常；只有 zip 本身打不开才 Err。
+pub fn pack_probe(path: &Path) -> Result<PackProbe> {
+    let file = std::fs::File::open(path)?;
+    let mut ar =
+        zip::ZipArchive::new(file).map_err(|_| Error::BadData("zip 文件非法".to_owned()))?;
+    let total_bytes = zip_uncompressed_total(&mut ar);
+    let (deck_count, deck_note) = match ar.by_name("decks.json") {
+        Ok(mut entry) => {
+            let size = entry.size();
+            if size > PROBE_MANIFEST_BYTES {
+                (
+                    None,
+                    Some(format!(
+                        "decks.json 解压后 {size} 字节，超过清点上限 {PROBE_MANIFEST_BYTES} 字节，未数卡组套数"
+                    )),
+                )
+            } else {
+                let mut buf = String::new();
+                if let Err(e) = entry.read_to_string(&mut buf) {
+                    (None, Some(format!("decks.json 读取失败：{e}")))
+                } else {
+                    match kz_core::packs::parse_entries(&buf) {
+                        Ok(items) => (Some(items.len()), None),
+                        Err(reason) => (None, Some(format!("decks.json 解析失败：{reason}"))),
+                    }
+                }
+            }
+        }
+        Err(_) => (None, Some("zip 缺少 decks.json".to_owned())),
+    };
+    Ok(PackProbe {
+        total_bytes,
+        deck_count,
+        deck_note,
+    })
+}
+
+/// 中央目录只读汇总：全部条目「解压后字节数」之和（不读条目内容，不解压）。
+/// 卡组包 / DIY 包两个探测共用。
+pub(crate) fn zip_uncompressed_total<R: std::io::Read + std::io::Seek>(
+    ar: &mut zip::ZipArchive<R>,
+) -> u64 {
+    let mut total = 0u64;
+    for i in 0..ar.len() {
+        if let Ok(f) = ar.by_index_raw(i) {
+            total += f.size();
+        }
+    }
+    total
+}

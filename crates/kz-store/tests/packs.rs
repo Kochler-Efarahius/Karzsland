@@ -275,3 +275,85 @@ fn garbage_bytes_rejected() {
         .expect_err("坏 zip 必须报错");
     assert!(err.to_string().contains("zip"), "错误信息可读：{err}");
 }
+
+/// fix-B6a 任务 5：pack_probe 只读中央目录清点——正常包 / 缺 decks.json /
+/// decks.json 损坏 / 非 zip 文件四种形态。
+#[test]
+fn pack_probe_counts_decks_and_reports_manifest_problems() {
+    let dir = temp_dir("pack-probe");
+    std::fs::create_dir_all(&dir).expect("建临时目录");
+    let good = make_zip(&[
+        ("manifest.json", "{\"schema_version\":1}".to_owned()),
+        (
+            "decks.json",
+            "[{\"name\":\"a\"},{\"name\":\"b\"}]".to_owned(),
+        ),
+        ("README.md", "# t".to_owned()),
+    ]);
+    let p = dir.join("good.zip");
+    std::fs::write(&p, &good).expect("写 good.zip");
+    let probe = kz_store::pack_probe(&p).expect("探测正常包");
+    assert_eq!(probe.deck_count, Some(2), "正常包数出 2 套");
+    assert_eq!(probe.deck_note, None);
+    // 总字节数 = 各条目解压后大小之和（与 zip crate 中央目录声明值对账）。
+    let mut ar = zip::ZipArchive::new(Cursor::new(&good)).expect("解包对账");
+    let expect_total: u64 = (0..ar.len())
+        .map(|i| ar.by_index_raw(i).expect("条目").size())
+        .sum();
+    assert_eq!(probe.total_bytes, expect_total);
+
+    // 缺 decks.json：套数 None + 原因；总体积照常。
+    let p2 = dir.join("missing.zip");
+    std::fs::write(&p2, make_zip(&[("README.md", "# t".to_owned())])).expect("写 missing.zip");
+    let probe2 = kz_store::pack_probe(&p2).expect("探测缺清单包");
+    assert_eq!(probe2.deck_count, None);
+    assert!(
+        probe2
+            .deck_note
+            .as_deref()
+            .expect("缺清单要给原因")
+            .contains("缺少"),
+        "原因可读：{:?}",
+        probe2.deck_note
+    );
+    assert!(probe2.total_bytes > 0);
+
+    // decks.json 损坏：套数 None + 原因。
+    let p3 = dir.join("corrupt.zip");
+    std::fs::write(&p3, make_zip(&[("decks.json", "{not json".to_owned())]))
+        .expect("写 corrupt.zip");
+    let probe3 = kz_store::pack_probe(&p3).expect("探测坏清单包");
+    assert_eq!(probe3.deck_count, None);
+    assert!(
+        probe3
+            .deck_note
+            .as_deref()
+            .expect("坏清单要给原因")
+            .contains("decks.json"),
+        "原因可读：{:?}",
+        probe3.deck_note
+    );
+
+    // 非 zip 文件：Err。
+    let p4 = dir.join("garbage.bin");
+    std::fs::write(&p4, b"not a zip").expect("写 garbage.bin");
+    assert!(kz_store::pack_probe(&p4).is_err(), "非 zip 报错");
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// fix-B6a 任务 5：确认阈值纯函数——恰好 1 GiB 不确认，多 1 字节即确认。
+#[test]
+fn import_confirm_threshold_boundaries() {
+    const ONE_GIB: u64 = 1 << 30;
+    assert_eq!(kz_store::IMPORT_CONFIRM_BYTES, ONE_GIB, "阈值 = 1 GiB");
+    assert!(!kz_store::import_needs_confirm(0));
+    assert!(
+        !kz_store::import_needs_confirm(ONE_GIB),
+        "恰好 1 GiB 不确认"
+    );
+    assert!(
+        kz_store::import_needs_confirm(ONE_GIB + 1),
+        "多 1 字节即确认"
+    );
+}

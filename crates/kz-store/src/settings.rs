@@ -45,7 +45,8 @@ impl Store {
         })
     }
 
-    /// 读单键并反序列化为具体类型（缺行用 kz-core 缺省值兜底）。
+    /// 读单键并反序列化为具体类型（缺行用 kz-core 缺省值兜底；已存坏 JSON——
+    /// 旧版直写库 / 迁移残留——同样回落缺省值并留痕，不让坏行打死读侧）。
     pub fn setting_get_typed<T: serde::de::DeserializeOwned>(&self, key: &str) -> Result<T> {
         let raw = match self.setting_get(key)? {
             Some(s) => s,
@@ -53,7 +54,16 @@ impl Store {
                 .ok_or_else(|| Error::InvalidSetting(format!("未知设置键「{key}」")))?
                 .to_string(),
         };
-        serde_json::from_str(&raw).map_err(|e| Error::BadData(format!("{key}: {e}")))
+        match serde_json::from_str(&raw) {
+            Ok(v) => Ok(v),
+            Err(e) => {
+                // fix-B6a 任务 3（A1 挂账拍板 A）：解析失败回落默认值 + 警告。
+                tracing::warn!(key, error = %e, "设置值反序列化失败，回落默认值");
+                let fallback = kz_core::settings::default_value_json(key)
+                    .ok_or_else(|| Error::InvalidSetting(format!("未知设置键「{key}」")))?;
+                serde_json::from_str(fallback).map_err(|e| Error::BadData(format!("{key}: {e}")))
+            }
+        }
     }
 }
 
