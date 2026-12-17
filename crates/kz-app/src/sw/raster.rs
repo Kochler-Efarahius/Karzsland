@@ -84,6 +84,7 @@ pub(super) fn rasterize_mesh(
     ppp: f32,
     tex: &TexTable,
     y_off: i32,
+    start: usize,
     h_full: u32,
     bbox: &MeshBbox,
     stats: bool,
@@ -107,10 +108,10 @@ pub(super) fn rasterize_mesh(
     let cx0 = (clip.min.x * ppp).max(0.0);
     let cx1 = (clip.max.x * ppp).min(sw as f32);
     // clip ∩ 带 ∩ 屏幕（屏域物理坐标）。
-    let cy0s = (clip.min.y * ppp).max(0.0).max(y_off as f32);
-    let cy1s = (clip.max.y * ppp)
-        .min(h_full as f32)
-        .min(y_off as f32 + sh as f32);
+    // start 是任务首行相对原行带的偏移。裁剪与写入只覆盖任务本身。
+    let top = y_off as f32 + start as f32;
+    let cy0s = (clip.min.y * ppp).max(0.0).max(top);
+    let cy1s = (clip.max.y * ppp).min(h_full as f32).min(top + sh as f32);
     // 空区间（含首页固定视口墙的屏外 clip / 带外区间）→ 整 mesh 跳过。
     if cx0 > cx1 || cy0s > cy1s || bx1 < cx0 || bx0 > cx1 || by1 < cy0s || by0 > cy1s {
         if stats {
@@ -132,7 +133,7 @@ pub(super) fn rasterize_mesh(
             verts[*i2 as usize],
         );
         raster_tri(
-            data, stride, sw, sh, &phys_clip, a, b, c, img, ppp, y_off, stats,
+            data, stride, sw, sh, &phys_clip, a, b, c, img, ppp, y_off, start, stats,
         );
     }
     if dump {
@@ -165,6 +166,7 @@ pub(super) fn raster_tri(
     img: Option<&(Vec<u8>, usize, usize)>,
     ppp: f32,
     y_off: i32,
+    start: usize,
     stats: bool,
 ) {
     // 物理带域坐标：顶点 ×ppp 后立即减带顶（bbox/扫描全带域一致）。
@@ -176,9 +178,9 @@ pub(super) fn raster_tri(
     }
     // 三角级 bbox 早退：clip 已是物理带域（rasterize_mesh 换算好）。
     let cx0 = clip.min.x.max(0.0);
-    let cy0 = clip.min.y.max(0.0);
+    let cy0 = clip.min.y.max(start as f32);
     let cx1 = clip.max.x.min(sw as f32);
-    let cy1 = clip.max.y.min(sh as f32);
+    let cy1 = clip.max.y.min(start as f32 + sh as f32);
     let (tx0, ty0, tx1, ty1) = (
         vs[0].pos[0].min(vs[1].pos[0]).min(vs[2].pos[0]),
         vs[0].pos[1].min(vs[1].pos[1]).min(vs[2].pos[1]),
@@ -200,7 +202,7 @@ pub(super) fn raster_tri(
     // clip 值已在 bbox 早退处算好（cx0..cy1）。
 
     let y0 = (t.pos[1].ceil().max(cy0) as i32).max(0);
-    let y1 = (btm.pos[1].floor().min(cy1) as i32).min(sh as i32 - 1);
+    let y1 = (btm.pos[1].floor().min(cy1) as i32).min(start as i32 + sh as i32 - 1);
     if y0 > y1 {
         return;
     }
@@ -259,7 +261,7 @@ pub(super) fn raster_tri(
                 if x0 > x1 {
                     continue;
                 }
-                let row = y as usize * stride;
+                let row = (y as usize - start) * stride;
                 pixel_cover += (x1 - x0 + 1) as usize;
                 if col[3] == 255 {
                     // 不透明：整行覆盖同值。
@@ -342,7 +344,7 @@ pub(super) fn raster_tri(
             continue;
         }
         let span = (xb - xa).max(1e-6);
-        let row = y as usize * stride;
+        let row = (y as usize - start) * stride;
         pixel_cover += (x1 - x0 + 1) as usize;
         // 行内增量递推：行首算一次起点值，逐像素 +d（省 k 除法与 6 次 lerp 乘法；
         // f32 累加误差 ~1e-4，颜色 ±1 不可见）。
@@ -487,6 +489,52 @@ mod tests {
                     x += du;
                 }
             }
+        }
+    }
+
+    #[test]
+    fn rotated_texture_matches_when_a_band_is_split() {
+        let mut mesh = egui::Mesh::default();
+        mesh.add_rect_with_uv(
+            egui::Rect::from_min_max(egui::pos2(-3.2, 2.4), egui::pos2(48.6, 64.1)),
+            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+            egui::Color32::WHITE,
+        );
+        for v in &mut mesh.vertices {
+            v.pos.x += v.pos.y * 0.17;
+            v.pos.y -= v.pos.x * 0.17;
+        }
+        let mut tex = TexTable::new();
+        tex.insert(
+            mesh.texture_id,
+            ((0..63u8).flat_map(|i| [i, 2, 3, 255]).collect(), 7, 9),
+        );
+        let bbox = mesh_bbox(&mesh, 1.25);
+        let render = |part: usize| {
+            let mut data = vec![0u32; 64 * 37];
+            for (i, slice) in data.chunks_mut(64 * part).enumerate() {
+                rasterize_mesh(
+                    slice,
+                    64,
+                    64,
+                    (slice.len() / 64) as u32,
+                    &egui::Rect::EVERYTHING,
+                    &mesh,
+                    1.25,
+                    &tex,
+                    13,
+                    i * part,
+                    50,
+                    &bbox,
+                    false,
+                );
+            }
+            data
+        };
+        let whole = render(37);
+        assert!(whole.iter().any(|&p| p != 0));
+        for part in [1, 13, 16, 21] {
+            assert_eq!(whole, render(part));
         }
     }
 

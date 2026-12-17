@@ -57,12 +57,18 @@ impl HomePage {
                 }
             }
         }
-        // 生命周期：泼出（cubic ease-out）→ 存活 2s → 二次方曲线半径向内收缩到 0；
+        // 生命周期：泼出（cubic ease-out）→ 存活 1s → 二次方曲线半径向内收缩到 0；
         // 全部落定被 retain 清空后自然停帧（T90 静止零重绘）。
         self.ink_drops
             .retain(|d| now - d.born < INK_LIFE + INK_FADE_DUR);
-        if !self.ink_drops.is_empty() {
-            ctx.request_repaint();
+        // 墨滴按出生时间追加。全都静止时，等最早的一滴开始收缩再唤醒。
+        if let (Some(first), Some(last)) = (self.ink_drops.first(), self.ink_drops.last()) {
+            let wait = first.born + INK_LIFE - now;
+            if wait > 0.0 && now - last.born >= f64::from(INK_SPLASH_DUR.max(INK_BLOOM_DUR)) {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
+            } else {
+                ctx.request_repaint();
+            }
         }
 
         // M-19 入场（None = 终态；快照确定性不随时钟漂移）。中文不入场——

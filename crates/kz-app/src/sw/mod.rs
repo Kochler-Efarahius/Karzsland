@@ -38,7 +38,7 @@ use window::window_hwnd;
 #[derive(Debug)]
 enum SwEvent {
     /// delay = 0 立即重绘；> 0 到点再画（about_to_wait 转 WaitUntil）。
-    Repaint(std::time::Duration),
+    Repaint(Instant),
 }
 
 /// 单窗软渲染宿主：真实 App + egui-winit 输入桥 + 自写光栅化器。
@@ -51,6 +51,7 @@ struct SwApp {
     /// 视口命令处理目标（eframe Viewport 同款自持——process_viewport_commands 写入）。
     viewport_info: egui::ViewportInfo,
     tex: TexTable,
+    previous: Option<frame::PreviousFrame>,
     painted_once: bool,
     exited: bool,
     /// request_repaint_after 的到点时刻（>0 delay 走 WaitUntil 而非忙等）。
@@ -94,7 +95,9 @@ impl SwApp {
         // 这条）；egui 只在「delay 变小」时回调，不会重复唤醒。
         // proxy 由 run_swtest 从 EventLoop 侧建好传入（ActiveEventLoop 无 create_proxy）。
         egui_ctx.set_request_repaint_callback(move |info| {
-            let _ = proxy.send_event(SwEvent::Repaint(info.delay));
+            if let Some(t) = Instant::now().checked_add(info.delay) {
+                let _ = proxy.send_event(SwEvent::Repaint(t));
+            }
         });
 
         // 真实 App：bin 同款构造（state.json 启动落点）。
@@ -143,6 +146,7 @@ impl SwApp {
             surface,
             viewport_info: Default::default(),
             tex: TexTable::new(),
+            previous: None,
             painted_once: false,
             fps_log: std::env::var_os("KARZS_FPS").is_some(),
             frame_ms_sum: 0.0,
@@ -215,6 +219,11 @@ impl ApplicationHandler<SwEvent> for SwHost<'_> {
         match event {
             WindowEvent::CloseRequested => a.exit(el),
             WindowEvent::RedrawRequested => a.draw(el),
+            WindowEvent::Resized(_)
+            | WindowEvent::Moved(_)
+            | WindowEvent::Occluded(_)
+            | WindowEvent::ScaleFactorChanged { .. }
+            | WindowEvent::Focused(_) => a.previous = None,
             _ => {}
         }
         if resp.repaint && !matches!(event, WindowEvent::RedrawRequested) {
@@ -224,13 +233,13 @@ impl ApplicationHandler<SwEvent> for SwHost<'_> {
 
     fn user_event(&mut self, el: &ActiveEventLoop, ev: SwEvent) {
         let Some(a) = self.app.as_mut() else { return };
-        match ev {
-            SwEvent::Repaint(d) if d.is_zero() => a.window.request_redraw(),
-            SwEvent::Repaint(d) => {
-                let t = std::time::Instant::now() + d;
-                a.next_repaint = Some(t);
-                el.set_control_flow(ControlFlow::WaitUntil(t));
-            }
+        let SwEvent::Repaint(t) = ev;
+        if t <= Instant::now() {
+            a.window.request_redraw();
+        } else if a.next_repaint.is_none_or(|pending| t < pending) {
+            // 后到的长延迟不得推迟先前的短动画。
+            a.next_repaint = Some(t);
+            el.set_control_flow(ControlFlow::WaitUntil(t));
         }
     }
 

@@ -3,6 +3,59 @@
 use super::raster::{apply_textures, mesh_bbox, rasterize_mesh, MeshBbox};
 use super::stats::*;
 use super::*;
+use egui::epaint::{ClippedPrimitive, Primitive};
+
+pub(super) struct PreviousFrame {
+    size: (u32, u32),
+    ppp: f32,
+    time: Instant,
+    prims: Vec<ClippedPrimitive>,
+}
+
+// 两端内容相同的图元不影响差分。中间有新增、删除或重排时，取新旧裁剪区的并集。
+// 只缩小提交区域，内存缓冲每帧仍完整绘制。没有变化时也全量提交以响应系统重画。
+fn damage(
+    old: &[ClippedPrimitive],
+    new: &[ClippedPrimitive],
+    ppp: f32,
+    w: u32,
+    h: u32,
+) -> Option<softbuffer::Rect> {
+    let same = |(a, b): &(&ClippedPrimitive, &ClippedPrimitive)| {
+        a.clip_rect == b.clip_rect
+            && matches!((&a.primitive, &b.primitive),
+            (Primitive::Mesh(x),Primitive::Mesh(y)) if x == y)
+    };
+    let start = old.iter().zip(new).take_while(same).count();
+    let (old, new) = (&old[start..], &new[start..]);
+    let tail = old
+        .iter()
+        .rev()
+        .zip(new.iter().rev())
+        .take_while(same)
+        .count();
+    let mut rect = egui::Rect::NOTHING;
+    for p in old[..old.len() - tail]
+        .iter()
+        .chain(&new[..new.len() - tail])
+    {
+        rect = rect.union(p.clip_rect);
+    }
+    if !rect.is_positive() {
+        return None;
+    }
+    // 光栅化包含右、下边界，向外取整并保留一个物理像素余量。
+    let x = ((rect.min.x * ppp).floor() as u32).saturating_sub(1);
+    let y = ((rect.min.y * ppp).floor() as u32).saturating_sub(1);
+    let right = ((rect.max.x * ppp).ceil() as u32).saturating_add(1).min(w);
+    let bottom = ((rect.max.y * ppp).ceil() as u32).saturating_add(1).min(h);
+    Some(softbuffer::Rect {
+        x,
+        y,
+        width: right.checked_sub(x)?.try_into().ok()?,
+        height: bottom.checked_sub(y)?.try_into().ok()?,
+    })
+}
 
 impl SwApp {
     pub(super) fn draw(&mut self, el: &ActiveEventLoop) {
@@ -45,6 +98,7 @@ impl SwApp {
 
         // ── 纹理（epaint 契约：绘制前应用 set / free，含 atlas 局部补丁语义）──
         let seg_t0 = Instant::now();
+        let textures_changed = !out.textures_delta.is_empty();
         apply_textures(&mut self.tex, &out.textures_delta);
         // 已应用 → 显式 clear 免 Drop 的 debug_assert 误报（release 静默、debug panic；
         // S0 未暴露是因为 spike 只跑 release——eframe 同款纪律）。
@@ -96,8 +150,10 @@ impl SwApp {
             let seg_t0 = Instant::now();
             // 行带并行（rayon，报备理由见 Cargo.toml）：每带独立光栅化全部 mesh——
             // src-over 逐像素独立无跨界混合，带间零同步；带外三角被 bbox 早退砍。
-            let n_bands = rayon::current_num_threads().clamp(1, 16);
-            let band = (h as usize).div_ceil(n_bands);
+            let workers = rayon::current_num_threads().clamp(1, 16);
+            // 拆分任务但保留原行带的坐标原点。改变原点会影响旋转卡面 UV 的浮点舍入。
+            let band = (h as usize).div_ceil(workers);
+            let part = band.div_ceil(3).max(16);
             // D1：mesh bbox 每帧算一次（原本每带重算一遍顶点 bbox，16 带 = 16×）；
             // 统计计数只在 KARZS_FPS 下累加（热路径原子操作归零）。
             let stats = self.fps_log;
@@ -110,13 +166,18 @@ impl SwApp {
                 .collect();
             data.par_chunks_mut(band * stride)
                 .enumerate()
-                .for_each(|(bi, band_slice)| {
+                .flat_map(|(bi, rows)| {
+                    rows.par_chunks_mut(part * stride)
+                        .enumerate()
+                        .map(move |(i, slice)| (bi * band, i * part, slice))
+                })
+                .for_each(|(origin, start, band_slice)| {
                     // 每条带由同一线程清屏并绘制，避免主线程先串行写完整个缓冲。
                     band_slice.fill(bg_bits);
-                    let y_off = (bi * band) as i32;
+                    let y_off = origin as i32;
                     let band_h = (band_slice.len() / stride) as u32;
-                    let y0 = y_off as f32;
-                    let y1 = y_off as f32 + band_h as f32;
+                    let y0 = (origin + start) as f32;
+                    let y1 = y0 + band_h as f32;
                     for (pi, prim) in prims.iter().enumerate() {
                         let (clip, mesh, bbox) = match (&prim.primitive, &metas[pi]) {
                             (egui::epaint::Primitive::Mesh(m), Some(b)) => (&prim.clip_rect, m, b),
@@ -135,15 +196,37 @@ impl SwApp {
                             continue;
                         }
                         rasterize_mesh(
-                            band_slice, stride, w, band_h, clip, mesh, ppp, &self.tex, y_off, h,
-                            bbox, stats,
+                            band_slice, stride, w, band_h, clip, mesh, ppp, &self.tex, y_off,
+                            start, h, bbox, stats,
                         );
                     }
                 });
             self.seg.mesh += seg_t0.elapsed().as_secs_f32() * 1000.0;
         }
         let seg_t0 = Instant::now();
-        buf.present().expect("present");
+        // 仅连续绘制且上帧缓冲有效时允许局部提交。纹理补丁、切换窗口及停顿后全刷。
+        let region = self
+            .previous
+            .as_ref()
+            .filter(|p| {
+                !textures_changed
+                    && buf.age() == 1
+                    && p.size == (w, h)
+                    && p.ppp == ppp
+                    && t0.saturating_duration_since(p.time) < std::time::Duration::from_millis(50)
+            })
+            .and_then(|p| damage(&p.prims, &prims, ppp, w, h));
+        if let Some(rect) = region {
+            buf.present_with_damage(&[rect]).expect("present");
+        } else {
+            buf.present().expect("present");
+        }
+        self.previous = Some(PreviousFrame {
+            size: (w, h),
+            ppp,
+            time: Instant::now(),
+            prims,
+        });
         self.seg.present += seg_t0.elapsed().as_secs_f32() * 1000.0;
         if !self.painted_once {
             self.painted_once = true;
@@ -267,5 +350,40 @@ impl SwApp {
                 self.seg = FrameSeg::default();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(x: f32, id: u64) -> ClippedPrimitive {
+        ClippedPrimitive {
+            clip_rect: egui::Rect::from_min_size(egui::pos2(x, 1.0), egui::vec2(10.0, 4.0)),
+            primitive: Primitive::Mesh(egui::epaint::Mesh::with_texture(egui::TextureId::Managed(
+                id,
+            ))),
+        }
+    }
+
+    #[test]
+    fn damage_includes_old_and_new_clips_but_excludes_stable_ends() {
+        let a = [item(0.0, 0), item(10.0, 1), item(60.0, 2)];
+        let b = [item(0.0, 0), item(30.0, 1), item(60.0, 2)];
+        let r = damage(&a, &b, 1.25, 100, 50).expect("移动");
+        assert_eq!((r.x, r.y, r.width.get(), r.height.get()), (11, 0, 40, 8));
+        assert!(damage(&a, &a, 1.25, 100, 50).is_none());
+        let c = [item(0.0, 0), item(60.0, 2)];
+        for (old, new) in [(&a[..], &c[..]), (&c[..], &a[..])] {
+            let r = damage(old, new, 1.0, 100, 50).expect("增删");
+            assert_eq!((r.x, r.width.get()), (9, 12));
+        }
+    }
+
+    #[test]
+    fn damage_clamps_at_window_and_checks_mesh_content() {
+        let r = damage(&[item(90.0, 1)], &[item(90.0, 2)], 1.0, 96, 3).expect("换纹理");
+        assert_eq!((r.x, r.y, r.width.get(), r.height.get()), (89, 0, 7, 3));
+        assert!(damage(&[], &[item(110.0, 2)], 1.0, 96, 3).is_none());
     }
 }

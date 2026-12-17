@@ -58,6 +58,7 @@ pub fn rasterize_prims_rgba(
             ppp,
             &tex,
             0,
+            0,
             h,
             &bbox,
             false,
