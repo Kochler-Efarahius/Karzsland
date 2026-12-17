@@ -602,3 +602,40 @@ zip 导出→导入还原 = 同一测试内闭环断言）。`karzsland serve` �
 第 6 册端点由契约测试直打真 Router + 临时用户库取证（1745 卡语料；compute→轮询→done、
 取消→丢弃、state 全链在同一测试内闭环）。`karzsland serve` 实跑与第三册同流程，
 收口批（轮 5）实机清单统一补录。
+
+# 第 7 册 · DIY(T81,2026-12-17)
+
+## 通用约定(在第 6 册之上追加)
+
+- 卡对象 = kz-core `DiyCardFull` serde 面:camelCase、`type` 显式、版式字段 `flatten`;`version`/`created_at`/`updated_at` 为 store 管理字段,不出契约面。模板对象 = snake_case serde 面(与 GET 同形;zip 包内旧版 camelCase 仅在 import 时换算)。
+- 请求体一律 JSON 且 `deny_unknown_fields`;错误体全册统一 `{"error":{code,message}}`。
+- 发号码 = 16 位(12 位日期时间 + 4 位 [0-9A-Z]),全库唯一;客户端自带 16 位大写码未被占用时收编,占用回 `409`。
+
+## 端点(12 条)
+
+| 方法 | 路径 | 成功 | 典型错误 |
+|---|---|---|---|
+| `GET` | `/api/v1/diy/cards?deleted=` | `200`(缺省活动卡;true=仅软删) | 400 / 503 |
+| `POST` | `/api/v1/diy/cards` | `201`(自动发号 / client_code 收编) | 400·415 / 409(校验·撞码) |
+| `GET` | `/api/v1/diy/cards/{id}` | `200` | 404 |
+| `PUT` | `/api/v1/diy/cards/{id}` | `200`(全量覆盖,version+1) | 400(码不一致)/ 404 / 409 / 415 |
+| `DELETE` | `/api/v1/diy/cards/{id}` | `204`(软删进回收站) | 404 |
+| `GET` | `/api/v1/diy/cards/{id}/versions` | `200`(版本降序带时刻) | 404(从未存在) |
+| `POST` | `/api/v1/diy/cards/{id}/revert` | `200`(产生更高版本,历史不删) | 400 / 404 / 415 |
+| `GET` | `/api/v1/diy/codes/next` | `200`(16 位预占码) | 409(空间满)/ 503 |
+| `GET` | `/api/v1/diy/templates` | `200` | 503 |
+| `POST` | `/api/v1/diy/templates` | `200`(upsert;id 空=自动 `t` 前缀) | 400 / 409(名 1–40 字)/ 415 |
+| `DELETE` | `/api/v1/diy/templates/{id}` | `204`(行 + 预设图物理删) | 404 |
+| `POST` | `/api/v1/diy/import` | `200` + 七字段报告(imported/mapping/reasons/skipped/templatesImported/templateFailures/partial;body = `{"zip_base64}`) | 400(坏 base64/坏 zip)/ 415 / 503 |
+| `GET` | `/api/v1/diy/export` | `200` `application/zip` + `Content-Disposition` attachment(schema 3:manifest/cards/templates/nations/keywords/README/images/template-images/icons) | 503 |
+| `GET` | `/api/v1/diy/meta` | `200`(国家 11 行 + 词条 15,无库依赖) | — |
+
+**png 导出不设端点**(旧版导出走前端渲染,任务书口径,不挂账)。
+
+## 契约测试
+
+`crates/kz-api/tests/contract.rs` 第 7 册 5 例(`cargo nextest run -p kz-api` → **54/54**):发号→建卡→列表/详情→PUT→版本→回滚→404/409/415 错误体;模板 upsert/删除;zip 导出→base64 导入(含占用改号七字段报告);软删→回收站恢复→purge;openapi 含第 7 册路径与 +15 schema。
+
+## curl 实证(2026-12-17,临时 KARZS_USER_DIR + 8791 端口)
+
+16 步全过:发号→建卡→列表/详情→PUT→版本→回滚→404→模板→zip 导出→base64 导入(占用改号七字段)→软删→回收站恢复→purge 清文件→模板删;结束杀进程 + 临时根整删,真档 `用户数据_user/` 零触碰(取证 16 步记录在 [T81 验收](../07-验收/M9-DIY编辑器_diy/T81-接口与首页.md))。

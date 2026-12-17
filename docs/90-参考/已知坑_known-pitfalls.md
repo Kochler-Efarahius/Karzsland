@@ -104,3 +104,6 @@
 | 93 | **kittest 文本定位走 accesskit `value()` 不走 `label()`**（T69 实踩，2026-12-16）：`Role::Label` 的文本存 `value()`；painter 直画的文字根本不在无障碍树 | painter 文字要可查询必须给 allocate 响应挂 `widget_info`（图卡挂「图卡 {题} {F} {读数}」先例） |
 | 94 | **kittest `run()` 只认 delay=0 即时重绘**（T70 实踩，2026-12-16）：`request_repaint_after(16ms)` 被当「稳态」提前退出、漏采回包；且提交发生在帧中时，帧首 poll 的 repaint 请求覆盖不到提交帧 | 帧中提交后 `show()` 末尾补一次 `request_repaint()`；动画稳态帧断言用 `h.run()` 推到动画结束再拍 |
 | 95 | **字体外科补字：大批量追加仍有 AA 漂移风险**（T68 实踩，2026-12-16，#81 扩展）：47 字一批表尾追加（既有 glyph ID 未动）实测 board 快照 66px 内 3 斑点 AA 漂移；改最小 6 字一批实测零漂移，机制未查 | 每批只补「渲染确实需要」的最小字形集并全量快照零漂移实测；其余字挂账，等 #81 根查后标准 subset-fonts.py 重跑自然收录 |
+| 96 | **woff2(brotli 容器)ab_glyph 不可解码**(T76 实踩):五国总部英文名字体(.woff2)无法直接加载;解法 = fontTools+brotli 离线转 ttf 落 data/diy-assets/fonts-private/(2026-12-17 已转 5 个),加载链按 family 命中 ttf;新遇 woff2 一律先转 ttf,勿试图在程序内解 brotli(禁新增依赖) |
+| 97 | **canvas 合成必须复刻 8-bit 预乘链**(T74 实证):premul=round(c·a/255)→over=round(dp·(255−sa)/255)→unpremul=round(p·255/a),三处 round 缺一不可;浮点直通在低 alpha 处色差可达 40——diy_render 全部图层走 composite.rs 同一链,新图层禁止自写合成 |
+| 98 | **kittest diy 系快照 AA/1px 抖动**(T80/T81 两度观察,#45 家族扩展):diy_skeleton 等含真渲染 1000×1404 纹理的快照在全量并行时偶发 1px 差异,单跑恒绿、stash 后 HEAD 基线同样复现——非代码回归;处置 = 全量复跑确认+单跑钉住,勿盲目重建快照 |
