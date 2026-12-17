@@ -1,5 +1,7 @@
 # 脚本_scripts/ · 工具脚本
 
+`媒体_media/perf_assets.py`、`媒体_media/perf_fonts.py` 用 Python 3 在内存中比较资源编码，不替换原件。运行环境见 [P1](../docs/07-验收/M2-首页与外壳收口_home/P1-资源压缩实验.md)。
+
 Windows 独立 Release 性能探针用 Python 3 依次执行 `取证/perf_build.py`、`取证/perf_run.py`，方法与场景见 [P0](../docs/07-验收/M2-首页与外壳收口_home/P0-性能基线.md)。
 
 本机工具脚本，按类分子文件夹；每个脚本独立可跑：`powershell -NoProfile -ExecutionPolicy Bypass -File <脚本路径>`。
