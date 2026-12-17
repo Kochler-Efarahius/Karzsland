@@ -993,6 +993,59 @@ fn import_without_store_is_503() {
     assert_eq!(body["error"]["code"], "store_unavailable");
 }
 
+/// B6b-1 任务 1：卡组含不可构筑卡（直插脏数据，导入路径本就进不来）→ text 导出与
+/// code 导出同一错误响应（409 rule_rejected，状态码与错误体全等）。
+/// 修复前 text 分支吞掉编码错误，返回 200 + 缺末行卡组码的文本。
+#[test]
+fn export_text_unbuildable_deck_matches_code_error() {
+    use kz_core::deck::{Deck, MODE_OFFICIAL};
+    let (st, _dir) = state_with_store("io-unbuildable");
+    let bad = st
+        .data
+        .cards
+        .iter()
+        .find(|c| !c.buildable())
+        .expect("官方数据含不可构筑卡")
+        .clone();
+    let mut cards = std::collections::BTreeMap::new();
+    cards.insert(bad.id.clone(), 1u8);
+    let deck = Deck {
+        id: "dirty-unbuildable".to_owned(),
+        name: "脏卡组".to_owned(),
+        mode: MODE_OFFICIAL.to_owned(),
+        main_nation: Nation::SovietUnion,
+        ally_nation: Nation::UnitedStates,
+        hq_name: None,
+        cards,
+        cover_card_id: None,
+        highlighted: false,
+        main_cap: None,
+        ally_cap: None,
+        ally_gold_allowed: None,
+        created_at: "2026-12-18T00:00:00Z".to_owned(),
+        updated_at: "2026-12-18T00:00:00Z".to_owned(),
+    };
+    st.store
+        .as_ref()
+        .expect("契约测试已接用户库")
+        .lock()
+        .expect("库锁")
+        .as_mut()
+        .expect("库")
+        .deck_insert(&deck)
+        .expect("直插脏卡组");
+    let r = router(st);
+    let (code_status, code_body) = get(&r, "/api/v1/decks/dirty-unbuildable/export?format=code");
+    let (text_status, text_body) = get(&r, "/api/v1/decks/dirty-unbuildable/export?format=text");
+    assert_eq!(code_status, StatusCode::CONFLICT, "{code_body}");
+    assert_eq!(code_body["error"]["code"], "rule_rejected", "{code_body}");
+    assert_eq!(
+        text_status, code_status,
+        "text 与 code 同状态码：{text_body}"
+    );
+    assert_eq!(text_body, code_body, "text 与 code 同错误体");
+}
+
 #[test]
 fn export_errors_shape() {
     let (st, _dir) = state_with_store("io-err");

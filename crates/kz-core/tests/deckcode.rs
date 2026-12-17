@@ -92,7 +92,8 @@ fn sample_text_parse_and_roundtrip() {
             cards: &parsed.cards,
         },
         &data,
-    );
+    )
+    .expect("实样重生成成功");
     assert_eq!(out, raw, "文本卡表解析再生成逐字节一致");
 }
 
@@ -308,7 +309,8 @@ fn diy_text_lines_roundtrip() {
         },
         &diy,
         &data,
-    );
+    )
+    .expect("DIY 文本生成成功");
     // DIY 分段行形如 `3x (5K) 试作一号战车[DIY:202612161200AAAA]`。
     assert!(
         text.contains("3x (5K) 试作一号战车[DIY:202612161200AAAA]"),
@@ -350,7 +352,8 @@ fn diy_text_lines_roundtrip() {
             cards: &official,
         },
         &data,
-    );
+    )
+    .expect("纯官方文本生成成功");
     let code_line = |s: &str| {
         s.lines()
             .find(|l| l.starts_with("%%"))
@@ -524,4 +527,165 @@ fn random_compliant_deck_probe() {
         );
     }
     println!("\n卡组码：\n{code}\n");
+}
+
+/// B6b-1 任务 2：中立卡段——写侧补 `Neutral:` 段（解析侧 `nation_from_en("Neutral")`
+/// 与旧版 parse_text 都认该段头），导出 → 再导入逐卡一致。官方数据暂无可构筑中立卡
+/// （2026-12-18 实查 playable+中立 = 0 张），用合成数据驱动写读两侧；两张「双面人」
+/// 同名同费异国，迫使分段国家过滤真正起作用（无段头回读会撞重名报未知卡）。
+#[test]
+fn neutral_section_text_roundtrip() {
+    use kz_core::model::{Card, Category, Rarity};
+    let mk = |id: &str, name: &str, nation: Nation, cost: u8, code: &str| Card {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        official_name: name.to_owned(),
+        english: "TEST".to_owned(),
+        nation,
+        cost: Some(cost),
+        action_cost: None,
+        attack: None,
+        defense: None,
+        rarity: Rarity::Iron,
+        card_type: "单位".to_owned(),
+        series: "测试".to_owned(),
+        category: Category::Official,
+        variant: "无".to_owned(),
+        pool: "活跃".to_owned(),
+        playable: true,
+        keywords: vec![],
+        triggers: vec![],
+        effects: vec![],
+        targets: vec![],
+        import_code: Some(code.to_owned()),
+        text_flat: String::new(),
+        from_relations: vec![],
+        to_relations: vec![],
+        image_rel: String::new(),
+    };
+    let data = OfficialData::build(
+        vec![
+            mk("t_sov", "红步兵", Nation::SovietUnion, 1, "Qa"),
+            mk("t_sov2", "双面人", Nation::SovietUnion, 2, "Qy"),
+            mk("t_usa", "蓝坦克", Nation::UnitedStates, 4, "Qb"),
+            mk("t_neu", "双面人", Nation::Neutral, 2, "Qz"),
+        ],
+        vec![],
+        vec![],
+    )
+    .expect("合成数据构建");
+    let cards = vec![
+        ("t_sov".to_owned(), 3),
+        ("t_sov2".to_owned(), 1),
+        ("t_usa".to_owned(), 2),
+        ("t_neu".to_owned(), 1),
+    ];
+    let text = format_text(
+        &DeckText {
+            name: "中立测试卡组",
+            main: Nation::SovietUnion,
+            ally: Nation::UnitedStates,
+            hq_name: None,
+            cards: &cards,
+        },
+        &data,
+    )
+    .expect("含中立卡文本生成成功");
+    assert!(
+        text.contains("Neutral:\n1x (2K) 双面人\n"),
+        "正文补中立段：{text}"
+    );
+    let reparsed = parse_text(&text, &data);
+    assert!(
+        reparsed.errors.is_empty(),
+        "含中立段文本解析无错：{:?}",
+        reparsed.errors
+    );
+    assert_eq!(reparsed.cards, cards, "导出 → 再导入逐卡一致（含中立卡）");
+    let reformatted = format_text(
+        &DeckText {
+            name: "中立测试卡组",
+            main: Nation::SovietUnion,
+            ally: Nation::UnitedStates,
+            hq_name: None,
+            cards: &reparsed.cards,
+        },
+        &data,
+    )
+    .expect("再生成成功");
+    assert_eq!(reformatted, text, "含中立段文本再生成逐字节一致");
+}
+
+/// B6b-1 任务 2（解析侧实证，真实数据）：`Neutral:` 段 + 真实中立卡行可逐卡回读
+/// （卡由导入码定位，名字 / 费用不硬编码；中立 = 「爆破（衍生物）」Cv，0 费）。
+#[test]
+fn parse_text_reads_real_neutral_section() {
+    let data = load_all();
+    let card = |code: &str| {
+        data.cards
+            .iter()
+            .find(|c| c.import_code.as_deref() == Some(code))
+            .unwrap_or_else(|| panic!("数据缺导入码 {code} 的卡"))
+    };
+    let (sov, usa, neu) = (card("7Z"), card("bP"), card("Cv"));
+    assert_eq!(sov.nation, Nation::SovietUnion);
+    assert_eq!(usa.nation, Nation::UnitedStates);
+    assert_eq!(neu.nation, Nation::Neutral);
+    let text = format!(
+        "中立段回读\nMajor power: Soviet\nAlly: USA\n\nSoviet:\n1x ({}K) {}\n\nUSA:\n2x ({}K) {}\n\nNeutral:\n3x ({}K) {}\n",
+        sov.cost.unwrap_or(0),
+        sov.name,
+        usa.cost.unwrap_or(0),
+        usa.name,
+        neu.cost.unwrap_or(0),
+        neu.name
+    );
+    let parsed = parse_text(&text, &data);
+    assert!(
+        parsed.errors.is_empty(),
+        "中立段应可解析：{:?}",
+        parsed.errors
+    );
+    assert_eq!(
+        parsed.cards,
+        vec![
+            (sov.id.clone(), 1),
+            (usa.id.clone(), 2),
+            (neu.id.clone(), 3),
+        ],
+        "主 / 盟 / 中立三段逐卡回读"
+    );
+}
+
+/// B6b-1 任务 1：卡组含不可构筑卡（老兵 / 衍生物）→ `format_text` 整体报错
+/// （修复前 `if let Ok` 吞错，「成功」产出缺末行卡组码的文本且无任何提示）。
+#[test]
+fn format_text_unbuildable_card_errors() {
+    let data = load_all();
+    let bad = data
+        .cards
+        .iter()
+        .find(|c| !c.buildable())
+        .expect("官方数据含不可构筑卡（老兵 / 衍生物）")
+        .clone();
+    let main = data
+        .cards
+        .iter()
+        .find(|c| c.buildable() && c.nation == Nation::SovietUnion)
+        .expect("苏联可构筑卡")
+        .clone();
+    let out = format_text(
+        &DeckText {
+            name: "脏卡组",
+            main: Nation::SovietUnion,
+            ally: Nation::UnitedStates,
+            hq_name: None,
+            cards: &[(main.id.clone(), 1), (bad.id.clone(), 1)],
+        },
+        &data,
+    );
+    assert!(
+        matches!(out, Err(CodeError::Unbuildable { .. })),
+        "不可构筑卡必须整体报 Err：{out:?}"
+    );
 }

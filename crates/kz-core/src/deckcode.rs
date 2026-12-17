@@ -8,8 +8,10 @@
 //!   **大小写不敏感**字典序（实测实样 `8i` 在 `8O` 前，纯 ASCII 序会反）——
 //!   实样即此序，故「解析 → 生成」逐字节一致。
 //! - **文本卡表**：首行卡组名（#95①），`Major power:` / `Ally:` / `HQ:` 三行，空行，
-//!   分段 `<English>:`, 每行 `Nx (CK) 卡名`，空行，末行卡组码。解析**保留文本顺序**，
-//!   真实导出由调用方按清单排序传入（#95①：解码保序、导出交给界面排序）。
+//!   分段 `<English>:`, 每行 `Nx (CK) 卡名`，空行，末行卡组码。有中立卡时补
+//!   `Neutral:` 段（解析侧与旧版 parse_text 均认，B6b-1 任务 2）；卡组码编不出 =
+//!   整体报错（B6b-1 任务 1）。解析**保留文本顺序**，真实导出由调用方按清单排序
+//!   传入（#95①：解码保序、导出交给界面排序）。
 //! - `|DIY|` 段由本层切开后原样返回（T80 / M9 解析），本层不认 DIY 卡码。
 
 use std::fmt;
@@ -656,19 +658,26 @@ pub struct DiyTextLine<'a> {
 }
 
 /// 生成文本卡表（逐字节对齐实样：名称行 + 三行表头 + 空段 + 末行卡组码 + 单个结尾换行）。
-pub fn format_text(deck: &DeckText<'_>, data: &OfficialData) -> String {
+///
+/// # Errors
+/// 末行卡组码编不出时整体报错（[`build_code_with_diy`] 的 [`CodeError`] 原样上抛，
+/// 如卡组含不可构筑卡）——不产出缺末行码的文本（B6b-1 任务 1）。
+pub fn format_text(deck: &DeckText<'_>, data: &OfficialData) -> Result<String, CodeError> {
     let none: &[DiyTextLine<'_>] = &[];
     format_text_with_diy(deck, none, data)
 }
 
-/// 同 [`format_text`]，`diy` 非空时在官方两段后追加 `DIY:` 分段（每行行尾
+/// 同 [`format_text`]，`diy` 非空时在中立 / 官方段之后追加 `DIY:` 分段（每行行尾
 /// `[DIY:码]`），末行卡组码改走 [`build_code_with_diy`]；`diy` 空 = 输出与
 /// [`format_text`] 逐字节一致（M5 实样往返合同）。
+///
+/// # Errors
+/// 末行卡组码编不出时整体报错（[`build_code_with_diy`] 的 [`CodeError`] 原样上抛）。
 pub fn format_text_with_diy(
     deck: &DeckText<'_>,
     diy: &[DiyTextLine<'_>],
     data: &OfficialData,
-) -> String {
+) -> Result<String, CodeError> {
     // 卡组名为空 = 不写名称行（避免输出以空行开头；实样恒有名称）。
     let mut lines = Vec::new();
     if !deck.name.is_empty() {
@@ -680,7 +689,19 @@ pub fn format_text_with_diy(
         lines.push(format!("HQ: {hq}"));
     }
     lines.push(String::new());
-    for nation in [deck.main, deck.ally] {
+    // 中立段（B6b-1 任务 2）：有中立卡才补 `Neutral:` 段，标题与行格式 = 主/盟段同一
+    // 套（解析侧 `nation_from_en("Neutral")`、旧版 parse_text `NATION_EN["Neutral"]`
+    // 都认；正文不写则按文本重导入丢卡）。实样无中立卡，黄金往返不破。
+    let has_neutral = deck
+        .cards
+        .iter()
+        .any(|(id, _)| data.card(id).is_some_and(|c| c.nation == Nation::Neutral));
+    let sections = [
+        Some(deck.main),
+        Some(deck.ally),
+        has_neutral.then_some(Nation::Neutral),
+    ];
+    for nation in sections.into_iter().flatten() {
         lines.push(format!("{}:", nation_en(nation)));
         for (id, n) in deck.cards {
             let Some(card) = data.card(id) else { continue };
@@ -710,13 +731,12 @@ pub fn format_text_with_diy(
         .iter()
         .map(|d| (d.code.to_owned(), d.n.max(1)))
         .collect();
-    if let Ok(code) = build_code_with_diy(deck.main, deck.ally, deck.cards, &diy_codes, data) {
-        lines.push(code);
-    }
+    let code = build_code_with_diy(deck.main, deck.ally, deck.cards, &diy_codes, data)?;
+    lines.push(code);
     let mut out = lines.join("\n");
     out.truncate(out.trim_end().len());
     out.push('\n');
-    out
+    Ok(out)
 }
 
 /// T47 / 产品 110：剪贴板批量导入解析。含 ≥1 个 `%%` 码 = 每个码一套（码段 = `%%` 起

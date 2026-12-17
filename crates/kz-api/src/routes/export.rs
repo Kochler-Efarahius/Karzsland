@@ -140,6 +140,8 @@ pub(crate) async fn decks_export(
             .into_response())
         }
         "text" => {
+            // B6b-1 任务 1：文本卡表编不出末行卡组码 = 与 code 分支同一错误响应
+            // （409 rule_rejected，状态码与错误体全等——契约测试逐字段比对）。
             let text = format_text(
                 &DeckText {
                     name: &deck.name,
@@ -149,7 +151,8 @@ pub(crate) async fn decks_export(
                     cards: &entries,
                 },
                 &st.data,
-            );
+            )
+            .map_err(|e| ApiError::Rule(format!("卡组码生成失败：{e}")))?;
             Ok(Json(ExportDto {
                 format: "text".into(),
                 content: text,
