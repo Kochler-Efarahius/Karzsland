@@ -1168,3 +1168,49 @@ fn analysis_diy_deck_targets_resolve() {
         );
     });
 }
+
+/// 从左栏进组后应能选到前两种之外的牌，按卡组张数带入，并能取消和切组。
+#[test]
+fn analysis_pick_from_full_deck() {
+    let (mut h, _guard) = analysis_store_harness("pick", deck_sample());
+    let (last, name) = with_app_mut(&h, |a| {
+        let d = &mut a.decks[0];
+        d.cards.clear();
+        for card in a.data.cards.iter().filter(|c| c.buildable()).take(5) {
+            d.add_card(&card.id, 2);
+        }
+        let last = d.cards.keys().next_back().unwrap().clone();
+        let name = a.data.card(&last).unwrap().name.clone();
+        (last, name)
+    });
+    h.run();
+    h.get_by_label("卡组 测试卡组 1").click();
+    h.run();
+    assert_eq!(h.query_all_by_label_contains("组内卡牌 ").count(), 5);
+    let label = format!("组内卡牌 {name}");
+    h.get_by_label(&label).click();
+    h.run();
+    with_app(&h, |a| {
+        assert_eq!(a.analysis.targets.len(), 3);
+        assert_eq!(a.analysis.targets[2].code, last);
+        assert_eq!(a.analysis.targets[2].y, 2);
+        assert_eq!(a.analysis.active_target, Some(2));
+        assert!(a.analysis.result.as_ref().is_some_and(|r| r.is_ok()));
+    });
+    h.get_by_label(&label).click();
+    h.run();
+    with_app(&h, |a| assert_eq!(a.analysis.targets.len(), 2));
+    h.get_by_label(&label).click();
+    h.run();
+    h.get_by_label("返回卡组列表").click();
+    h.run();
+    h.get_by_label("卡组 测试卡组 2").click();
+    h.run();
+    assert_eq!(h.query_all_by_label_contains("组内卡牌 ").count(), 1);
+    with_app(&h, |a| assert_eq!(a.analysis.targets[0].y, 21));
+    h.get_by_label("返回卡组列表").click();
+    h.run();
+    h.get_by_label("卡组 测试卡组 1").click();
+    h.run();
+    with_app(&h, |a| assert_eq!(a.analysis.targets[2].code, last));
+}

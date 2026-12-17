@@ -172,12 +172,6 @@ const RECENT_PAGES: [(&str, &str, &str); 5] = [
     ("diy", "编辑", "新建卡"),
 ];
 
-/// 今日一卡文本行「类型」段（决策 #56 以例为准）：单位显子类型（「步兵单位」→
-/// 「步兵」），指令显「指令」原样。
-fn type_label(card_type: &str) -> &str {
-    card_type.strip_suffix("单位").unwrap_or(card_type)
-}
-
 /// 顶栏反相 t 映射（0..1）：滚过一屏即完成黑白渐变。app.rs 画顶栏（先于本页绘制）
 /// 与本页 show_inner 共用——无滞后帧差异（快照单帧也正确）。
 pub fn topbar_t(scroll: f32, view_h: f32) -> f32 {
@@ -516,14 +510,6 @@ mod tests {
         assert_eq!(neighbor(5, 1, 6), 0, "尾 → 头回绕");
         assert_eq!(neighbor(0, -1, 6), 5, "头 → 尾回绕（负 mod）");
         assert_eq!(neighbor(0, -1, 1), 0, "单元素不越界");
-    }
-
-    /// 今日一卡「类型」段（决策 #56 以例为准）：单位显子类型、指令原样。
-    #[test]
-    fn type_label_strips_unit_suffix() {
-        assert_eq!(type_label("步兵单位"), "步兵");
-        assert_eq!(type_label("战斗机单位"), "战斗机");
-        assert_eq!(type_label("指令"), "指令");
     }
 
     /// 顶栏墙色段 t（#61/#62）：前半程恒 0（纯黑稳定），后半程 0..1 集中渐变；

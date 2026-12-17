@@ -371,11 +371,11 @@ fn marquee_drag_delete_and_undo_redo() {
     });
     h.run();
 
-    // 框选：矩形覆盖三个对象中心（默认视图 pan=0 → 画布坐标即屏幕坐标；T56r 起
-    // 画布 = [220,1179]×[72,778]，两端都取画布内安全点）→ 全选。
-    h.hover_at(Pos2::new(230.0, 130.0));
+    // 框选：矩形覆盖三个对象中心（默认视图 pan=0 → 画布坐标即屏幕坐标，
+    // 两端都取画布内安全点）→ 全选。
+    h.hover_at(Pos2::new(275.0, 130.0));
     h.run_steps(1);
-    drag(&mut h, Pos2::new(230.0, 130.0), Pos2::new(1150.0, 650.0), 8);
+    drag(&mut h, Pos2::new(275.0, 130.0), Pos2::new(1150.0, 650.0), 8);
     h.drop_at(Pos2::new(1150.0, 650.0));
     h.run_steps(2);
     let sel = with_app(&h, |a| a.board.selected.clone());
@@ -527,8 +527,8 @@ fn marquee_selects_by_intersection() {
             }));
     });
     h.run();
-    // (250,480) 在包围盒 [240,440]×[200,500] 内、距线段 ≈147px（远超命中容差）。
-    click_at(&mut h, Pos2::new(250.0, 480.0));
+    // (290,480) 在包围盒 [240,440]×[200,500] 内、远离线段（远超命中容差）。
+    click_at(&mut h, Pos2::new(290.0, 480.0));
     let sel = with_app(&h, |a| a.board.selected.clone());
     assert!(
         sel.is_empty(),
@@ -536,7 +536,7 @@ fn marquee_selects_by_intersection() {
     );
 
     // 对照：一维拖动（横向拉一条线框压过直线包围盒）→ 相交选中。
-    drag(&mut h, Pos2::new(250.0, 480.0), Pos2::new(430.0, 480.0), 4);
+    drag(&mut h, Pos2::new(290.0, 480.0), Pos2::new(430.0, 480.0), 4);
     h.drop_at(Pos2::new(430.0, 480.0));
     h.run_steps(2);
     let sel = with_app(&h, |a| a.board.selected.clone());
@@ -1700,10 +1700,15 @@ fn product67_note_modal_full_flow() {
     );
     assert_eq!(note.fill, "#D9E6D3", "内衬色 = 弹窗所选");
     assert_eq!(note.frame_color, "#1E3A8A", "框线色 = 弹窗所选（深蓝）");
-    // 落点 = 画布视口中心 − 半宽高（第一张错位 0）：T56r 画布 x ∈ [220,1179] → cx=699.5。
+    // 落点 = 画布视口中心 − 半宽高（第一张错位 0）：取当前画布中心。
     let cx = note.pos.x + 150.0;
     let cy = note.pos.y + 100.0;
-    assert_near("便签中心 x", cx, 699.5, 0.5);
+    assert_near(
+        "便签中心 x",
+        cx,
+        with_app(&h, |a| a.board.canvas_viewport.center().x),
+        0.5,
+    );
     assert!(cy > 150.0 && cy < 700.0, "便签中心 y 应在画布内，实测 {cy}");
     assert!(note.note_id.starts_with("n_"), "note_id = 链接端点身份");
 
@@ -3704,43 +3709,33 @@ fn t56r_long_buttons_note_and_export() {
     assert!(h.query_by_label("便签内容").is_none(), "Esc 应关闭便签弹窗");
 }
 
-/// 三栏几何：左栏 212 / 右栏 253 全高（顶 = 顶栏下缘 32、底 = 窗底 794）、标签行
-/// 贴顶、页头不存在（无「N 对象」计数文本）、画布矩形收窄、边框像素探针。
+/// 工具栏跟随卡牌库，标签行和画布延伸至页面右侧。
 #[test]
-fn t56r_three_column_geometry() {
+fn board_two_column_geometry() {
     let mut h = board_harness("t56r-geometry");
     h.run();
 
-    let (panel, side, tab, canvas) = with_app(&h, |a| {
+    let (panel, tab, canvas) = with_app(&h, |a| {
         (
             a.board.panel_rect,
-            a.board.side_rect,
             a.board.tab_row_rect,
             a.board.canvas_viewport,
         )
     });
     // 根 ui 带 8px 页边距（全程既有一致行为）：页面区 = [8,1432]×[40,786]
     //（顶栏展开 32 从 40 起被面板消费——顶栏下缘 = 40）。
-    // 左栏 = 工具面板 212 全高（顶 = 顶栏下缘、底 = 页底）。
-    assert_near("左栏宽", panel.width(), 212.0, 0.5);
+    // 左栏 = 工具面板 全高（顶 = 顶栏下缘、底 = 页底）。
+    assert_near("左栏宽", panel.width(), kz_app::style::SIDE_FILTER_W, 0.5);
     assert_near("左栏左缘", panel.left(), 8.0, 0.5);
     assert_near("左栏顶", panel.top(), 40.0, 0.5);
     assert_near("左栏底", panel.bottom(), 786.0, 0.5);
-    // 右栏 = SIDE_FILTER_W 253 全高，顶 = 顶栏下缘、底 = 页底、右贴页缘。
-    assert_near("右栏宽", side.width(), kz_app::style::SIDE_FILTER_W, 0.5);
-    assert_near("右栏顶", side.top(), 40.0, 0.5);
-    assert_near("右栏底", side.bottom(), 786.0, 0.5);
-    assert_near("右栏右缘", side.right(), 1432.0, 0.5);
-    assert_near("右栏顶=左栏顶", side.top(), panel.top(), 0.5);
-    assert_near("右栏底=左栏底", side.bottom(), panel.bottom(), 0.5);
-    // 标签行贴顶（顶栏下缘起），横向 = 左栏右缘 → 右栏左缘。
     assert_near("标签行顶", tab.top(), 40.0, 0.5);
-    assert_near("标签行左", tab.left(), 220.0, 0.5);
-    assert_near("标签行右", tab.right(), 1179.0, 0.5);
+    assert_near("标签行左", tab.left(), panel.right(), 0.5);
+    assert_near("标签行右", tab.right(), 1432.0, 0.5);
     assert_near("标签行高", tab.height(), 32.0, 0.5);
-    // 画布 = 标签行下、左右栏之间（小 gap 8、底留白 16）。
-    assert_near("画布左", canvas.left(), 228.0, 0.5);
-    assert_near("画布右", canvas.right(), 1171.0, 0.5);
+    // 画布 = 标签行下、左右留白（小 gap 8、底留白 16）。
+    assert_near("画布左", canvas.left(), panel.right() + 8.0, 0.5);
+    assert_near("画布右", canvas.right(), 1424.0, 0.5);
     assert_near("画布顶", canvas.top(), 80.0, 0.5);
     assert_near("画布底", canvas.bottom(), 770.0, 0.5);
 
@@ -3758,8 +3753,8 @@ fn t56r_three_column_geometry() {
         pixel_near(px, [255, 255, 255]),
         "右栏左缘不应再有 hair 边框（需求方拍板去掉），实测 {px:?}"
     );
-    // 面板右缘 = 墨线（A.css .board-tools border-right ink；画在栏内末列 219）。
-    let px = img.get_pixel(219, 400).0;
+    // 面板右缘 = 墨线（A.css .board-tools border-right ink；画在栏内末列）。
+    let px = img.get_pixel(panel.right() as u32 - 1, 400).0;
     assert!(pixel_near(px, [0, 0, 0]), "左栏右缘应为墨线，实测 {px:?}");
 }
 

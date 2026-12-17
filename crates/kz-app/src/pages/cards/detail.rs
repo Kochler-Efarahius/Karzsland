@@ -85,7 +85,11 @@ impl CardsPage {
                     egui::pos2(rect.right() - 64.0, rect.bottom() - 32.0),
                     vec2(58.0, 26.0),
                 );
-                if ui.allocate_rect(zoom_btn, Sense::click()).clicked() {
+                let zoom = ui.allocate_rect(zoom_btn, Sense::click());
+                zoom.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, "放大卡牌")
+                });
+                if zoom.clicked() {
                     self.zoom = Some(Overlay::open(self.selected_tile_rect, dctx.time()));
                 }
                 let zpainter = ui.painter_at(zoom_btn);

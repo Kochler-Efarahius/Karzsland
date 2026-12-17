@@ -647,17 +647,11 @@ impl CardsPage {
                     style::label_strong(),
                     style::ON_INK,
                 );
-                // 底部说明行（C23：卡名 K 费 · 兵种）；黑底条增强对比（toast 同款观感）。
-                let cap = format!(
-                    "{}  {} · {}",
-                    card.name,
-                    card.cost
-                        .map_or_else(|| "—".to_owned(), |c| format!("{c}K")),
-                    card.card_type.trim_end_matches("单位")
-                );
-                let cap_galley =
-                    ui.painter()
-                        .layout_no_wrap(cap, style::label_strong(), style::ON_INK);
+                // C23 与今日一卡共用文案，给黑底条留出左右内距。
+                let cap_galley = ui.painter().layout_job(crate::widgets::card_tile::caption(
+                    card,
+                    ui.clip_rect().width() - 36.0,
+                ));
                 let cap_size = cap_galley.size();
                 let cap_rect = egui::Rect::from_center_size(
                     egui::pos2(
@@ -666,6 +660,11 @@ impl CardsPage {
                     ),
                     vec2(cap_size.x + 36.0, cap_size.y + 14.0),
                 );
+                let caption =
+                    ui.interact(cap_rect, ui.scope_id().with("zoom_caption"), Sense::hover());
+                caption.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::accesskit::Role::Label, true, cap_galley.text())
+                });
                 ui.painter_at(cap_rect).rect_filled(
                     cap_rect,
                     6.0,

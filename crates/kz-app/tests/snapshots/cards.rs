@@ -290,3 +290,26 @@ fn cards_sidebar_neutral_icon() {
     h.run_steps(2);
     h.snapshot("cards_sidebar_neutral");
 }
+
+/// 放大图的费用、国家、稀有度、类型和名称与首页今日一卡一致。
+#[test]
+fn cards_zoom_today_caption() {
+    let mut h = harness_1440();
+    h.run();
+    let expected = with_app_mut(&h, |a| {
+        let c = a.data.card("v1_flying_bomb").unwrap();
+        a.cards.jump_to("", &c.id);
+        format!(
+            "{}k  {}{}{}{}",
+            c.cost.unwrap_or(0),
+            kz_core::nation_label(c.nation),
+            kz_core::rarity_label(c.rarity),
+            c.card_type.trim_end_matches("单位"),
+            c.name
+        )
+    });
+    h.run();
+    h.get_by_label("放大卡牌").click();
+    h.run();
+    assert!(h.query_by_label(&expected).is_some(), "{expected}");
+}

@@ -195,7 +195,7 @@ fn draw_hp(canvas: &mut Canvas, digits: Option<&FontArc>, hp: u32) {
             &ch.to_string(),
             x,
             consts::LOC_HP_Y as f32,
-            Baseline::Top,
+            Baseline::DigitTop,
             NUM_RGB,
         );
     }

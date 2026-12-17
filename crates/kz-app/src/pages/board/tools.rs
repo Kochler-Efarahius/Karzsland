@@ -88,8 +88,6 @@ impl Tool {
     ];
 }
 
-/// 面板总宽（pages.css `.board-tools` width 212；左栏同宽）。
-pub(crate) const TOOL_PANEL_W: f32 = 212.0;
 /// 面板内距（`.board-tools` padding 10）。
 const PANEL_PAD: f32 = 10.0;
 /// 面板纵向块间距（`.board-tools` gap 8）。
@@ -98,8 +96,6 @@ const ROW_GAP: f32 = 8.0;
 const GRID_GAP: f32 = 4.0;
 /// 工具钮高（`.tool-btn` height 32）。
 const BTN_H: f32 = 32.0;
-/// 组内钮宽（两列撑满：(212 − 2×10 − 4) / 2 = 94）。
-const BTN_W: f32 = (TOOL_PANEL_W - PANEL_PAD * 2.0 - GRID_GAP) / 2.0;
 /// 组底线离钮的间距（`.tool-group` padding-bottom 7）。
 const GROUP_PAD_B: f32 = 7.0;
 /// 长钮高（`.btn.long` height 34）。
@@ -195,7 +191,8 @@ pub(crate) fn tools_panel(
     );
 
     let x0 = panel.left() + PANEL_PAD;
-    let w = TOOL_PANEL_W - PANEL_PAD * 2.0;
+    let w = panel.width() - PANEL_PAD * 2.0;
+    let btn_w = (w - GRID_GAP) / 2.0;
     let mut y = panel.top() + PANEL_PAD;
 
     // ── 顶部功能区切换键（修订二）：全宽钮 = 当前功能区名 + 下拉箭头（自绘）。
@@ -275,11 +272,11 @@ pub(crate) fn tools_panel(
 
     // ── 撤销 / 前进组（旧版 undo-group；disabled opacity .35 → 置灰）。
     let undo_r = pixel::snap_rect(
-        Rect::from_min_size(Pos2::new(x0, y), Vec2::new(BTN_W, BTN_H)),
+        Rect::from_min_size(Pos2::new(x0, y), Vec2::new(btn_w, BTN_H)),
         ppp,
     );
     let redo_r = pixel::snap_rect(
-        Rect::from_min_size(Pos2::new(x0 + BTN_W + GRID_GAP, y), Vec2::new(BTN_W, BTN_H)),
+        Rect::from_min_size(Pos2::new(x0 + btn_w + GRID_GAP, y), Vec2::new(btn_w, BTN_H)),
         ppp,
     );
     if icon_button(ui, undo_r, "↶ 撤销", "撤销", Icon::Undo, ctx.can_undo) && ctx.can_undo {
@@ -377,10 +374,10 @@ pub(crate) fn tools_panel(
         let r = pixel::snap_rect(
             Rect::from_min_size(
                 Pos2::new(
-                    x0 + (i % 2) as f32 * (BTN_W + GRID_GAP),
+                    x0 + (i % 2) as f32 * (btn_w + GRID_GAP),
                     y + (i / 2) as f32 * (BTN_H + GRID_GAP),
                 ),
-                Vec2::new(BTN_W, BTN_H),
+                Vec2::new(btn_w, BTN_H),
             ),
             ppp,
         );
@@ -390,8 +387,8 @@ pub(crate) fn tools_panel(
     }
     let del_r = pixel::snap_rect(
         Rect::from_min_size(
-            Pos2::new(x0 + BTN_W + GRID_GAP, y + BTN_H + GRID_GAP),
-            Vec2::new(BTN_W, BTN_H),
+            Pos2::new(x0 + btn_w + GRID_GAP, y + BTN_H + GRID_GAP),
+            Vec2::new(btn_w, BTN_H),
         ),
         ppp,
     );
@@ -407,10 +404,10 @@ pub(crate) fn tools_panel(
         let r = pixel::snap_rect(
             Rect::from_min_size(
                 Pos2::new(
-                    x0 + (i % 2) as f32 * (BTN_W + GRID_GAP),
+                    x0 + (i % 2) as f32 * (btn_w + GRID_GAP),
                     y + (i / 2) as f32 * (BTN_H + GRID_GAP),
                 ),
-                Vec2::new(BTN_W, BTN_H),
+                Vec2::new(btn_w, BTN_H),
             ),
             ppp,
         );

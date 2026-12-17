@@ -27,8 +27,6 @@ use crate::widgets::{browse, num_field};
 
 use super::{persist::SavedTarget, AnalysisPage, SavedState};
 
-/// 左栏宽（A.css `.tool.aw` 270px）。
-pub(super) const AW_L_W: f32 = 270.0;
 /// 中栏宽（A.css `.tool.aw` 380px）。
 const AW_M_W: f32 = 380.0;
 /// 卡组行高（A.css `.ar` height:34px）。
@@ -253,15 +251,7 @@ impl AnalysisPage {
                 let Some(rc) = resolve_deck_card(code, data, diy) else {
                     continue;
                 };
-                self.targets.push(PanelTarget {
-                    code: code.clone(),
-                    card_id: rc.card_id,
-                    name: rc.name,
-                    type_name: rc.type_name,
-                    image_rel: rc.image_rel,
-                    y: u32::from(n),
-                    c: 1,
-                });
+                self.targets.push(rc.target(code, u32::from(n), 1));
             }
             self.active_target = (!self.targets.is_empty()).then_some(0);
             self.routes_n = 1;
@@ -294,12 +284,15 @@ impl AnalysisPage {
     fn remove_target(&mut self, i: usize) {
         self.targets.remove(i);
         let n = self.targets.len();
-        if let Some(a) = self.active_target {
-            if a >= n {
-                self.active_target = if n == 0 { None } else { Some(n - 1) };
+        // 路线和检索下标按目标顺序存储，删除中间行时也要移除对应列。
+        for route in &mut self.params.routes {
+            if i < route.len() {
+                route.remove(i);
             }
         }
-        self.params.j = self.params.j.min(n.saturating_sub(1));
+        let shift = |idx: usize| (idx - usize::from(idx > i)).min(n.saturating_sub(1));
+        self.active_target = self.active_target.filter(|_| n > 0).map(shift);
+        self.params.j = shift(self.params.j);
         self.resync_routes();
     }
 
@@ -350,10 +343,13 @@ impl AnalysisPage {
         &mut self,
         ui: &mut egui::Ui,
         decks: &[Deck],
-        store: Option<&mut kz_store::Store>,
+        data: &OfficialData,
+        diy: &[kz_core::DiyCard],
+        mut store: Option<&mut kz_store::Store>,
     ) {
+        let (side_w, _) = browse::side_layout(ui.available_width());
         egui::Panel::left("kz_analysis_decks")
-            .exact_size(AW_L_W)
+            .size_range(side_w..=side_w)
             .resizable(false)
             .show(ui, |ui| {
                 // `.aw-l` padding:20px 20px 24px var(--m)（左 32）。
@@ -365,27 +361,85 @@ impl AnalysisPage {
                         bottom: 24,
                     })
                     .show(ui, |ui| {
-                        // `.aw-list{flex:1}`：列表占满余高，按钮钉底（`.aw-b` margin-top 12）。
+                        let deck = decks.iter().find(|d| self.selected.as_ref() == Some(&d.id));
+                        if let Some(deck) = deck.filter(|_| self.cards_scroll.is_some()) {
+                            if ui
+                                .add_sized(
+                                    [ui.available_width(), BTN_H],
+                                    egui::Button::new("返回卡组列表"),
+                                )
+                                .clicked()
+                            {
+                                self.cards_scroll = None;
+                            }
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(&deck.name).font(style::label_strong()),
+                                )
+                                .truncate(),
+                            );
+                            ui.label(
+                                egui::RichText::new("点击卡牌添加或移除目标")
+                                    .font(style::label_small())
+                                    .color(style::DIM),
+                            );
+                            ui.add_space(6.0);
+                        }
                         // 两钮（清空导入 + 选择其他卡组）+ 8px 钮距。
                         let btn_zone = 12.0 + BTN_H + 8.0 + BTN_H;
                         let mut list_rect = ui.available_rect_before_wrap();
                         list_rect.max.y -= btn_zone;
                         let mut list_ui = ui.new_child(egui::UiBuilder::new().max_rect(list_rect));
-                        let scroll = &mut self.list_scroll;
+                        let mut scroll = self.cards_scroll.unwrap_or(self.list_scroll);
+                        let picking = self.cards_scroll.is_some();
+                        let mut enter = None;
                         browse::scroll_region(
                             &mut list_ui,
-                            egui::Id::unique(("scroll", "analysis_decks")),
-                            scroll,
+                            egui::Id::unique(("scroll", "analysis_decks", picking)),
+                            &mut scroll,
                             false,
                             false,
                             |ui| {
                                 ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-                                let row_w = ui.available_width();
-                                for d in decks {
-                                    deck_row(ui, &mut self.selected, row_w, d);
+                                if let Some(deck) = deck.filter(|_| picking) {
+                                    self.card_list(ui, deck, data, diy);
+                                } else {
+                                    for d in decks {
+                                        let count = format!(
+                                            "{} / {}",
+                                            d.total_count(),
+                                            kz_core::deck::DECK_CAP_TOTAL
+                                        );
+                                        if list_row(
+                                            ui,
+                                            &d.name,
+                                            count,
+                                            self.selected.as_ref() == Some(&d.id),
+                                            "卡组",
+                                        ) {
+                                            enter = Some(d);
+                                        }
+                                    }
                                 }
                             },
                         );
+                        if picking {
+                            self.cards_scroll = Some(scroll);
+                        } else {
+                            self.list_scroll = scroll;
+                        }
+                        if let Some(d) = enter {
+                            // 切组前立即保存，避免快速返回时丢失刚选的目标。
+                            if let (Some(old), Some(store)) = (deck, store.as_deref_mut()) {
+                                if old.id != d.id {
+                                    let sig = self.compute_sig(u32::from(old.total_count()) + 1);
+                                    self.save_due = Some(ui.ctx().time());
+                                    self.flush_save(store, ui.ctx().time(), sig);
+                                }
+                            }
+                            self.enter_with_deck(&d.id);
+                            ui.ctx().request_repaint();
+                        }
                         // new_child 不推进父游标——补一块等高占位把游标推过列表区，
                         // 按钮才钉在底（`.aw-list{flex:1}` 后接 `.aw-b`）。
                         ui.allocate_exact_size(
@@ -425,6 +479,46 @@ impl AnalysisPage {
                         }
                     });
             });
+    }
+
+    fn card_list(
+        &mut self,
+        ui: &mut egui::Ui,
+        deck: &Deck,
+        data: &OfficialData,
+        diy: &[kz_core::DiyCard],
+    ) {
+        if deck.cards.is_empty() {
+            ui.label("卡组为空");
+        }
+        for (code, &count) in &deck.cards {
+            let selected = self.targets.iter().position(|t| t.code == *code);
+            let card = resolve_deck_card(code, data, diy);
+            let Some(card) = card else {
+                ui.add_enabled(
+                    false,
+                    egui::Label::new(format!("{code} ×{count}")).truncate(),
+                );
+                continue;
+            };
+            if list_row(
+                ui,
+                card.name,
+                format!("×{count}"),
+                selected.is_some(),
+                "组内卡牌",
+            ) {
+                if let Some(i) = selected {
+                    self.remove_target(i);
+                } else {
+                    self.active_target = Some(self.targets.len());
+                    self.targets.push(card.target(code, u32::from(count), 1));
+                    self.resync_routes();
+                    self.open[2] = true;
+                }
+                ui.ctx().request_repaint();
+            }
+        }
     }
 
     /// 中栏（A3–A8，T68 填内容）：引导行 + 五节（题行可折叠 + 节内字段）。
@@ -598,7 +692,8 @@ impl AnalysisPage {
             })
             .unwrap_or_default();
         for w in warns {
-            hint_line(ui, w);
+            // 内置字体缺少「抬」，只替换界面文案，保留计算结果的原始警告。
+            hint_line(ui, &w.replace("抬升", "提高"));
         }
     }
 
@@ -859,38 +954,49 @@ impl AnalysisPage {
 /// 卡码 → 展示解析视图（官方 / DIY 统一三字段；M9 DIY 卡组进分析页：
 /// 旧实现只查官方数据，DIY 卡组目标牌全被剔除 =「点击卡组未能正确进入」，
 /// 需求方 2026-12-17 实机反馈）。
-struct ResolvedCard {
-    /// 官方卡 id（缩略图来源）；DIY 卡 None（行内灰占位，DIY 缩略纹理
-    /// 另链路，第一版不接图）。
-    card_id: Option<String>,
-    name: String,
-    type_name: String,
-    image_rel: String,
+struct ResolvedCard<'a> {
+    card_id: Option<&'a str>,
+    name: &'a str,
+    type_name: &'a str,
+    image_rel: &'a str,
 }
 
-fn resolve_deck_card(
+impl ResolvedCard<'_> {
+    fn target(&self, code: &str, y: u32, c: u32) -> PanelTarget {
+        PanelTarget {
+            code: code.to_owned(),
+            card_id: self.card_id.map(str::to_owned),
+            name: self.name.to_owned(),
+            type_name: self.type_name.to_owned(),
+            image_rel: self.image_rel.to_owned(),
+            y,
+            c,
+        }
+    }
+}
+
+fn resolve_deck_card<'a>(
     code: &str,
-    data: &OfficialData,
-    diy: &[kz_core::DiyCard],
-) -> Option<ResolvedCard> {
+    data: &'a OfficialData,
+    diy: &'a [kz_core::DiyCard],
+) -> Option<ResolvedCard<'a>> {
     if let Some(c) = data
         .card(code)
         .or_else(|| data.by_import_code.get(code).and_then(|id| data.card(id)))
     {
         return Some(ResolvedCard {
-            card_id: Some(c.id.clone()),
-            name: c.name.clone(),
-            type_name: c.card_type.clone(),
-            image_rel: c.image_rel.clone(),
+            card_id: Some(&c.id),
+            name: &c.name,
+            type_name: &c.card_type,
+            image_rel: &c.image_rel,
         });
     }
-    // DIY 卡组：卡码 = DIY 16 位码（T80 口径），按码在 DIY 列表补位。
     let d = diy.iter().find(|d| d.code == code)?;
     Some(ResolvedCard {
         card_id: None,
-        name: d.name.clone(),
-        type_name: d.card_type.clone(),
-        image_rel: d.thumb_rel.clone(),
+        name: &d.name,
+        type_name: &d.card_type,
+        image_rel: &d.thumb_rel,
     })
 }
 
@@ -901,15 +1007,7 @@ fn restore_target(
     diy: &[kz_core::DiyCard],
 ) -> Option<PanelTarget> {
     let card = resolve_deck_card(&t.card_id, data, diy)?;
-    Some(PanelTarget {
-        code: t.card_id.clone(),
-        card_id: card.card_id,
-        name: card.name,
-        type_name: card.type_name,
-        image_rel: card.image_rel,
-        y: t.y.clamp(1, 40),
-        c: t.c.clamp(0, 99),
-    })
+    Some(card.target(&t.card_id, t.y.clamp(1, 40), t.c.clamp(0, 99)))
 }
 
 /// 目标牌行交互结果（点击 / 移除）。
@@ -1105,9 +1203,9 @@ impl TargetRow {
 }
 
 /// 左栏卡组行（A.css `.ar`）：高 34、行距 2、名称（左、单行省略）+ n / 40（右、灰）；
-/// 选中 = 黑底白字（计数 `.dimw`）。点选只切选中（重算 = 页级签名 diff 自动触发）。
-fn deck_row(ui: &mut egui::Ui, selected: &mut Option<String>, row_w: f32, d: &Deck) {
-    let sel = selected.as_deref() == Some(d.id.as_str());
+/// 选中 = 黑底白字（计数 `.dimw`）。点卡组进入卡表，点卡牌切换目标。
+fn list_row(ui: &mut egui::Ui, name: &str, count: String, sel: bool, kind: &str) -> bool {
+    let row_w = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(egui::Vec2::new(row_w, ROW_H), egui::Sense::click());
     ui.add_space(ROW_GAP);
     let p = ui.painter();
@@ -1116,7 +1214,6 @@ fn deck_row(ui: &mut egui::Ui, selected: &mut Option<String>, row_w: f32, d: &De
     }
     let cy = rect.center().y;
     let pad = 10.0; // `.ar` padding:0 10px
-    let count = format!("{} / {}", d.total_count(), kz_core::deck::DECK_CAP_TOTAL);
     let count_g = p.layout_no_wrap(
         count,
         style::label(),
@@ -1125,7 +1222,7 @@ fn deck_row(ui: &mut egui::Ui, selected: &mut Option<String>, row_w: f32, d: &De
     let count_w = count_g.size().x;
     let name_w = (row_w - pad * 2.0 - count_w - 8.0).max(40.0); // gap:8px
     let name_color = if sel { style::ON_INK } else { style::INK };
-    let name_g = browse::elided(ui, &d.name, style::label(), name_color, name_w);
+    let name_g = browse::elided(ui, name, style::label(), name_color, name_w);
     p.galley(
         egui::pos2(rect.left() + pad, cy - name_g.size().y * 0.5),
         name_g,
@@ -1142,12 +1239,10 @@ fn deck_row(ui: &mut egui::Ui, selected: &mut Option<String>, row_w: f32, d: &De
         egui::WidgetInfo::labeled(
             egui::accesskit::Role::Button,
             true,
-            format!("卡组 {}", d.name),
+            format!("{kind} {name}"),
         )
     });
-    if resp.clicked() {
-        *selected = Some(d.id.clone());
-    }
+    resp.on_hover_text(name).clicked()
 }
 
 /// 中栏分节题行（A.css `.kz-ag h3`：编号 + 标题同行；可折叠 = 产品 3.8）。

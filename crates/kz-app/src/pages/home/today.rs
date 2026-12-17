@@ -58,27 +58,7 @@ impl HomePage {
         if let Some(id) = deps.today_card {
             if let Some(&i) = deps.data.by_id.get(id) {
                 let c = &deps.data.cards[i];
-                let cap = format!(
-                    "{}k  {}{}{}",
-                    c.cost.unwrap_or(0),
-                    kz_core::nation_label(c.nation),
-                    kz_core::rarity_label(c.rarity),
-                    type_label(&c.card_type),
-                );
-                let mut job = egui::text::LayoutJob::default();
-                job.append(
-                    &cap,
-                    0.0,
-                    egui::TextFormat::simple(FontId::proportional(15.0), style::ON_INK),
-                );
-                job.append(
-                    &c.name,
-                    12.0,
-                    egui::TextFormat::simple(style::medium_font(15.0), style::ON_INK),
-                );
-                job.wrap.max_width = (screen.width() - 32.0).max(1.0);
-                job.wrap.max_rows = 1;
-                job.wrap.break_anywhere = true;
+                let job = crate::widgets::card_tile::caption(c, screen.width() - 32.0);
                 let text = p.layout_job(job);
                 let center = Pos2::new(cx, card_rect.bottom() + TODAY_CAP_GAP + CAP_H / 2.0);
                 p.galley(center - text.size() / 2.0, text, style::ON_INK);

@@ -1,7 +1,4 @@
-//! 测评白板：三栏布局（T56r）——左栏 = 工具面板（tools.rs，照抄旧版原版 212 全高，
-//! 顶部功能区切换键）+ 中区 = 标签行（B1，贴顶）+ 错误行（页头迁移）+ 画布区
-//! （细边框、平移缩放、对象渲染与命中、选择工具、撤销重做）+ 右栏 = 功能区占位
-//! （253 全高，未来功能区待补）。
+//! 测评白板：左侧全高工具面板与卡牌库同宽，右侧为标签行、错误行和画布。
 //! T56 = 标签行（新建/切换/重命名/删除软删/缩放比/1:1/导出 PNG）+ 工具面板；
 //! T58 = 画笔 / 文字 / 直线 / 图形 / 橡皮五工具的画布行为（interact.rs 状态机）+
 //! 图形三键与橡皮半径子面板（tools.rs）+ 文字就地编辑浮层（本文件）+ 拖出中实时
@@ -38,8 +35,7 @@ use crate::widgets::{modal, pixel, text, toast};
 
 /// 选中角标边长（样机 09 黑角标形态，T53 探针同值）。
 pub(crate) const HANDLE: f32 = 7.0;
-/// 画布与左栏 / 右栏 / 标签行内缘的小 gap（T56r 三栏化：原 CANVAS_MARGIN_X 24
-/// 收窄为小 gap，与标签行内缩同值视觉对齐）。
+/// 画布左右两侧留白。
 pub(crate) const CANVAS_GAP: f32 = 8.0;
 /// 标签行 / 错误行与画布的间距。
 const CANVAS_GAP_TOP: f32 = 8.0;
@@ -195,10 +191,8 @@ pub struct BoardPage {
     /// 导出保存路径（app.rs rfd 定好后置位；sw 帧后处理取走渲染——卡图像素在
     /// sw TexTable，UI pass 内拿不到，见 sw/export.rs）。
     pub pending_export_path: Option<PathBuf>,
-    /// 左栏矩形（工具面板全高；show 每帧更新——三栏几何断言与落点换算用）。
+    /// 左栏矩形（工具面板全高；show 每帧更新——两栏几何断言与落点换算用）。
     pub panel_rect: egui::Rect,
-    /// 右栏矩形（功能区占位全高；show 每帧更新）。
-    pub side_rect: egui::Rect,
     /// 标签行矩形（中区顶部贴顶；show 每帧更新）。
     pub tab_row_rect: egui::Rect,
     /// 功能区下拉展开中（T56r 切换键；测试可直驱）。
@@ -260,7 +254,6 @@ impl Default for BoardPage {
             dropped_images: Vec::new(),
             pending_export_path: None,
             panel_rect: egui::Rect::NOTHING,
-            side_rect: egui::Rect::NOTHING,
             tab_row_rect: egui::Rect::NOTHING,
             feature_open: false,
             feature_idx: 0,
@@ -439,29 +432,12 @@ impl BoardPage {
             self.open_note_modal(ctx.time());
         }
 
-        // ── 三栏布局（T56r，App 顶栏下缘起全到底）：左 = 工具面板 212；右 = 功能区
-        //    占位 253；中 = 标签行（贴顶）+ 错误行（仅出错占行）+ 画布。
-        let side_w = style::SIDE_FILTER_W;
-        let panel_rect = Rect::from_min_max(
-            Pos2::new(avail.left(), avail.top()),
-            Pos2::new(avail.left() + tools::TOOL_PANEL_W, avail.bottom()),
-        );
-        let side_rect = Rect::from_min_max(
-            Pos2::new(avail.right() - side_w, avail.top()),
-            Pos2::new(avail.right(), avail.bottom()),
-        );
-        let mid_rect = Rect::from_min_max(
-            Pos2::new(panel_rect.right(), avail.top()),
-            Pos2::new(side_rect.left(), avail.bottom()),
-        );
+        let (side_w, _) = crate::widgets::browse::side_layout(avail.width());
+        let panel_rect = Rect::from_min_size(avail.min, Vec2::new(side_w, avail.height()));
         self.panel_rect = panel_rect;
-        self.side_rect = side_rect;
+        let mid_rect = Rect::from_min_max(panel_rect.right_top(), avail.max);
 
-        // 右栏（未来功能区待补）：空面板占位 = surface 底，无内容、无边框线
-        // （需求方 2026-12-17 实机拍板：占位左边框去掉，空白区与画布同底融为一体）。
-        ui.painter().rect_filled(side_rect, 0.0, style::BG);
-
-        // 标签行（B1）：贴顶（顶栏下缘），横向区间 = 左栏右缘 → 右栏左缘。
+        // 标签行和画布使用工具面板以外的全部宽度。
         let row_rect = Rect::from_min_max(
             mid_rect.left_top(),
             Pos2::new(mid_rect.right(), mid_rect.top() + tabs::TAB_ROW_H),
@@ -504,7 +480,7 @@ impl BoardPage {
             }
         }
 
-        // 画布矩形 = 标签行（+错误行）以下、左右栏之间整块收边。
+        // 画布矩形 = 标签行（+错误行）以下、左右各留相同间距。
         let canvas_rect = Rect::from_min_max(
             Pos2::new(mid_rect.left() + CANVAS_GAP, content_top + CANVAS_GAP_TOP),
             Pos2::new(

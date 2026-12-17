@@ -280,6 +280,7 @@ pub fn draw_string(
     color: [u8; 3],
 ) -> f32 {
     let Some(font) = font else { return x };
+    let by = baseline.baseline_y(font, size, y);
     let scale = em_scale(font, size);
     let scaled = font.as_scaled(scale);
     let mut caret = x;
@@ -290,7 +291,7 @@ pub fn draw_string(
         if let Some(p) = prev {
             adv += scaled.kern(p, id);
         }
-        let by = baseline.baseline_y(font, size, y);
+
         draw_glyph_at(canvas, font, scale, id, caret, by, color);
         caret += adv;
         prev = Some(id);
@@ -363,7 +364,7 @@ fn draw_styled_line(
                 size,
                 c.ch,
                 caret,
-                y + dy + f.as_scaled(em_scale(f, size)).ascent(),
+                Baseline::Top.baseline_y(f, size, y + dy),
                 color,
             );
             caret += adv_of(f, size, c.ch);
@@ -553,7 +554,15 @@ fn draw_part(
         if let Some(p) = prev {
             adv += scaled.kern(p, id);
         }
-        draw_glyph_at(canvas, font, scale, id, caret, y + scaled.ascent(), color);
+        draw_glyph_at(
+            canvas,
+            font,
+            scale,
+            id,
+            caret,
+            Baseline::Top.baseline_y(font, size, y),
+            color,
+        );
         caret += adv;
         prev = Some(id);
     }

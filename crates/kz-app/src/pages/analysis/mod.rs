@@ -1,5 +1,5 @@
 //! 数据分析页（T67 三栏骨架 + T68 参数面板 + T69 十二张图）——样机 10 的复刻：
-//! 左栏卡组列表（270px）｜中栏参数面板（380px）｜右栏图表两列网格。文件分工：
+//! 左栏卡组列表或组内选牌（与卡牌库同宽）｜中栏参数面板（380px）｜右栏图表两列网格。文件分工：
 //! - [`params`]：左栏 + 中栏五节（A1–A8，T68 平移）；
 //! - [`charts`]：自绘 line/bar 图表组件 + 十二张接线（A9–A11，T66 结论 =
 //!   painter 直画零依赖）；
@@ -265,6 +265,8 @@ pub struct AnalysisPage {
     seeded_for: Option<String>,
     /// 左栏列表滚动偏移（[`browse::scroll_region`] 自绘滚动）。
     list_scroll: f32,
+    /// Some 表示已进入卡组，组内卡表与卡组列表各自保留滚动位置。
+    cards_scroll: Option<f32>,
     /// 中栏参数滚动偏移（pub 只读给测试；写入走滚轮）。
     pub params_scroll: f32,
     /// 右栏图表滚动偏移（pub 只读给测试；写入走滚轮）。
@@ -316,6 +318,7 @@ impl Default for AnalysisPage {
             save_due: None,
             seeded_for: None,
             list_scroll: 0.0,
+            cards_scroll: None,
             params_scroll: 0.0,
             charts_scroll: 0.0,
             result: None,
@@ -359,6 +362,7 @@ impl AnalysisPage {
             .is_some_and(|id| decks.iter().any(|d| d.id == id));
         if !valid {
             self.selected = Some(first);
+            self.cards_scroll = None;
         }
         // 参数播种 / 恢复：选中卡组变化（含首帧与「数据分析」带卡组进）→
         // 有存档恢复、无存档默认播种 + 目标牌置第一张（产品 75）。
@@ -380,7 +384,7 @@ impl AnalysisPage {
             self.flush_save(s, ui.ctx().time(), sig);
         }
 
-        self.deck_list_panel(ui, decks, store);
+        self.deck_list_panel(ui, decks, data, diy, store);
         self.params_panel(ui, deck, media);
         self.charts_panel(ui);
         // 本帧新提交了后台任务（提交发生在帧中，帧首的 poll_paint 追不到）：
@@ -396,6 +400,8 @@ impl AnalysisPage {
     /// 目标牌置第一张（= 自动点第一张目标牌），签名 diff 自动出 12 张图。
     pub fn enter_with_deck(&mut self, deck_id: &str) {
         self.selected = Some(deck_id.to_owned());
+        self.cards_scroll = Some(0.0);
+        self.params_scroll = 0.0;
         self.cleared = false;
         self.zoom = None;
     }

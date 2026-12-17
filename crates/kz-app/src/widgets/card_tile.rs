@@ -212,3 +212,48 @@ fn paint_tile(
         }
     }
 }
+
+/// 今日一卡文本行「类型」段（决策 #56 以例为准）：单位显子类型（「步兵单位」→
+/// 「步兵」），指令显「指令」原样。
+fn type_label(card_type: &str) -> &str {
+    card_type.strip_suffix("单位").unwrap_or(card_type)
+}
+
+/// 首页今日一卡与卡牌库放大图共用同一条说明。
+pub(crate) fn caption(c: &kz_core::Card, max_width: f32) -> egui::text::LayoutJob {
+    let cap = format!(
+        "{}k  {}{}{}",
+        c.cost.unwrap_or(0),
+        kz_core::nation_label(c.nation),
+        kz_core::rarity_label(c.rarity),
+        type_label(&c.card_type),
+    );
+    let mut job = egui::text::LayoutJob::default();
+    job.append(
+        &cap,
+        0.0,
+        egui::TextFormat::simple(FontId::proportional(15.0), style::ON_INK),
+    );
+    job.append(
+        &c.name,
+        12.0,
+        egui::TextFormat::simple(style::medium_font(15.0), style::ON_INK),
+    );
+    job.wrap.max_width = max_width.max(1.0);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    job
+}
+
+#[cfg(test)]
+mod caption_tests {
+    use super::type_label;
+
+    /// 今日一卡「类型」段（决策 #56 以例为准）：单位显子类型、指令原样。
+    #[test]
+    fn type_label_strips_unit_suffix() {
+        assert_eq!(type_label("步兵单位"), "步兵");
+        assert_eq!(type_label("战斗机单位"), "战斗机");
+        assert_eq!(type_label("指令"), "指令");
+    }
+}

@@ -571,7 +571,7 @@ pub(crate) fn draw_cost_digits(
             &cost.to_string(),
             COST_SMALL_POS.0 as f32,
             COST_SMALL_POS.1 as f32 + dy,
-            Baseline::Top,
+            Baseline::DigitTop,
             color,
         );
     } else {
@@ -582,7 +582,7 @@ pub(crate) fn draw_cost_digits(
             &(cost / 10).to_string(),
             COST_BIG_TENS_POS.0 as f32,
             COST_BIG_TENS_POS.1 as f32 + dy,
-            Baseline::Top,
+            Baseline::DigitTop,
             color,
         );
         text::draw_string(
@@ -592,7 +592,7 @@ pub(crate) fn draw_cost_digits(
             &(cost % 10).to_string(),
             COST_BIG_UNITS_POS.0 as f32,
             COST_BIG_UNITS_POS.1 as f32 + dy,
-            Baseline::Top,
+            Baseline::DigitTop,
             color,
         );
     }
@@ -619,7 +619,7 @@ pub(crate) fn draw_action_number(
         &act.to_string(),
         x as f32,
         y as f32 + dy,
-        Baseline::Top,
+        Baseline::DigitTop,
         color,
     );
 }
@@ -645,7 +645,7 @@ pub(crate) fn draw_atk_def(
         &atk.to_string(),
         atk_x as f32,
         atk_y as f32 + dy,
-        Baseline::Top,
+        Baseline::DigitTop,
         color,
     );
     let (def_size, def_x, def_y) = if def < 10 {
@@ -660,7 +660,7 @@ pub(crate) fn draw_atk_def(
         &def.to_string(),
         def_x as f32,
         def_y as f32 + dy,
-        Baseline::Top,
+        Baseline::DigitTop,
         color,
     );
 }

@@ -15,9 +15,7 @@
 //!
 //! 字号口径：canvas `font = "62px X"` 的 px 是 **em**；ab_glyph `PxScale` 是字高
 //! （ascent−descent），用 T45 `em_scale` 同一换算（em × height_unscaled / upem）。
-//! 基线口径：canvas `textBaseline` 按当前字形字体的度量换算（Top → baseline =
-//! y+ascent；Middle → y+(ascent+descent)/2）——逐字换字体时基线随之逐字浮动，
-//! 与浏览器逐字 `fillText` 行为同构。
+//! 基线按 em 方框定位，纯数值独立以数字轮廓顶边定位。
 
 use std::path::Path;
 
@@ -248,10 +246,12 @@ pub fn em_scale(font: &FontArc, em_px: f32) -> PxScale {
     PxScale::from(em_px * height / upem)
 }
 
-/// canvas `textBaseline` 的两种取值（本渲染器只用这两种）。
+/// 卡面文字和数字的纵向锚点。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Baseline {
-    /// `top`：y = em 方框顶（正文/词条/数值/署名/指令卡名）。
+    /// 费用、攻防和总部耐久，按数字 0 顶缘对齐，同字号数字共用基线。
+    DigitTop,
+    /// `top`：y = em 方框顶（正文/词条/署名/指令卡名）。
     Top,
     /// `middle`：y = em 方框竖直中点（单位卡名）。
     Middle,
@@ -262,7 +262,15 @@ impl Baseline {
     pub fn baseline_y(self, font: &FontArc, size: f32, y: f32) -> f32 {
         let scaled = font.as_scaled(em_scale(font, size));
         match self {
-            Baseline::Top => y + scaled.ascent(),
+            Baseline::DigitTop => {
+                let zero = scaled.scaled_glyph('0');
+                let top = font
+                    .outline_glyph(zero)
+                    .map_or(scaled.ascent(), |g| -g.px_bounds().min.y);
+                y + top
+            }
+            // 字体行高包含上下留白。与 Middle 共用中心，避免将留白压到下方。
+            Baseline::Top => y + (size + scaled.ascent() + scaled.descent()) / 2.0,
             Baseline::Middle => y + (scaled.ascent() + scaled.descent()) / 2.0,
         }
     }
@@ -360,9 +368,11 @@ mod tests {
         let f = DiyFonts::load(&[ofl_root().as_path()]);
         let font = f.roboto.as_ref().expect("Roboto 在");
         let scaled = font.as_scaled(em_scale(font, 100.0));
-        // top：基线 = y + ascent（正值向下加）
+        // 同一 em 方框，从顶边和中心计算出的基线应重合。
         let top = Baseline::Top.baseline_y(font, 100.0, 1000.0);
-        assert!((top - (1000.0 + scaled.ascent())).abs() < 1e-4);
+        assert!((top - Baseline::Middle.baseline_y(font, 100.0, 1050.0)).abs() < 1e-4);
+        let digit = Baseline::DigitTop.baseline_y(font, 100.0, 1000.0);
+        assert!((1070.0..1075.0).contains(&digit));
         // middle：基线 = y + (ascent+descent)/2，descent 为负 → 在 y 下方半高以内
         let mid = Baseline::Middle.baseline_y(font, 100.0, 1000.0);
         assert!(mid > 1000.0 && mid < 1000.0 + scaled.ascent());
