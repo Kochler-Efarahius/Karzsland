@@ -55,17 +55,19 @@ pub use board::{next_default_title, Board, BoardData, BoardObject, ShapeKind, CO
 /// T25：卡组模型与默认名；T26：设置键表（唯一事实源，kz-app hotkeys 由它生成）。
 pub use deck::{
     card_kind_rank, cost_curve, deck_cover_pick, deck_search_hits, nation_line, next_default_name,
-    ordered_entries, CostCurve, Deck, DECK_CAP_TOTAL, MODE_DIY, MODE_OFFICIAL,
+    ordered_entries, split_entries, CostCurve, Deck, DECK_CAP_TOTAL, MODE_DIY, MODE_OFFICIAL,
 };
 /// T45：卡组图版式规划（纯函数；像素合成在 kz-media）。
 pub use deck_image::{
     deck_image_slots, hq_label, DeckImageSlot, DECK_IMAGE_CELLS, DECK_IMAGE_COLS, DECK_IMAGE_ROWS,
     HQ_LABEL_CHARS,
 };
-/// T41/T42：`%%` 卡组码与文本卡表编解码（决策 #95 口径）。
+/// T41/T42：`%%` 卡组码与文本卡表编解码（决策 #95 口径）；T80：DIY 段生成 / 解析。
 pub use deckcode::{
-    build_code, format_text, nation_code, nation_en, nation_from_code, nation_from_en, parse_code,
-    parse_text, CodeError, DeckText, ParsedCode, ParsedText, TextError, DIY_SEG,
+    build_code, build_code_with_diy, diy_code_counts, format_text, format_text_with_diy,
+    nation_code, nation_en, nation_from_code, nation_from_en, parse_code, parse_diy_segment,
+    parse_text, CodeError, DeckText, DiyTextLine, ParsedCode, ParsedText, TextError, DIY_CODE_SEP,
+    DIY_SEG,
 };
 pub use settings::{default_shortcuts, keys as setting_keys, validate_shortcuts, validate_value};
 /// T59：白板外部图片内容指纹（手写实现，见 [`sha256`]）。

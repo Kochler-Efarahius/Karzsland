@@ -739,7 +739,7 @@ fn decks_cover_overlay() {
             .find(|d| d.id == "d2")
             .cloned()
             .expect("没有 d2");
-        a.deck_cover.open(0.0, &d, &a.data);
+        a.deck_cover.open(0.0, &d, &a.data, &[]);
     });
     h.run_steps(12); // 浮层打开动画（M-06）播完再拍
     h.snapshot("decks_cover_overlay");
@@ -760,7 +760,7 @@ fn decks_cover_pick_then_confirm() {
             .cloned()
             .expect("样例里没有 d3");
         assert_eq!(d.cover_card_id, None, "样例 d3 应无封面");
-        a.deck_cover.open(0.0, &d, &a.data);
+        a.deck_cover.open(0.0, &d, &a.data, &[]);
     });
     h.run_steps(12); // 浮层打开动画播完
     let name = with_app(&h, |a| {

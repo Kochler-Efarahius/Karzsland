@@ -4,7 +4,7 @@
 //! 不二次确认）。副标题（国名 · 种数 · 排序说明）2026-12-15 需求方指示删除。
 
 use egui::{Align2, Color32, FontId, Id, Pos2, Rect, Sense, Stroke, Vec2};
-use kz_core::{deck::ordered_entries, Deck, OfficialData};
+use kz_core::{deck::split_entries, Deck, DiyCard, OfficialData};
 
 use crate::style;
 use crate::widgets::{modal, pixel};
@@ -47,23 +47,33 @@ impl Default for DeckCoverPage {
 
 impl DeckCoverPage {
     /// 打开并快照卡组条目（费用升序 = `ordered_entries` 导出规范序，去重计张数）。
-    pub fn open(&mut self, now: f64, deck: &Deck, data: &OfficialData) {
+    /// T80：官方 / DIY 分流取 [`split_entries`]——DIY 行（含缺卡码）排在官方段之后
+    /// （名称 = 库内卡名 / 缺卡码原样）。
+    pub fn open(&mut self, now: f64, deck: &Deck, data: &OfficialData, diy: &[DiyCard]) {
         self.modal.open(now);
         self.deck_id = deck.id.clone();
         self.selected = deck.cover_card_id.clone();
         self.entries.clear();
-        for (id, n) in ordered_entries(deck, data) {
-            match self.entries.last_mut() {
-                // 同卡相邻（ordered_entries 同卡聚合）→ 累加张数。
+        let (official, diy_entries) = split_entries(deck, data);
+        let push = |entries: &mut Vec<(String, String, u8)>, id: &str, n: u8| {
+            match entries.last_mut() {
+                // 同卡相邻（官方段同卡聚合）→ 累加张数。
                 Some(e) if e.0 == id => e.2 += n,
                 _ => {
                     let name = data
-                        .card(&id)
+                        .card(id)
                         .map(|c| c.name.clone())
-                        .unwrap_or_else(|| id.clone());
-                    self.entries.push((id, name, n));
+                        .or_else(|| diy.iter().find(|d| d.code == id).map(|d| d.name.clone()))
+                        .unwrap_or_else(|| id.to_owned());
+                    entries.push((id.to_owned(), name, n));
                 }
             }
+        };
+        for (id, n) in &official {
+            push(&mut self.entries, id, *n);
+        }
+        for (id, n) in &diy_entries {
+            push(&mut self.entries, id, *n);
         }
     }
 
@@ -83,6 +93,7 @@ impl DeckCoverPage {
         ui: &mut egui::Ui,
         media: &mut kz_media::CardMedia,
         data: &OfficialData,
+        diy: &[DiyCard],
     ) -> Option<(String, String)> {
         let (t, done) = self.modal.progress(ui.ctx())?;
         if done {
@@ -188,7 +199,7 @@ impl DeckCoverPage {
                                             cell.left_top(),
                                             Vec2::new(CELL_W, CELL_IMG_H),
                                         );
-                                        match media.grid_texture(id, image_rel_of(data, id)) {
+                                        match media.grid_texture(id, image_rel_of(data, diy, id)) {
                                             Some(tex) => {
                                                 p.image(
                                                     tex.id(),
@@ -332,7 +343,15 @@ fn truncate_name(name: &str) -> String {
     s
 }
 
-/// 卡图相对路径（浮层整卡纹理键；未知 id 回空 → 灰底）。
-fn image_rel_of<'a>(data: &'a OfficialData, id: &str) -> &'a str {
-    data.card(id).map(|c| c.image_rel.as_str()).unwrap_or("")
+/// 卡图相对路径（浮层整卡纹理键）：官方 = image_rel；DIY = 缩略（App 层已绝对
+/// 路径化）；缺卡 / 未知 id 回空 → 灰底。
+fn image_rel_of<'a>(data: &'a OfficialData, diy: &'a [DiyCard], id: &str) -> &'a str {
+    data.card(id)
+        .map(|c| c.image_rel.as_str())
+        .or_else(|| {
+            diy.iter()
+                .find(|d| d.code == id)
+                .map(|d| d.thumb_rel.as_str())
+        })
+        .unwrap_or("")
 }

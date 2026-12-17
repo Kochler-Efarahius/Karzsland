@@ -1,4 +1,5 @@
-//! 卡牌库右详情面板（C2b 拆分：详情绘制独立成文件）。
+//! 卡牌库右详情面板（C2b 拆分：详情绘制独立成文件）。T80：DIY 卡详情
+//!（产品 88——混合 / DIY 模式点开 DIY 卡可见同名信息面；官方面板零改动）。
 
 use super::rows::opt_str;
 use super::*;
@@ -8,12 +9,20 @@ impl CardsPage {
         &mut self,
         ui: &mut egui::Ui,
         data: &OfficialData,
+        diy: &[DiyCard],
         media: &mut CardMedia,
     ) -> bool {
         let mut close = false;
         let Some(id) = self.selected.clone() else {
             return false;
         };
+        if data.card(&id).is_none() {
+            // DIY 分支（T80）：码在官方索引之外 = DIY 卡（缺官方卡详情照旧返回 false）。
+            if let Some(d) = diy.iter().find(|d| d.code == id) {
+                return self.diy_detail_panel(ui, d, media);
+            }
+            return false;
+        }
         let Some(card) = data.card(&id) else {
             return false;
         };
@@ -309,6 +318,139 @@ impl CardsPage {
         );
         self.right_scroll = right_off;
 
+        close
+    }
+
+    /// DIY 卡详情（T80 / 产品 88）：版式与官方面板同源——图（缩略 416×585 通道）+
+    /// 元信息行 + 名称 + 正文 + 属性两列表（导入码 = 16 位码、卡池 = DIY）+
+    /// 「加入卡组」。稀有度显示官方映射档（铁 / 铜 / 银 / 金，A2 偏差 2 拍板）；
+    /// 无英文名 / 关联卡 / 「复制导入码」钮（16 位码本身在属性表可见）。
+    fn diy_detail_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        card: &DiyCard,
+        media: &mut CardMedia,
+    ) -> bool {
+        let id = card.code.clone();
+        let mut close = false;
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+            if ui
+                .add(egui::Button::new(egui::RichText::new("×").color(style::MUTED)).frame(false)) // × 非 ✕：字体无 U+2715
+                .clicked()
+            {
+                close = true;
+            }
+        });
+        let dctx = ui.ctx().clone();
+        let delapsed = (dctx.time() - self.detail_switched_at) as f32;
+        let dt = (delapsed / style::MOTION_SMALL.open_dur).clamp(0.0, 1.0);
+        if dt < 1.0 {
+            dctx.request_repaint();
+        }
+        ui.set_opacity((style::MOTION_SMALL.open_ease)(dt));
+        let mut right_off = self.right_scroll;
+        scroll_region(
+            ui,
+            Id::unique(("scroll", "detail")),
+            &mut right_off,
+            false,
+            false,
+            |ui| {
+                // 卡图框与官方面板同参数（SIDE_DETAIL_W − 24 宽、IMG_RATIO 高）。
+                let box_w = (style::SIDE_DETAIL_W - 24.0).min(ui.available_width());
+                let box_h = box_w * IMG_RATIO;
+                let rect = ui
+                    .vertical_centered(|ui| {
+                        ui.allocate_exact_size(Vec2::new(box_w, box_h), Sense::hover())
+                            .0
+                    })
+                    .inner;
+                let painter = ui.painter_at(rect);
+                painter.rect_filled(rect, 0.0, style::SURFACE2);
+                if let Some(tex) = media.grid_texture(&id, &card.thumb_rel) {
+                    let tex_size = tex.resolution_vec2();
+                    let scale = (rect.width() / tex_size.x).min(rect.height() / tex_size.y);
+                    let draw = tex_size * scale;
+                    let pos = rect.center() - draw * 0.5;
+                    painter.image(
+                        tex.id(),
+                        egui::Rect::from_min_size(pos, draw),
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        style::BG,
+                    );
+                }
+                ui.add_space(8.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "DIY · {} · {} · {} · {}",
+                            nation_label(card.nation),
+                            card.card_type.trim_end_matches("单位"),
+                            if card.series.is_empty() {
+                                "—"
+                            } else {
+                                &card.series
+                            },
+                            rarity_label(card.rarity)
+                        ))
+                        .color(style::DIM),
+                    );
+                    ui.label(egui::RichText::new(&card.name).font(style::detail_name_font()));
+                    let text_galley =
+                        ui.painter()
+                            .layout(card.text.clone(), style::label(), style::INK2, 232.0);
+                    let (trect, _) = ui.allocate_exact_size(text_galley.size(), Sense::hover());
+                    ui.painter()
+                        .galley(trect.left_top(), text_galley, style::INK2);
+                });
+                // 关键词行（官方面板同款）。
+                if !card.keywords.is_empty() {
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            egui::RichText::new(card.keywords.join(" · "))
+                                .font(style::label_small())
+                                .color(style::MUTED),
+                        );
+                    });
+                }
+                ui.add_space(10.0);
+                let attrs: [(&str, String, &str, String); 3] = [
+                    ("费用", opt_str(card.cost), "攻击", opt_str(card.attack)),
+                    (
+                        "防御",
+                        opt_str(card.defense),
+                        "行动",
+                        opt_str(card.action_cost),
+                    ),
+                    ("导入码", id.clone(), "卡池", "DIY".to_owned()),
+                ];
+                let pair_w = (ui.available_width() - style::ATTR_GAP) / 2.0;
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for (l1, v1, l2, v2) in &attrs {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = style::ATTR_GAP;
+                            attr_pair(ui, pair_w, l1, v1);
+                            attr_pair(ui, pair_w, l2, v2);
+                        });
+                    }
+                });
+                ui.add_space(12.0);
+                let join = egui::Button::new(
+                    egui::RichText::new("加入卡组")
+                        .color(style::ON_INK)
+                        .font(style::label()),
+                )
+                .fill(style::INK);
+                if ui
+                    .add_sized(Vec2::new(ui.available_width(), 28.0), join)
+                    .clicked()
+                {
+                    self.requested_join = true; // App 层开加入浮层（DIY 分支见 add_card_to_deck）
+                }
+            },
+        );
+        self.right_scroll = right_off;
         close
     }
 }

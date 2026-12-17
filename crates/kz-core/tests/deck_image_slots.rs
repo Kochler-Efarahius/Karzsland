@@ -162,3 +162,71 @@ fn unknown_card_codes_sort_last_without_panic() {
     assert!(matches!(&slots[0], DeckImageSlot::Card(id) if id == "7Z"));
     assert!(matches!(&slots[1], DeckImageSlot::Card(id) if id == "diy_xxxx"));
 }
+
+/// T80 / 产品 100：含 DIY 卡的卡组（mode = diy）——总部第 1 格、卡牌第 2 格起、
+/// 不足 10 张的行后面全部空位线框；官方 + DIY 混排卡表费用升序时 DIY 码（无官方
+/// 费用）排末尾。
+#[test]
+fn diy_mixed_deck_hq_first_cards_then_blanks() {
+    let data = load_all();
+    let a = data.by_import_code["7Z"].clone();
+    let b = data.by_import_code["bP"].clone();
+    let deck = deck_of(
+        MODE_DIY,
+        None,
+        &[
+            (&a, 3),
+            ("202612161200AAAA", 2),
+            (&b, 1),
+            ("ZZZZZZZZZZZZZZZZ", 1),
+        ],
+    );
+    let slots = deck_image_slots(&deck, &data);
+    assert_eq!(slots.len(), DECK_IMAGE_CELLS);
+    assert!(
+        matches!(
+            slots[0],
+            DeckImageSlot::Hq {
+                nation: Nation::SovietUnion,
+                ..
+            }
+        ),
+        "总部第 1 格（主国默认总部标签）"
+    );
+    // 卡牌第 2 格起，共 7 张；官方 4 张费用升序在前、DIY/缺卡码在后。
+    let ids: Vec<&str> = slots[1..8]
+        .iter()
+        .map(|s| match s {
+            DeckImageSlot::Card(id) => id.as_str(),
+            _ => panic!("2..8 格必须是卡"),
+        })
+        .collect();
+    assert_eq!(ids.len(), 7);
+    assert_eq!(
+        &ids[..4],
+        &[a.as_str(), a.as_str(), a.as_str(), b.as_str()],
+        "官方部分在前（费用升序 + 同费按卡名，张数展开）"
+    );
+    assert!(
+        ids[4..]
+            .iter()
+            .all(|id| id.starts_with("2026") || *id == "ZZZZZZZZZZZZZZZZ"),
+        "DIY / 缺卡码排末尾"
+    );
+    assert_eq!(ids.last(), Some(&"ZZZZZZZZZZZZZZZZ"), "缺卡码排最末");
+    assert!(
+        slots[8..].iter().all(|s| matches!(
+            s,
+            DeckImageSlot::Blank {
+                nation: Nation::SovietUnion
+            }
+        )),
+        "不足 10 张的行后面全部空位线框（产品 100）"
+    );
+    assert!(
+        !slots[1..]
+            .iter()
+            .any(|s| matches!(s, DeckImageSlot::Hq { .. })),
+        "总部只占第 1 格"
+    );
+}

@@ -979,7 +979,7 @@ fn editor_sort_cycles_and_keeps_deck() {
     goto_deck_edit(&mut h, "t39s");
     h.run();
 
-    let rows = |h: &Harness<'static, HeldApp>| with_app(h, |a| a.deck_edit.debug_rows(&data));
+    let rows = |h: &Harness<'static, HeldApp>| with_app(h, |a| a.deck_edit.debug_rows(&data, &[]));
     let costs = |rows: &[(String, u8)]| -> Vec<u8> {
         rows.iter()
             .map(|(c, _)| data.card(c).and_then(|x| x.cost).unwrap_or(0))
@@ -1201,7 +1201,7 @@ fn editor_builds_yuzhou_sample() {
         .iter()
         .map(|(name, n)| (card_id_by_name(&data, name), *n))
         .collect();
-    let got = with_app(&h, |a| a.deck_edit.debug_rows(&data));
+    let got = with_app(&h, |a| a.deck_edit.debug_rows(&data, &[]));
     assert_eq!(got.len(), expect.len(), "清单行数与实样不一致：{got:?}");
     assert_eq!(
         got.iter().map(|(_, n)| u16::from(*n)).sum::<u16>(),

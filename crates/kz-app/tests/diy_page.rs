@@ -957,3 +957,65 @@ fn diy_zip_export_import_roundtrip_and_conflict() {
     h.get_by_label("导入 DIY 压缩包");
     h.get_by_label("导出 DIY 压缩包");
 }
+
+/// T80 / 产品 88 前半：DIY 页保存 → 库变更标记 → App.diy 索引缓存重建（卡牌库
+/// DIY 模式命中保存的卡；混合模式 = 官方 + DIY；删除后再保存链同钩子）。直驱
+/// 页面保存按钮（与 T78 revert 测试同链路），不模拟键盘。
+#[test]
+fn t80_diy_save_refreshes_cards_library_index() {
+    let (mut h, _guard) = diy_store_harness("t80index");
+    wait_render(&mut h);
+    // 保存一张（默认名「新制卡」）→ do_save 成功置 library_changed。
+    h.get_by_label("保存到 DIY 库").click();
+    wait_saved(&mut h);
+    let code = with_app(&h, |a| a.diy_editor.st.card.code.clone());
+    assert_eq!(code.len(), 16, "16 位导入码");
+    h.run();
+    with_app(&h, |a| {
+        assert_eq!(a.diy.len(), 1, "App.diy 索引缓存已重建");
+        assert_eq!(a.diy[0].code, code);
+        // 保存链已落 416×585 成品缩略 → thumb_rel 绝对路径化（读链 = CardSource
+        // 目录回落 join 对绝对路径整体替换，验收文档偏差记录）。
+        assert!(
+            std::path::Path::new(&a.diy[0].thumb_rel).is_absolute(),
+            "thumb_rel 绝对路径：{}",
+            a.diy[0].thumb_rel
+        );
+        assert!(
+            std::path::Path::new(&a.diy[0].thumb_rel).is_file(),
+            "缩略文件在：{}",
+            a.diy[0].thumb_rel
+        );
+    });
+    // 卡牌库三态命中（产品 88）：DIY 模式 = 1、混合 = 官方 1745 + 1（hit_count 走
+    // 缓存需要 &mut——with_app_mut 直驱）。
+    with_app_mut(&h, |a| {
+        a.cards.set_mode(kz_app::pages::cards::CardMode::Diy);
+        assert_eq!(a.cards.hit_count(&a.data, &a.diy), 1, "DIY 模式命中 1 张");
+        a.cards.set_mode(kz_app::pages::cards::CardMode::Mixed);
+        assert_eq!(
+            a.cards.hit_count(&a.data, &a.diy),
+            1746,
+            "混合 = 官方 1745 + DIY 1"
+        );
+        a.cards.set_mode(kz_app::pages::cards::CardMode::Official);
+        assert_eq!(a.cards.hit_count(&a.data, &a.diy), 1745, "官方不含 DIY");
+    });
+    // 删除 → 标记 → 索引清空（行尾「删」→ confirm，T78 lib 测试同口径）。
+    scroll_right_col(&mut h, 900.0);
+    h.get_by_label("删 新制卡").click();
+    h.run();
+    h.get_by_label("确认").click();
+    wait_settled(&mut h);
+    let mut gone = false;
+    for _ in 0..100 {
+        h.run();
+        if with_app(&h, |a| {
+            a.diy.is_empty() && a.diy_editor.st.cards_cache.is_empty()
+        }) {
+            gone = true;
+            break;
+        }
+    }
+    assert!(gone, "删除后 App.diy 索引应清空（刷新钩子同链）");
+}

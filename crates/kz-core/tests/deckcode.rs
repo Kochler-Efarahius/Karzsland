@@ -4,7 +4,8 @@
 use std::{fs::File, path::PathBuf};
 
 use kz_core::deckcode::{
-    build_code, format_text, parse_code, parse_text, CodeError, DeckText, TextError,
+    build_code, build_code_with_diy, format_text, parse_code, parse_text, CodeError, DeckText,
+    TextError,
 };
 use kz_core::{
     load_hq_placeholders_from_reader, load_official_from_reader, load_relations_from_reader,
@@ -150,6 +151,223 @@ fn diy_segment_split_off() {
     let parsed = parse_code(&format!("{SAMPLE_CODE}|DIY|ABCD"), &data);
     assert_eq!(parsed.diy_segment.as_deref(), Some("ABCD"));
     assert_eq!(parsed.cards.len(), 29, "DIY 段不进官方卡表");
+    assert_eq!(
+        parsed.diy_cards,
+        vec![("ABCD".to_owned(), 1)],
+        "段内容进 diy_cards（库外码不报错——缺卡条目由调用方判）"
+    );
+}
+
+/// T80：`split_entries` 官方 / DIY 分流——官方走导出规范序，DIY（含缺卡码）按码序。
+#[test]
+fn split_entries_splits_official_from_diy() {
+    use kz_core::deck::{split_entries, Deck, MODE_DIY};
+    let data = load_all();
+    let code_a = data.by_import_code["7Z"].clone();
+    let code_b = data.by_import_code["bP"].clone();
+    let mut cards = std::collections::BTreeMap::new();
+    cards.insert(code_b.clone(), 2u8);
+    cards.insert("202612161200BBBB".to_owned(), 1);
+    cards.insert(code_a.clone(), 1);
+    cards.insert("202612161200AAAA".to_owned(), 3);
+    let deck = Deck {
+        id: "d".into(),
+        name: "分流测试".into(),
+        mode: MODE_DIY.into(),
+        main_nation: Nation::SovietUnion,
+        ally_nation: Nation::UnitedStates,
+        hq_name: None,
+        cards,
+        cover_card_id: None,
+        highlighted: false,
+        main_cap: None,
+        ally_cap: None,
+        ally_gold_allowed: None,
+        created_at: "2026-12-16T00:00:00Z".into(),
+        updated_at: "2026-12-16T00:00:00Z".into(),
+    };
+    let (official, diy) = split_entries(&deck, &data);
+    assert_eq!(
+        official,
+        vec![(code_a, 1), (code_b, 2)],
+        "官方部分 = 导出规范序"
+    );
+    assert_eq!(
+        diy,
+        vec![
+            ("202612161200AAAA".to_owned(), 3),
+            ("202612161200BBBB".to_owned(), 1),
+        ],
+        "DIY 部分 = 码字典序（含缺卡码）"
+    );
+}
+
+/// T80：官方 + DIY 混合码「生成 → 解析 → 再生成」逐字节一致；缺 DIY 码容错
+///（库中无此码不进 errors，仍原样保码——导出码不丢，产品 88 / 任务书 §4）。
+#[test]
+fn diy_mixed_code_roundtrip_byte_identical() {
+    let data = load_all();
+    let parsed = parse_code(SAMPLE_CODE, &data);
+    let official = parsed.cards.clone();
+    let diy = vec![
+        ("202612161200AAAA".to_owned(), 3),
+        ("202612161200BBBB".to_owned(), 1),
+        ("ZZZZZZZZZZZZZZZZ".to_owned(), 2), // 库外码（缺卡）原样保留
+    ];
+    let built = build_code_with_diy(
+        parsed.main_nation.unwrap(),
+        parsed.ally_nation.unwrap(),
+        &official,
+        &diy,
+        &data,
+    )
+    .expect("生成成功");
+    let expect_suffix = "|DIY|202612161200AAAA,202612161200AAAA,202612161200AAAA,\
+         202612161200BBBB,ZZZZZZZZZZZZZZZZ,ZZZZZZZZZZZZZZZZ";
+    assert!(
+        built.ends_with(expect_suffix),
+        "码尾 = |DIY| 段（每码 n 份逗号分隔）：{built}"
+    );
+    let reparsed = parse_code(&built, &data);
+    assert!(
+        reparsed.errors.is_empty(),
+        "DIY 段不进官方解析错误：{:?}",
+        reparsed.errors
+    );
+    assert_eq!(reparsed.cards, official, "官方部分不变");
+    assert_eq!(reparsed.diy_cards, diy, "DIY 段张数按出现次数还原");
+    let rebuilt = build_code_with_diy(
+        reparsed.main_nation.unwrap(),
+        reparsed.ally_nation.unwrap(),
+        &reparsed.cards,
+        &reparsed.diy_cards,
+        &data,
+    )
+    .expect("再生成成功");
+    assert_eq!(rebuilt, built, "官方 + DIY 混合码往返逐字节一致");
+}
+
+/// T80 / §5-6：无 DIY 卡整段省略——`build_code_with_diy` 与 `build_code` 输出逐字节一致。
+#[test]
+fn no_diy_omits_segment_byte_identical() {
+    let data = load_all();
+    let parsed = parse_code(SAMPLE_CODE, &data);
+    let official = parsed.cards.clone();
+    let plain = build_code(
+        parsed.main_nation.unwrap(),
+        parsed.ally_nation.unwrap(),
+        &official,
+        &data,
+    )
+    .expect("纯官方码");
+    let zero_n = build_code_with_diy(
+        parsed.main_nation.unwrap(),
+        parsed.ally_nation.unwrap(),
+        &official,
+        &[("202612161200AAAA".to_owned(), 0)],
+        &data,
+    )
+    .expect("零张条目跳过");
+    assert_eq!(plain, SAMPLE_CODE);
+    assert_eq!(zero_n, plain, "空段 / 零张 = 整段省略，与纯官方码一致");
+    assert_eq!(
+        parse_code(&plain, &data).diy_cards,
+        Vec::<(String, u8)>::new()
+    );
+}
+
+/// T80：文本卡表 `[DIY:码]` 行与 `DIY:` 分段往返；官方部分与实样逐字节不变。
+#[test]
+fn diy_text_lines_roundtrip() {
+    use kz_core::deckcode::{build_code_with_diy, format_text_with_diy, DiyTextLine};
+    let data = load_all();
+    let parsed = parse_code(SAMPLE_CODE, &data);
+    let official = parsed.cards.clone();
+    let (main, ally) = (parsed.main_nation.unwrap(), parsed.ally_nation.unwrap());
+    let diy = vec![
+        DiyTextLine {
+            code: "202612161200AAAA",
+            name: "试作一号战车",
+            cost: Some(5),
+            n: 3,
+        },
+        DiyTextLine {
+            code: "202612161200BBBB",
+            name: "试作指令",
+            cost: None,
+            n: 1,
+        },
+    ];
+    let text = format_text_with_diy(
+        &DeckText {
+            name: "测试 DIY 卡组",
+            main,
+            ally,
+            hq_name: Some("布良斯克"),
+            cards: &official,
+        },
+        &diy,
+        &data,
+    );
+    // DIY 分段行形如 `3x (5K) 试作一号战车[DIY:202612161200AAAA]`。
+    assert!(
+        text.contains("3x (5K) 试作一号战车[DIY:202612161200AAAA]"),
+        "DIY 行带 [DIY:码] 后缀：{text}"
+    );
+    assert!(
+        text.contains("1x (0K) 试作指令[DIY:202612161200BBBB]"),
+        "缺费用按 0"
+    );
+    assert!(text.contains("DIY:"), "DIY 分段头");
+    let reparsed = parse_text(&text, &data);
+    assert!(
+        reparsed.errors.is_empty(),
+        "DIY 文本解析无错：{:?}",
+        reparsed.errors
+    );
+    // 文本解析保「文本顺序」（分段序 = 主国段 → 盟国段），与码序不同——按集合比。
+    let key = |cards: &[(String, u8)]| {
+        let mut v: Vec<(String, u8)> = cards.to_vec();
+        v.sort();
+        v
+    };
+    assert_eq!(key(&reparsed.cards), key(&official), "官方部分不变");
+    assert_eq!(
+        reparsed.diy_cards,
+        vec![
+            ("202612161200AAAA".to_owned(), 3),
+            ("202612161200BBBB".to_owned(), 1),
+        ],
+        "[DIY:码] 行保序回读"
+    );
+    // 官方部分逐字节与纯官方文本一致（DIY 分段之外）。
+    let plain = format_text(
+        &DeckText {
+            name: "测试 DIY 卡组",
+            main,
+            ally,
+            hq_name: Some("布良斯克"),
+            cards: &official,
+        },
+        &data,
+    );
+    let code_line = |s: &str| {
+        s.lines()
+            .find(|l| l.starts_with("%%"))
+            .expect("末行卡组码")
+            .to_owned()
+    };
+    assert!(
+        text.starts_with(&plain.split("%%").next().unwrap_or("").to_owned()),
+        "官方段逐字节同源"
+    );
+    let mixed =
+        build_code_with_diy(main, ally, &official, &reparsed.diy_cards, &data).expect("混合码");
+    assert_eq!(
+        code_line(&text),
+        mixed,
+        "文本末行码 = 官方段 + |DIY| 段（build_code_with_diy 同源）"
+    );
 }
 
 #[test]

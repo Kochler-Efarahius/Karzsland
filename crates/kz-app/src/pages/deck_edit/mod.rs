@@ -370,10 +370,11 @@ impl DeckEditPage {
         self.curve.open
     }
 
-    /// 取证钩子（T39 测试）：清单行顺序（卡码 + 张数，按当前排序）。
-    pub fn debug_rows(&self, data: &OfficialData) -> Vec<(String, u8)> {
+    /// 取证钩子（T39 测试）：清单行顺序（卡码 + 张数，按当前排序）。T80：测试环境
+    /// DIY 库为空（快照 harness 无库）——缺 DIY 码行按缺卡排末尾。
+    pub fn debug_rows(&self, data: &OfficialData, diy: &[DiyCard]) -> Vec<(String, u8)> {
         self.draft.as_ref().map_or_else(Vec::new, |d| {
-            sorted_rows(d, data, self.sort)
+            sorted_rows(d, data, diy, self.sort)
                 .into_iter()
                 .map(|(code, n, _)| (code.to_owned(), n))
                 .collect()
@@ -525,6 +526,7 @@ impl DeckEditPage {
                         ui,
                         draft,
                         data,
+                        diy,
                         media,
                         &mut list_scroll,
                         &self.row_appear,
@@ -598,7 +600,9 @@ impl DeckEditPage {
 
 /// 编辑器候选浏览区配置：全量筛选组 + 官方国家锁 + 7 列上限 + 加卡角标。
 /// 官方卡组（需求方 2026-12-13 选 B）：候选只出主/盟且可构筑（中立也不进候选），
-/// 国家组只留主/盟两个按键；DIY 卡组（#82）：候选完全放开国家，国家组回到卡牌库全量。
+/// 国家组只留主/盟两个按键，模式锁官方（DIY 卡不进官方卡组，产品 88）；
+/// DIY 卡组（#82 / T80）：候选完全放开国家 = 官方（任意国）+ DIY 库（混合态，
+/// 产品 88「DIY 卡进入卡组」），国家组回到卡牌库全量。
 fn browser_for(data: &OfficialData, deck: &Deck) -> CardsPage {
     let mut browser = CardsPage::new(data);
     browser.hide_detail = true;
@@ -618,6 +622,10 @@ fn browser_for(data: &OfficialData, deck: &Deck) -> CardsPage {
             wide: false,
             locked: false,
         }]);
+    } else {
+        // T80 / 决策 #81：编辑器候选 = 卡牌库同款数据源——DIY 卡组走混合态
+        //（官方 + DIY；筛选域 / 排序与卡牌库同口径）。
+        browser.set_mode(crate::pages::cards::CardMode::Mixed);
     }
     browser
 }

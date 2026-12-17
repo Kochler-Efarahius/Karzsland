@@ -486,7 +486,7 @@ impl CardsPage {
                 .size_range(side_w..=side_w)
                 .resizable(false)
                 .show(ui, |ui| {
-                    close = self.detail_panel(ui, data, media);
+                    close = self.detail_panel(ui, data, diy, media);
                 });
             if close {
                 self.selected = None;

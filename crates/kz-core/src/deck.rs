@@ -283,6 +283,32 @@ fn entry_key<'d, 'i: 'd>(
     }
 }
 
+/// 卡表按「官方 / DIY」分流（T80 / §5-5 官方不混算）：官方 = 官方索引命中的码
+/// （导出规范序 [`ordered_entries`]）；DIY = 其余全部码（含缺卡——导出码保留原码），
+/// 按码字典序（确定性输出，卡组码 `|DIY|` 段与文本卡表 `DIY:` 段共用）。
+#[allow(clippy::type_complexity)]
+pub fn split_entries(
+    deck: &Deck,
+    data: &crate::index::OfficialData,
+) -> (Vec<(String, u8)>, Vec<(String, u8)>) {
+    let mut official = Vec::new();
+    let mut diy: Vec<(String, u8)> = Vec::new();
+    for (id, &n) in &deck.cards {
+        if n == 0 {
+            continue;
+        }
+        if data.card(id).is_some() {
+            official.push((id.clone(), n));
+        } else {
+            diy.push((id.clone(), n));
+        }
+    }
+    let mut ordered = official;
+    ordered.sort_by(|a, b| entry_key(data, &a.0).cmp(&entry_key(data, &b.0)));
+    diy.sort_by(|a, b| a.0.cmp(&b.0));
+    (ordered, diy)
+}
+
 /// 国家行文本。默认双名「苏联 + 美国」（样机 05 交互源 F.deckCards 口径）；`only_ally = true` 只显盟国名
 /// （决策 #41 条件化，需求方 2026-12-12 拍板：筛选面板点了主国后才只显盟国，
 /// 接线在 T49 筛选面板；主国图标恒保留 = #45）。盟国缺省等于主国时只显一国（防脏数据）。

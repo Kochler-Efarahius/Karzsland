@@ -85,6 +85,10 @@ pub struct DiyPage {
     /// 卡已持久化（保存过 / 载入过）——「重新发号」只对未入库的卡放行（换码会
     /// 孤立版本历史，偏差留审）。
     pub persisted: bool,
+    /// DIY 库内容有变更（T80 保存 / 删除 / zip 导入后置位）：app.rs 取走后重建
+    /// 卡牌库 DIY 索引缓存（App.diy）。置位点 = [`DiyPage::refresh_library`] /
+    /// do_save 成功 / do_delete_card 成功。
+    pub library_changed: bool,
     renderer: render_job::Renderer,
     texture: Option<egui::TextureHandle>,
     /// 最近一帧完成渲染的 RGBA（缩略重采样 / 保存用；1000×1404 ≈ 5.6MB 常驻）。
@@ -149,6 +153,7 @@ impl DiyPage {
             requested_zip_export: false,
             requested_zip_import: false,
             persisted: false,
+            library_changed: false,
             renderer: render_job::Renderer::spawn(
                 ctx_clone,
                 assets.card_make_dir,
@@ -234,6 +239,12 @@ impl DiyPage {
     pub fn refresh_library(&mut self, store: &kz_store::Store) {
         self.refresh_cards(store);
         self.refresh_presets(store);
+        self.library_changed = true;
+    }
+
+    /// T80 刷新钩子：取走「DIY 库内容有变更」标记（保存 / 删除 / zip 导入置位）。
+    pub fn take_library_changed(&mut self) -> bool {
+        std::mem::take(&mut self.library_changed)
     }
 
     /// 预览浮层可见（含关闭动画期）。
@@ -677,6 +688,7 @@ impl DiyPage {
                 self.notice = Some((Kind::Success, format!("已保存到 DIY 库：{code}")));
                 self.refresh_cards(store);
                 self.refresh_versions(store);
+                self.library_changed = true; // T80：卡牌库 DIY 索引刷新钩子（app.rs 消费）
             }
             Err(e) => {
                 self.st.save = SaveState::Dirty;
@@ -825,6 +837,7 @@ impl DiyPage {
             Ok(()) => {
                 let was_current = self.st.card.code == code;
                 self.refresh_cards(s);
+                self.library_changed = true; // T80：卡牌库 DIY 索引刷新钩子（app.rs 消费）
                 self.notice = Some((Kind::Success, "已删除".to_owned()));
                 if was_current {
                     // 旧版口径：删当前卡 = 清空回新卡 + refreshCode（发新码）。

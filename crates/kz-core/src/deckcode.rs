@@ -19,6 +19,9 @@ use crate::model::Nation;
 
 /// DIY 段分隔符（旧库 `decks.py::DIY_SEG`）。
 pub const DIY_SEG: &str = "|DIY|";
+/// DIY 段内码分隔符（T80 拍板：逗号；每码一份，重复 N 次 = N 张——与官方段
+/// 重复两位码同语义）。
+pub const DIY_CODE_SEP: char = ',';
 
 // ===== 国家码（码 1–9/a；中立无码，不写入卡组码）=====
 
@@ -193,6 +196,31 @@ pub struct ParsedCode {
     pub errors: Vec<CodeError>,
     /// `|DIY|` 之后的内容（原样，T80 解析）。
     pub diy_segment: Option<String>,
+    /// `|DIY|` 段的 (码, 张数)（首见序累加；T80；库外码 = 缺卡条目，不进官方卡表）。
+    pub diy_cards: Vec<(String, u8)>,
+}
+
+/// 解析 `|DIY|` 段内容（T80）：逗号切分、去首尾空白、丢空项、保序。
+/// 重复码不在这里合并——张数语义交给 [`diy_code_counts`]（解析侧）或原样保留。
+pub fn parse_diy_segment(seg: &str) -> Vec<String> {
+    seg.split(DIY_CODE_SEP)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// DIY 码列表 → (码, 张数)（首见序累加；与官方段「同卡多区首见序累加」同口径）。
+pub fn diy_code_counts(codes: &[String]) -> Vec<(String, u8)> {
+    let mut out: Vec<(String, u8)> = Vec::new();
+    for code in codes {
+        if let Some(e) = out.iter_mut().find(|(k, _)| k == code) {
+            e.1 = e.1.saturating_add(1);
+        } else {
+            out.push((code.clone(), 1));
+        }
+    }
+    out
 }
 
 /// 解析卡组码（可夹在任意文本里，取 `%%` 起第一个连续非空白串）。
@@ -230,6 +258,9 @@ pub fn parse_code(text: &str, data: &OfficialData) -> ParsedCode {
         None => (body.as_str(), None),
     };
     out.diy_segment = diy;
+    if let Some(seg) = &out.diy_segment {
+        out.diy_cards = diy_code_counts(&parse_diy_segment(seg));
+    }
 
     let regions: Vec<&str> = code_part.split(';').collect();
     if regions.len() > 4 {
@@ -326,6 +357,31 @@ pub fn build_code(
     Ok(format!("%%{mc}{ac}|{}", body.join(";")))
 }
 
+/// 生成含 DIY 段的卡组码（T80 / 产品 88 / §5-6）：官方部分 = [`build_code`]；
+/// `diy` 非空 → 码尾追加 `|DIY|码,码…`（每码一份，`n` 份 = `n` 张，零张条目跳过）；
+/// `diy` 空 = 整段省略，与 [`build_code`] 输出**逐字节一致**（M5 往返不破的合同）。
+/// 库外码（缺卡）原样写入——导出码保留原码，不丢。
+pub fn build_code_with_diy(
+    main: Nation,
+    ally: Nation,
+    cards: &[(String, u8)],
+    diy: &[(String, u8)],
+    data: &OfficialData,
+) -> Result<String, CodeError> {
+    let mut out = build_code(main, ally, cards, data)?;
+    let seg = diy
+        .iter()
+        .filter(|(_, n)| *n > 0)
+        .flat_map(|(code, n)| std::iter::repeat_n(code.as_str(), *n as usize))
+        .collect::<Vec<_>>()
+        .join(&DIY_CODE_SEP.to_string());
+    if !seg.is_empty() {
+        out.push_str(DIY_SEG);
+        out.push_str(&seg);
+    }
+    Ok(out)
+}
+
 // ===== 文本卡表解析 / 生成 =====
 
 /// 文本卡表解析结果。`cards` 保留**文本顺序**（#95①：逐字节往返靠它）。
@@ -336,7 +392,16 @@ pub struct ParsedText {
     pub ally_nation: Option<Nation>,
     pub hq_name: Option<String>,
     pub cards: Vec<(String, u8)>,
+    /// `[DIY:码]` 行（T80：保文本序；官方卡表不混算，§5-5）。
+    pub diy_cards: Vec<(String, u8)>,
     pub errors: Vec<TextError>,
+}
+
+/// 文本卡表分段：官方国家段（main / ally / 其他国家行）或 `DIY:` 段（T80）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Nation(Nation),
+    Diy,
 }
 
 /// 卡名匹配用归一化：去空白 + 小写（旧库 `norm`）。
@@ -379,9 +444,10 @@ fn resolve_card<'a>(
 }
 
 /// 解析文本卡表。文本里的卡组码只做补充：表头缺主/盟国时补，卡行为空时当卡表来源。
+/// T80：`DIY:` 分段与行尾 `[DIY:码]` 后缀 → `diy_cards`（官方卡表不混算，§5-5）。
 pub fn parse_text(text: &str, data: &OfficialData) -> ParsedText {
     let mut out = ParsedText::default();
-    let mut section: Option<Nation> = None;
+    let mut section: Option<Section> = None;
     let mut seen_content = false;
     let mut code_line: Option<ParsedCode> = None;
 
@@ -437,23 +503,41 @@ pub fn parse_text(text: &str, data: &OfficialData) -> ParsedText {
             continue;
         }
         if let Some(seg) = t.strip_suffix(':') {
-            match nation_from_en(seg) {
-                Some(n) => section = Some(n),
-                None => out.errors.push(TextError::UnknownNation {
-                    line,
-                    value: seg.to_owned(),
-                }),
+            if seg == "DIY" {
+                section = Some(Section::Diy);
+            } else {
+                match nation_from_en(seg) {
+                    Some(n) => section = Some(Section::Nation(n)),
+                    None => out.errors.push(TextError::UnknownNation {
+                        line,
+                        value: seg.to_owned(),
+                    }),
+                }
             }
             continue;
         }
         if let Some((n, cost, name)) = parse_card_line(t) {
-            match resolve_card(data, name, cost, section) {
-                Some(card) => push_count(&mut out.cards, &card.id, n),
-                None => out.errors.push(TextError::UnknownCard {
-                    line,
-                    name: name.to_owned(),
-                    cost,
-                }),
+            // 行尾 `[DIY:码]` 后缀（T80）：码是唯一键，官方名匹配不参与。
+            match diy_line_code(name) {
+                Some(code) => {
+                    if n > 0 {
+                        push_count(&mut out.diy_cards, code, n);
+                    }
+                }
+                None if section == Some(Section::Diy) => {
+                    out.errors.push(TextError::BadLine {
+                        line,
+                        content: t.to_owned(),
+                    });
+                }
+                None => match resolve_card(data, name, cost, nation_of(section)) {
+                    Some(card) => push_count(&mut out.cards, &card.id, n),
+                    None => out.errors.push(TextError::UnknownCard {
+                        line,
+                        name: name.to_owned(),
+                        cost,
+                    }),
+                },
             }
             continue;
         }
@@ -478,6 +562,9 @@ pub fn parse_text(text: &str, data: &OfficialData) -> ParsedText {
         if out.cards.is_empty() {
             out.cards = code.cards;
         }
+        if out.diy_cards.is_empty() {
+            out.diy_cards = code.diy_cards;
+        }
     }
     if out.main_nation.is_none() || out.ally_nation.is_none() {
         out.errors.push(TextError::MissingNation);
@@ -485,6 +572,31 @@ pub fn parse_text(text: &str, data: &OfficialData) -> ParsedText {
         out.errors.push(TextError::SameNation);
     }
     out
+}
+
+/// 分段的国家值（DIY 段 = None——官方名匹配不带国家过滤）。
+fn nation_of(section: Option<Section>) -> Option<Nation> {
+    match section {
+        Some(Section::Nation(n)) => Some(n),
+        _ => None,
+    }
+}
+
+/// 卡行名的 `[DIY:码]` 后缀提取（T80）：`名字[DIY:ABC…]` → Some(码)。
+/// 后缀必须闭合（`]` 收尾）；码去首尾空白，空码 = None（落官方名匹配 → 报未知卡）。
+fn diy_line_code(name: &str) -> Option<&str> {
+    let inner = name.strip_suffix(']')?;
+    let pos = inner.rfind("[DIY:")?;
+    let code = inner[pos + "[DIY:".len()..].trim();
+    if code.is_empty() {
+        return None;
+    }
+    // 名字区 = 后缀之前的部分剥去尾部空白（解析侧不需要，只校验非空名字区）。
+    let name_part = inner[..pos].trim_end();
+    if name_part.is_empty() {
+        return None;
+    }
+    Some(code)
 }
 
 /// `Key: value` 形式取值（键名大小写不敏感）。
@@ -525,6 +637,7 @@ fn take_digits(s: &str) -> Option<(u8, &str)> {
 }
 
 /// 文本卡表输入。`cards` 顺序 = 输出顺序（清单排序由调用方决定，决策 #95①）。
+/// T80：DIY 卡不进 `cards`（§5-5 官方不混算）——走 [`format_text_with_diy`]。
 pub struct DeckText<'a> {
     pub name: &'a str,
     pub main: Nation,
@@ -533,8 +646,29 @@ pub struct DeckText<'a> {
     pub cards: &'a [(String, u8)],
 }
 
+/// 文本卡表 DIY 行输入（T80）：行 = `{n}x ({cost}K) {name}[DIY:{code}]`，
+/// 归入 `DIY:` 分段；`cost = None` 按 0 写（官方行同口径）。
+pub struct DiyTextLine<'a> {
+    pub code: &'a str,
+    pub name: &'a str,
+    pub cost: Option<u8>,
+    pub n: u8,
+}
+
 /// 生成文本卡表（逐字节对齐实样：名称行 + 三行表头 + 空段 + 末行卡组码 + 单个结尾换行）。
 pub fn format_text(deck: &DeckText<'_>, data: &OfficialData) -> String {
+    let none: &[DiyTextLine<'_>] = &[];
+    format_text_with_diy(deck, none, data)
+}
+
+/// 同 [`format_text`]，`diy` 非空时在官方两段后追加 `DIY:` 分段（每行行尾
+/// `[DIY:码]`），末行卡组码改走 [`build_code_with_diy`]；`diy` 空 = 输出与
+/// [`format_text`] 逐字节一致（M5 实样往返合同）。
+pub fn format_text_with_diy(
+    deck: &DeckText<'_>,
+    diy: &[DiyTextLine<'_>],
+    data: &OfficialData,
+) -> String {
     // 卡组名为空 = 不写名称行（避免输出以空行开头；实样恒有名称）。
     let mut lines = Vec::new();
     if !deck.name.is_empty() {
@@ -558,7 +692,25 @@ pub fn format_text(deck: &DeckText<'_>, data: &OfficialData) -> String {
         }
         lines.push(String::new());
     }
-    if let Ok(code) = build_code(deck.main, deck.ally, deck.cards, data) {
+    if !diy.is_empty() {
+        lines.push("DIY:".to_owned());
+        for d in diy {
+            let cost = d.cost.unwrap_or(0);
+            lines.push(format!(
+                "{}x ({}K) {}[DIY:{}]",
+                d.n.max(1),
+                cost,
+                d.name,
+                d.code
+            ));
+        }
+        lines.push(String::new());
+    }
+    let diy_codes: Vec<(String, u8)> = diy
+        .iter()
+        .map(|d| (d.code.to_owned(), d.n.max(1)))
+        .collect();
+    if let Ok(code) = build_code_with_diy(deck.main, deck.ally, deck.cards, &diy_codes, data) {
         lines.push(code);
     }
     let mut out = lines.join("\n");
@@ -577,6 +729,8 @@ pub struct DeckBatch {
     pub ally: Option<Nation>,
     pub hq: Option<String>,
     pub cards: Vec<(String, u8)>,
+    /// `|DIY|` 段的 (码, 张数)（T80；码是否在 DIY 库由调用方判，缺码按缺卡入卡表）。
+    pub diy: Vec<(String, u8)>,
     pub errors: Vec<String>,
 }
 
@@ -590,6 +744,7 @@ pub fn parse_deck_batch(text: &str, data: &OfficialData) -> Vec<DeckBatch> {
             ally: p.ally_nation,
             hq: p.hq_name,
             cards: p.cards,
+            diy: p.diy_cards,
             errors: p.errors.iter().map(ToString::to_string).collect(),
         }];
     }
@@ -605,6 +760,7 @@ pub fn parse_deck_batch(text: &str, data: &OfficialData) -> Vec<DeckBatch> {
                 ally: p.ally_nation,
                 hq: None,
                 cards: p.cards,
+                diy: p.diy_cards,
                 errors: p.errors.iter().map(ToString::to_string).collect(),
             }
         })
@@ -657,5 +813,38 @@ mod tests {
         assert_eq!(parse_card_line("Soviet:"), None);
         assert_eq!(parse_card_line("0x (1K) 坏行"), None);
         assert_eq!(parse_card_line("1x (1) 缺 K"), None);
+    }
+
+    /// T80：`|DIY|` 段切分（逗号 / 空白 / 空项）与码计数（首见序累加）。
+    #[test]
+    fn diy_segment_split_and_counts() {
+        let seg = "202612161200AAAA, 202612161200BBBB,,202612161200AAAA";
+        assert_eq!(
+            parse_diy_segment(seg),
+            vec![
+                "202612161200AAAA".to_owned(),
+                "202612161200BBBB".to_owned(),
+                "202612161200AAAA".to_owned(),
+            ]
+        );
+        assert!(parse_diy_segment("").is_empty());
+        assert_eq!(diy_code_counts(&parse_diy_segment(seg)).len(), 2);
+        assert_eq!(
+            diy_code_counts(&parse_diy_segment(seg))[0],
+            ("202612161200AAAA".to_owned(), 2)
+        );
+    }
+
+    /// T80：`[DIY:码]` 行尾后缀提取（闭合括号 / 空码 / 无后缀）。
+    #[test]
+    fn diy_line_suffix_extraction() {
+        assert_eq!(
+            diy_line_code("试作一号[DIY:202612161200AAAA]"),
+            Some("202612161200AAAA")
+        );
+        assert_eq!(diy_line_code("试作一号[DIY:]"), None, "空码不当 DIY 行");
+        assert_eq!(diy_line_code("[DIY:ABC]"), None, "缺名字区不当 DIY 行");
+        assert_eq!(diy_line_code("柏林之路"), None);
+        assert_eq!(diy_line_code("括号在中间(测试)卡"), None);
     }
 }

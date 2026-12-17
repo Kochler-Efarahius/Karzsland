@@ -22,7 +22,7 @@ use egui::{Align2, Color32, FontId, Id, Pos2, Rect, RichText, Stroke, Vec2};
 use std::collections::{BTreeMap, BTreeSet};
 
 use kz_core::deck::{is_soviet_flag_egg, nation_line, DECK_CAP_TOTAL};
-use kz_core::{deck_cover_pick, Deck, Nation, OfficialData};
+use kz_core::{deck_cover_pick, Deck, DiyCard, Nation, OfficialData};
 
 use crate::style;
 use crate::widgets::anim;
@@ -229,11 +229,13 @@ impl DecksPage {
         out
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
         decks: &[Deck],
         data: &OfficialData,
+        diy: &[DiyCard],
         icon_dir: &std::path::Path,
         media: &mut kz_media::CardMedia,
         last_edited: Option<&Deck>,
@@ -823,6 +825,7 @@ impl DecksPage {
                                             decks[di],
                                             di,
                                             data,
+                                            diy,
                                             &icon_dir,
                                             media,
                                             egg_tex.as_ref(),
@@ -931,6 +934,8 @@ fn card_rects(rect: Rect, ppp: f32) -> (Rect, Rect) {
 }
 
 /// 卡组卡（样机 kz-dcard + 决策 #69）：封面铺满整卡（416:585），信息条叠加卡内底部。
+/// T80：DIY 卡组封面区左上角「DIY」小标（样机未画，最小角标拍板，偏差记录）；
+/// 显式封面命中 DIY 码时封面 = DIY 缩略（thumb_rel 已绝对路径化）。
 #[allow(clippy::too_many_arguments)]
 fn paint_deck_card(
     ui: &mut egui::Ui,
@@ -939,6 +944,7 @@ fn paint_deck_card(
     deck: &Deck,
     index: usize,
     data: &OfficialData,
+    diy: &[DiyCard],
     icon_dir: &std::path::Path,
     media: &mut kz_media::CardMedia,
     egg_tex: Option<&egui::TextureHandle>,
@@ -967,11 +973,16 @@ fn paint_deck_card(
     // 封面走**缩略图**通道（grid_texture，thumbs.zip 缓存；与 cards.rs 网格同机制）——
     // 全尺寸 full_texture 会让一页 55 张原图全部解码驻留（2026-12-12 实测私有内存暴涨
     // 至 ~780MB、长时间停页帧率骤降），显示尺寸只有 ~114×160，缩略图足够。
-    let loaded = cover_id
-        .as_deref()
-        .and_then(|id| data.by_id.get(id))
-        .and_then(|&idx| media.grid_texture(&data.cards[idx].id, &data.cards[idx].image_rel))
-        .cloned();
+    // T80：封面码不在官方索引 = DIY 卡 → 取 DIY 缩略。
+    let loaded = cover_id.as_deref().and_then(|id| match data.by_id.get(id) {
+        Some(&idx) => media
+            .grid_texture(&data.cards[idx].id, &data.cards[idx].image_rel)
+            .cloned(),
+        None => diy
+            .iter()
+            .find(|d| d.code == id)
+            .and_then(|d| media.grid_texture(&d.code, &d.thumb_rel).cloned()),
+    });
 
     // 封面区 = 黑条**外**的上部（2026-12-12 需求方改造：原整卡铺底+黑条叠加在裁剪
     // 源图下不可用）；图等比缩放 cover-fit 居中裁切填满封面区，不留白。
@@ -995,6 +1006,27 @@ fn paint_deck_card(
         painter.image(tex.id(), art, Rect::from_min_max(uv0, uv1), Color32::WHITE);
     } else {
         painter.rect_filled(art, 0.0, style::SURFACE2); // 加载中/空池灰底占位（坑 #35 确定性）
+    }
+
+    // DIY 角标（T80 / 样机 06 未画 → 最小角标）：封面区左上白底黑字小标，黑白灰
+    // 语言（决策 #34）；彩蛋 / 金条条形不变（角标在封面区，不与信息条相撞）。
+    if deck.mode == kz_core::MODE_DIY {
+        let badge = Rect::from_min_size(
+            Pos2::new(art.left() + 6.0, art.top() + 6.0),
+            Vec2::new(34.0, 18.0),
+        );
+        painter.rect_filled(
+            badge,
+            0.0,
+            Color32::from_rgba_unmultiplied(255, 255, 255, 235),
+        );
+        painter.text(
+            badge.center(),
+            Align2::CENTER_CENTER,
+            "DIY",
+            FontId::proportional(10.0),
+            style::INK,
+        );
     }
 
     // 信息条（#69⑥⑦）：彩蛋 > 金条高亮 > 普通黑条。

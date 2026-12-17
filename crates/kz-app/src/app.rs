@@ -354,6 +354,10 @@ pub fn build_app_ctx(
         }
     };
     kz_core::deck::sort_for_library(&mut decks);
+    // T80 / 产品 88 前半：DIY 卡牌库索引缓存（store 有则读一次；写侧变更由
+    // refresh_diy_index 重建）。thumb_rel 以绝对路径落位——kz-media CardSource
+    // 目录回落 `root.join(rel)` 对绝对路径整体替换，官方容器 / 目录链路不受影响。
+    let diy = load_diy_index(store.as_ref());
     let media = CardMedia::new(ctx.clone(), source, thumbs_zip.clone());
     let cards = pages::cards::CardsPage::new(&data);
     // 启动落点（决策 #56）：上次退出页；首次运行 / 键失效 → Home（新默认落点页）。
@@ -410,8 +414,8 @@ pub fn build_app_ctx(
     };
     App {
         data,
-        // DIY 数据源（T18 步骤 2）：M9 前为空列表，卡牌库按模式与官方数据合成。
-        diy: Vec::new(),
+        // DIY 数据源（T18 视图 + T80 真数据）：卡牌库混合 / DIY 模式的 DIY 列表。
+        diy,
         icon_dir: icon_dir(),
         route: pages::Route::starting_at(landing),
         cards,
@@ -471,9 +475,67 @@ pub fn build_app_ctx(
     }
 }
 
+/// DIY 卡牌库索引读侧（T80 / 产品 88 前半）：store 缺失（快照 / 降级）= 空列表；
+/// 读失败 = 空列表（与 decks 启动读同款口径，错误不在这里出声——启动期 toast 通道
+/// 未就绪，首次刷新由 refresh_diy_index 补）。thumb_rel 以**绝对路径**落位：
+/// kz-media `CardSource::read` 目录回落 = `root.join(rel)`，Rust `join` 对绝对
+/// 路径整体替换 → 官方容器 / 目录链路零改动即可命中 `<db 父目录>/diy/` 缩略
+/// （kz-media 白名单外不改源的最小方案，验收文档偏差记录）。
+fn load_diy_index(store: Option<&kz_store::Store>) -> Vec<DiyCard> {
+    let Some(s) = store else {
+        return Vec::new();
+    };
+    // rel 前缀 `diy/` 相对 db 父目录（kz-store 落盘口径 `用户数据_user/diy/…`）。
+    let root = s.db_path().parent();
+    match s.list_cards_for_index() {
+        Ok(list) => absolutize_diy_thumbs(list, root),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// thumb_rel 相对路径 → 绝对路径（rel 自带 `diy/` 前缀，相对 db 父目录；空串与
+/// 已是绝对路径原样保留）。
+fn absolutize_diy_thumbs(
+    mut list: Vec<DiyCard>,
+    diy_root: Option<&std::path::Path>,
+) -> Vec<DiyCard> {
+    let Some(root) = diy_root else {
+        return list;
+    };
+    for c in &mut list {
+        if c.thumb_rel.is_empty() {
+            continue;
+        }
+        let p = std::path::Path::new(&c.thumb_rel);
+        if p.is_absolute() {
+            continue;
+        }
+        c.thumb_rel = root.join(p).to_string_lossy().into_owned();
+    }
+    list
+}
+
 /// 渲染主体（S1 解耦，原 eframe::App::ui）：sw 主路径 `run_ui` 传入 root Ui 调用，
 /// 与原 eframe 0.38 glow 集成传参语义一致（kittest build_ui_state 同款）。
 impl App {
+    /// DIY 卡牌库索引缓存重建（T80 / 产品 88 前半）：`list_cards_for_index` →
+    /// thumb_rel 绝对路径化（读侧解释见 [`load_diy_index`])。失败 toast 出声保留
+    /// 旧缓存（T29 星标同类坑：静默保留会让「刚存的 DIY 卡不出现」像写丢）。
+    fn refresh_diy_index(&mut self, ctx: &egui::Context) {
+        let Some(store) = self.store.as_ref() else {
+            return;
+        };
+        let root = store.db_path().parent();
+        match store.list_cards_for_index() {
+            Ok(list) => self.diy = absolutize_diy_thumbs(list, root),
+            Err(e) => self.toast.show(
+                ctx,
+                widgets::toast::Kind::Error,
+                format!("DIY 库读取失败：{e}"),
+            ),
+        }
+    }
+
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         self.report_perf(ui);
 
@@ -495,6 +557,12 @@ impl App {
         let (count, count_label) = self.top_bar(ui, &ctx);
         self.dev_shot_hooks(ui, count, count_label);
         self.hotkeys(&ctx);
+
+        // T80 刷新钩子：DIY 页保存 / 删除 / zip 导入置位的库变更标记 → 重建卡牌库
+        // DIY 索引缓存（产品 88：卡牌库 DIY 模式能看到刚保存的卡）。
+        if self.diy_editor.take_library_changed() {
+            self.refresh_diy_index(&ctx);
+        }
 
         self.dispatch_page(ui, &ctx);
 
@@ -834,9 +902,10 @@ impl App {
                 self.diy_import_progress.close(ctx.time());
                 match result {
                     Ok(report) => {
-                        // T80 接：卡牌库 DIY 索引刷新钩子（App.diy 缓存重建此处先留）。
                         let store = self.store.as_ref().expect("刚归还");
                         self.diy_editor.refresh_library(store);
+                        // T80：卡牌库 DIY 索引同步（zip 导入刷新钩子，产品 88）。
+                        self.diy = load_diy_index(self.store.as_ref());
                         let summary = format!(
                             "已导入 {} 张 · 预设 {} 条 · 跳过 {}",
                             report.imported,
@@ -1495,6 +1564,7 @@ impl App {
                     ui,
                     &self.decks,
                     &self.data,
+                    &self.diy,
                     &self.icon_dir,
                     &mut self.media,
                     last_edited,
@@ -1805,7 +1875,9 @@ impl App {
     fn show_overlays(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         // 设置卡组封面浮层（T48）：确认 → 写 cover_card_id（#102 直接覆盖）。
         if self.deck_cover.active() {
-            if let Some((deck_id, card_id)) = self.deck_cover.show(ui, &mut self.media, &self.data)
+            if let Some((deck_id, card_id)) =
+                self.deck_cover
+                    .show(ui, &mut self.media, &self.data, &self.diy)
             {
                 self.deck_cover.close(ctx.time());
                 self.set_deck_cover(ctx, &deck_id, &card_id);
@@ -2003,6 +2075,9 @@ impl App {
 
     /// 加入卡组（T31）：浮层选定卡组 → `Store::deck_add_card`（规则引擎把关）→ 刷新缓存
     /// + toast「已加入 X」。T33 今日一卡的「加入卡组」也走这里。
+    ///
+    /// T80：DIY 卡分支 = `can_add_entry` 同一套规则（目标官方卡组按国别拦、DIY 卡组
+    /// 放开国家）→ 工作副本加卡后 `deck_update`（DIY 码不走官方 store 出口）。
     fn add_card_to_deck(&mut self, ctx: &egui::Context, deck_id: &str, card_id: &str) {
         let Some(store) = self.store.as_mut() else {
             self.toast.show(
@@ -2012,10 +2087,44 @@ impl App {
             );
             return;
         };
+        let now = kz_store::now_iso();
+        let diy = self.data.card(card_id).is_none().then(|| {
+            self.diy
+                .iter()
+                .find(|d| d.code == card_id)
+                .map(kz_core::CardEntry::Diy)
+        });
+        if let Some(entry) = diy.flatten() {
+            let res = store.deck_get(deck_id).and_then(|d| {
+                let mut deck =
+                    d.ok_or_else(|| kz_store::Error::NotFound(format!("卡组 {deck_id}")))?;
+                kz_core::deck::can_add_entry(
+                    &entry,
+                    &deck,
+                    &self.data,
+                    deck.card_count(entry.id()),
+                )
+                .map_err(kz_store::Error::Rule)?;
+                deck.add_card(entry.id(), 1);
+                store.deck_update(&deck, &now)?;
+                Ok(deck.name)
+            });
+            match res {
+                Ok(name) => {
+                    self.refresh_decks(ctx);
+                    self.toast
+                        .show(ctx, widgets::toast::Kind::Success, format!("已加入 {name}"));
+                }
+                Err(e) => {
+                    self.toast
+                        .show(ctx, widgets::toast::Kind::Error, format!("加入失败：{e}"))
+                }
+            }
+            return;
+        }
         let Some(card) = self.data.card(card_id) else {
             return;
         };
-        let now = kz_store::now_iso();
         match store.deck_add_card(deck_id, card, &self.data, &now) {
             Ok(name) => {
                 self.refresh_decks(ctx);
@@ -2244,10 +2353,13 @@ impl App {
                 let Some(d) = self.decks.iter().find(|d| d.id == id) else {
                     return;
                 };
-                match kz_core::deckcode::build_code(
+                // T80 / 产品 88：含 DIY 卡的卡组 → 码尾带 `|DIY|` 段（缺卡码原样保留）。
+                let (official, diy) = kz_core::deck::split_entries(d, &self.data);
+                match kz_core::deckcode::build_code_with_diy(
                     d.main_nation,
                     d.ally_nation,
-                    &kz_core::deck::ordered_entries(d, &self.data),
+                    &official,
+                    &diy,
                     &self.data,
                 ) {
                     Ok(code) => {
@@ -2271,9 +2383,9 @@ impl App {
                 self.route.switch_to(pages::Page::Analysis, ctx.time());
             }
             PanelAction::Cover => {
-                // T48 封面浮层（#102：确认后直接覆盖，不二次确认）。
+                // T48 封面浮层（#102：确认后直接覆盖，不二次确认）；T80：DIY 行入列。
                 if let Some(d) = self.decks.iter().find(|d| d.id == id).cloned() {
-                    self.deck_cover.open(ctx.time(), &d, &self.data);
+                    self.deck_cover.open(ctx.time(), &d, &self.data, &self.diy);
                 }
             }
         }
@@ -2318,7 +2430,13 @@ impl App {
             let mut deck = kz_core::Deck {
                 id: kz_store::new_deck_id(),
                 name,
-                mode: kz_core::MODE_OFFICIAL.into(),
+                // T80：批含 DIY 段 = DIY 卡组（官方段照常；DIY 码含缺卡原样入表）。
+                mode: if b.diy.is_empty() {
+                    kz_core::MODE_OFFICIAL
+                } else {
+                    kz_core::MODE_DIY
+                }
+                .into(),
                 main_nation: main,
                 ally_nation: ally,
                 hq_name: b.hq.clone(),
@@ -2333,6 +2451,10 @@ impl App {
             };
             // 产品 110：违规 = 警告但允许保存（problems 非空仍写库）。
             let problems = kz_core::deck::import_cards_into(&mut deck, &b.cards, &self.data);
+            // T80：`|DIY|` 段码入表（库内 / 库外都原样保留——缺卡由编辑器缺卡行提示）。
+            for (code, n) in &b.diy {
+                deck.add_card(code, *n);
+            }
             if let Err(e) = store.deck_insert(&deck) {
                 failed.push(format!("第 {} 段写入失败：{e}", bi + 1));
                 continue;
@@ -2668,19 +2790,29 @@ impl App {
 
     /// 卡组 → PNG 字节（kz-api 第三册同款装配：core 规划 40 格 → 卡图字节/国家图标
     /// 路径 → kz-media 合成；字体链 = 自定义 → 系统微软雅黑 → 内嵌子集兜底，#95②）。
+    /// T80：DIY 卡槽 = 库内码取缩略字节（`用户数据_user/diy/` 直读）、库外码（缺卡）
+    /// 线框 + 主国图标；末行码含 `|DIY|` 段（产品 100/101）。
     fn render_deck_png(&self, deck: &kz_core::Deck) -> Result<Vec<u8>, String> {
         let core_slots = kz_core::deck_image::deck_image_slots(deck, &self.data);
         let owned: Vec<(Option<Vec<u8>>, Option<std::path::PathBuf>)> = core_slots
             .iter()
             .map(|s| match s {
                 kz_core::DeckImageSlot::Card(id) => {
-                    let card = self.data.card(id);
-                    // 未知卡码（DIY / 脏数据）：图标回落主国（M9 接 DIY 库后换）。
-                    let nation = card.map(|c| c.nation).unwrap_or(deck.main_nation);
-                    (
-                        card.and_then(|c| self.card_images.read(&c.image_rel)),
-                        self.nation_icon_path(nation),
-                    )
+                    if let Some(card) = self.data.card(id) {
+                        return (
+                            self.card_images.read(&card.image_rel),
+                            self.nation_icon_path(card.nation),
+                        );
+                    }
+                    // DIY 分支（T80 / 决策 #96 判定走 mode，这里只管卡图）：库内码 = 缩略图
+                    // 字节（thumb 缺失退插画），库外码 = 缺卡 → 线框 + 主国图标。
+                    match self.diy.iter().find(|d| d.code == *id) {
+                        Some(d) => (
+                            self.read_diy_image_bytes(&d.thumb_rel),
+                            self.nation_icon_path(d.nation),
+                        ),
+                        None => (None, self.nation_icon_path(deck.main_nation)),
+                    }
                 }
                 kz_core::DeckImageSlot::Hq { nation, .. }
                 | kz_core::DeckImageSlot::Blank { nation } => {
@@ -2708,10 +2840,16 @@ impl App {
                 },
             })
             .collect();
-        let entries = kz_core::deck::ordered_entries(deck, &self.data);
-        let code =
-            kz_core::deckcode::build_code(deck.main_nation, deck.ally_nation, &entries, &self.data)
-                .unwrap_or_default();
+        // 末行码 = 官方段 + `|DIY|` 段（T80 / 产品 88；空段省略与纯官方码一致）。
+        let (entries, diy_codes) = kz_core::deck::split_entries(deck, &self.data);
+        let code = kz_core::deckcode::build_code_with_diy(
+            deck.main_nation,
+            deck.ally_nation,
+            &entries,
+            &diy_codes,
+            &self.data,
+        )
+        .unwrap_or_default();
         let subtitle = kz_core::deck::nation_line(deck.main_nation, deck.ally_nation, false);
         let fonts =
             kz_media::deck_image::resolve_fonts(None, DECK_IMG_FONT_REGULAR, DECK_IMG_FONT_BOLD);
@@ -2729,6 +2867,15 @@ impl App {
             },
         )
         .map_err(|e| format!("卡组图渲染失败：{e}"))
+    }
+
+    /// DIY 缩略图字节直读（T80 卡组图 / 取证链；`thumb_rel` 已由 [`load_diy_index`]
+    /// 绝对路径化——App.diy 为空或路径缺失 = None → 上层走线框兜底）。
+    fn read_diy_image_bytes(&self, abs_rel: &str) -> Option<Vec<u8>> {
+        if abs_rel.is_empty() {
+            return None;
+        }
+        std::fs::read(abs_rel).ok()
     }
 
     /// 国家图标路径（`{词干}_k.png` → `_w` → 无后缀，旧版同序；kz-api 第三册同款）。

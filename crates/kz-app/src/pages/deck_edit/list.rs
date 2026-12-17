@@ -1,7 +1,67 @@
 //! 卡组编辑器的清单与费用曲线子模块（C3 拆分：状态机留 mod.rs，右栏自绘独立成文件）。
+//! T80：清单行三态 = 官方卡 / DIY 卡（库名 + 缩略）/ 缺卡行（「缺卡 · 码」+ 警告 +
+//! 置灰，导出码原样保留）；DIY 行违规同官方口径（同名上限按映射档）。
 
 use super::curve::curve_popup;
 use super::*;
+
+/// 清单行卡片视图（T80）：官方卡 / DIY 卡 / 缺卡（官方 + DIY 库都无此码）。
+pub(super) enum RowCard<'a> {
+    Official(&'a Card),
+    Diy(&'a DiyCard),
+    Missing,
+}
+
+impl<'a> RowCard<'a> {
+    fn cost(&self) -> Option<u8> {
+        match self {
+            Self::Official(c) => c.cost,
+            Self::Diy(d) => d.cost,
+            Self::Missing => None,
+        }
+    }
+
+    fn name(&self) -> &str {
+        match self {
+            Self::Official(c) => &c.name,
+            Self::Diy(d) => &d.name,
+            Self::Missing => "",
+        }
+    }
+
+    fn nation(&self) -> Option<kz_core::Nation> {
+        match self {
+            Self::Official(c) => Some(c.nation),
+            Self::Diy(d) => Some(d.nation),
+            Self::Missing => None,
+        }
+    }
+
+    fn rarity(&self) -> Option<Rarity> {
+        match self {
+            Self::Official(c) => Some(c.rarity),
+            Self::Diy(d) => Some(d.rarity),
+            Self::Missing => None,
+        }
+    }
+
+    fn kind_rank(&self) -> u8 {
+        match self {
+            Self::Official(c) => card_kind_rank(&c.card_type),
+            Self::Diy(d) => card_kind_rank(&d.card_type),
+            Self::Missing => u8::MAX,
+        }
+    }
+
+    /// 纯卡图缩略纹理键（官方 = id+image_rel；DIY = 码+thumb_rel 绝对路径；缺卡 = 无）。
+    fn thumb_key<'k>(&'k self, id: &'k str) -> (&'k str, &'k str) {
+        match self {
+            Self::Official(c) => (id, &c.image_rel),
+            Self::Diy(d) => (&d.code, &d.thumb_rel),
+            Self::Missing => ("", ""),
+        }
+    }
+}
 
 /// 右栏（E6–E10）：左费用曲线 / 右卡组清单 n/40；按费用排序的清单行；
 /// 保存并退出（T38 接线）+ 主/盟/合计计数。T36：−/＋ 可点，违规行置灰可移除。
@@ -10,6 +70,7 @@ pub(super) fn right_panel(
     ui: &mut egui::Ui,
     deck: &Deck,
     data: &OfficialData,
+    diy: &[DiyCard],
     media: &mut CardMedia,
     scroll: &mut f32,
     row_appear: &HashMap<String, f64>,
@@ -135,8 +196,8 @@ pub(super) fn right_panel(
         Pos2::new(left, area.top() + 52.0),
         Pos2::new(right, footer_y - 10.0),
     );
-    let rows = sorted_rows(deck, data, *sort);
-    let violations = row_violations(deck, data);
+    let rows = sorted_rows(deck, data, diy, *sort);
+    let violations = row_violations(deck, data, diy);
     let mut action = None;
     if rows.is_empty() {
         ui.painter_at(list_rect).text(
@@ -168,7 +229,7 @@ pub(super) fn right_panel(
                             ui,
                             id,
                             *count,
-                            *card,
+                            card,
                             deck,
                             data,
                             media,
@@ -234,7 +295,24 @@ pub(super) fn right_panel(
     if save.clicked() {
         action = Some(RowAction::SaveExit);
     }
-    let (main_n, ally_n) = kz_core::deck::side_counts(deck, data);
+    let (mut main_n, mut ally_n) = kz_core::deck::side_counts(deck, data);
+    // T80：DIY / 缺卡码并入页脚计数（官方引擎跳过未知码——§5-5 不混算口径；
+    // 显示侧把库内 DIY 按国家归侧，缺卡归主国侧；39 总上限本就含 DIY——
+    // deck.total_count）。规则引擎的盟国 12 统计仍只算官方卡（偏差记录）。
+    for (code, &n) in &deck.cards {
+        if n == 0 || data.card(code).is_some() {
+            continue;
+        }
+        let ally_side = diy
+            .iter()
+            .find(|d| d.code == *code)
+            .is_some_and(|d| d.nation == deck.ally_nation && d.nation != deck.main_nation);
+        if ally_side {
+            ally_n += u16::from(n);
+        } else {
+            main_n += u16::from(n);
+        }
+    }
     // 总数上限写明（旧库口径：39 张卡 + 总部占位 1；HQ 不在卡表）。
     p.text(
         Pos2::new(btn.center().x, btn.bottom() + 18.0),
@@ -273,13 +351,43 @@ pub(super) fn right_panel(
     }
     (action, list_rect)
 }
+/// 行「还能加」判定（T80 唯一判定点；官方走 card_tile::add_allowed 同口径，
+/// DIY = 同名上限（映射档）+ `can_add_entry`，缺卡行恒不可加）。
+pub(super) fn row_add_allowed(
+    row: &RowCard<'_>,
+    id: &str,
+    deck: &Deck,
+    data: &OfficialData,
+    count: u8,
+    violation: Option<&str>,
+) -> bool {
+    if violation.is_some() {
+        return false;
+    }
+    match row {
+        RowCard::Official(_) => {
+            let card = data.card(id);
+            card.is_some_and(|c| {
+                count < kz_core::deck::copy_cap(c.rarity)
+                    && kz_core::deck::can_add(c, deck, data, count).is_ok()
+            })
+        }
+        RowCard::Diy(d) => {
+            count < kz_core::deck::copy_cap(d.rarity)
+                && kz_core::deck::can_add_entry(&kz_core::CardEntry::Diy(d), deck, data, count)
+                    .is_ok()
+        }
+        RowCard::Missing => false,
+    }
+}
+
 /// T37：整行挂拖源（拖出清单 = 移除一张）；−/＋ 点击件注册在拖源之后。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_row(
     ui: &mut egui::Ui,
     id: &str,
     count: u8,
-    card: Option<&Card>,
+    card: &RowCard<'_>,
     deck: &Deck,
     data: &OfficialData,
     media: &mut CardMedia,
@@ -289,7 +397,7 @@ pub(super) fn draw_row(
     let size = Vec2::new(ui.available_width(), ROW_H);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     // 可加判定只算一次：绘制（含拖拽幽灵）与交互注册共用，避免一处置灰一处能点。
-    let add_ok = crate::widgets::card_tile::add_allowed(card, deck, data, count, violation);
+    let add_ok = row_add_allowed(card, id, deck, data, count, violation);
     let payload = DragCard {
         card_id: id.to_owned(),
         from_list: true,
@@ -303,7 +411,11 @@ pub(super) fn draw_row(
         });
     });
     let cy = rect.center().y;
-    let name = card.map_or(id, |c| c.name.as_str());
+    let name = if card.name().is_empty() {
+        id
+    } else {
+        card.name()
+    };
     // 数量列与标题的 n 同列；减号在数量左侧，加号贴右缘。
     let minus = Rect::from_center_size(Pos2::new(qty_center - 20.0, cy), Vec2::new(20.0, ROW_H));
     let m = ui.interact(
@@ -338,14 +450,15 @@ pub(super) fn draw_row(
     }
 }
 
-/// 清单行本体（拖拽幽灵复用同一绘制；不含交互注册）。
+/// 清单行本体（拖拽幽灵复用同一绘制；不含交互注册）。T80：缺卡行 = 红色「!」
+/// 警告 + 「缺卡 · 码」置灰名（导出码原样保留在卡表里）。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_row(
     ui: &mut egui::Ui,
     rect: Rect,
     id: &str,
     count: u8,
-    card: Option<&Card>,
+    card: &RowCard<'_>,
     deck: &Deck,
     media: &mut CardMedia,
     qty_center: f32,
@@ -354,7 +467,9 @@ pub(super) fn paint_row(
 ) {
     let p = ui.painter_at(rect);
     let cy = rect.center().y;
-    let ally = card.is_some_and(|c| c.nation == deck.ally_nation && c.nation != deck.main_nation);
+    let ally = card
+        .nation()
+        .is_some_and(|n| n == deck.ally_nation && n != deck.main_nation);
     // 盟国行 = 淡灰底块（T35 返工：取消淡字 + 「盟」框）。
     if ally {
         p.rect_filled(rect, 0.0, style::ROW_ALLY);
@@ -362,11 +477,12 @@ pub(super) fn paint_row(
     // 行内容左缘 = 清单视口左缘（与标题下「排序」同一条竖线）；浮动滚动条悬停时覆盖其上。
     let x0 = rect.left();
 
-    // 1) 纯卡图缩略（T39）：居中正方形、垂直居中；缺图灰底。
+    // 1) 纯卡图缩略（T39）：居中正方形、垂直居中；缺图灰底。T80：DIY 行 = 缩略图通道。
     let thumb = Rect::from_center_size(Pos2::new(x0 + THUMB * 0.5, cy), Vec2::splat(THUMB));
     p.rect_filled(thumb, 0.0, style::SURFACE2);
-    if let Some(c) = card {
-        if let Some(tex) = media.art_texture(id, &c.image_rel) {
+    let (thumb_id, thumb_rel) = card.thumb_key(id);
+    if !thumb_rel.is_empty() {
+        if let Some(tex) = media.art_texture(thumb_id, thumb_rel) {
             p.image(
                 tex.id(),
                 thumb,
@@ -380,7 +496,7 @@ pub(super) fn paint_row(
     //    两处留白逐行相等（需求方 2026-12-14），卡名起点仍固定。
     let cost_x = thumb.right() + GAP;
     let count_block = COST_SLOT;
-    if let Some(c) = card.and_then(|c| c.cost) {
+    if let Some(c) = card.cost() {
         let num = c.to_string();
         let num_w = p
             .layout_no_wrap(num.clone(), style::label(), style::INK)
@@ -415,17 +531,42 @@ pub(super) fn paint_row(
         );
     }
 
-    // 3) 卡名（单行省略到数量区前；盟国不再淡字/角标）。
+    // 3) 卡名（单行省略到数量区前；盟国不再淡字/角标）。缺卡行 = 警告「!」+「缺卡 · 码」。
     let name_x = cost_x + count_block + GAP;
     let qty_left = qty_center - 30.0;
     let name_w = (qty_left - GAP - name_x).max(12.0);
-    let name = card.map_or(id, |c| c.name.as_str());
-    let galley = elided(ui, name, style::label(), style::INK, name_w);
-    p.galley(
-        Pos2::new(name_x, cy - galley.size().y * 0.5),
-        galley,
-        style::INK,
-    );
+    if matches!(card, RowCard::Missing) {
+        let warn_w = 12.0;
+        p.text(
+            Pos2::new(name_x + warn_w * 0.5, cy),
+            Align2::CENTER_CENTER,
+            "!",
+            style::label_strong(),
+            style::DANGER,
+        );
+        let label = format!("缺卡 · {id}");
+        let galley = elided(
+            ui,
+            &label,
+            style::label(),
+            style::MUTED,
+            name_w - warn_w - 4.0,
+        );
+        p.galley(
+            Pos2::new(name_x + warn_w + 4.0, cy - galley.size().y * 0.5),
+            galley,
+            style::MUTED,
+        );
+    } else {
+        let name = card.name();
+        let name = if name.is_empty() { id } else { name };
+        let galley = elided(ui, name, style::label(), style::INK, name_w);
+        p.galley(
+            Pos2::new(name_x, cy - galley.size().y * 0.5),
+            galley,
+            style::INK,
+        );
+    }
 
     // 违规行：白纱先盖内容，−/＋ 与计数画在纱上看得到（仍可减）。
     if violation.is_some() {
@@ -481,37 +622,57 @@ pub(super) fn drop_line_alpha(start: Option<f64>, now: f64) -> f32 {
     row_alpha(start, now)
 }
 
-/// 清单行数据：按当前排序（产品 55 / 旧库 `overviewList` 四种键）；未知卡码排 0 费、
-/// 用卡码当名。类型序 = 单位 → 反制 → 指令（旧库拼音序的固定近似，无拼音库）；
+/// 清单行数据：按当前排序（产品 55 / 旧库 `overviewList` 四种键）。T80 三态视图：
+/// 官方卡 / DIY 卡（库名与映射档参与排序）/ 缺卡行（费用与档位记最大 → 恒排末尾，
+/// 同缺卡按码序）。类型序 = 单位 → 反制 → 指令（旧库拼音序的固定近似，无拼音库）；
 /// 同档内一律费用升序 + 卡名兜底。
 pub(super) fn sorted_rows<'a>(
     deck: &'a Deck,
     data: &'a OfficialData,
+    diy: &'a [DiyCard],
     sort: ListSort,
-) -> Vec<(&'a str, u8, Option<&'a Card>)> {
-    let mut rows: Vec<(&str, u8, Option<&Card>)> = deck
+) -> Vec<(&'a str, u8, RowCard<'a>)> {
+    let diy_by_code: std::collections::HashMap<&str, &DiyCard> =
+        diy.iter().map(|d| (d.code.as_str(), d)).collect();
+    let mut rows: Vec<(&str, u8, RowCard)> = deck
         .cards
         .iter()
         .filter(|(_, n)| **n > 0)
-        .map(|(id, n)| (id.as_str(), *n, data.card(id)))
+        .map(|(id, n)| {
+            let view = if let Some(c) = data.card(id) {
+                RowCard::Official(c)
+            } else {
+                match diy_by_code.get(id.as_str()) {
+                    Some(d) => RowCard::Diy(d),
+                    None => RowCard::Missing,
+                }
+            };
+            (id.as_str(), *n, view)
+        })
         .collect();
     rows.sort_by(|a, b| {
-        let ca = a.2.and_then(|c| c.cost).unwrap_or(0);
-        let cb = b.2.and_then(|c| c.cost).unwrap_or(0);
-        let na = a.2.map_or(a.0, |c| c.name.as_str());
-        let nb = b.2.map_or(b.0, |c| c.name.as_str());
+        let ca = a.2.cost().unwrap_or(u8::MAX);
+        let cb = b.2.cost().unwrap_or(u8::MAX);
+        let na = if a.2.name().is_empty() {
+            a.0
+        } else {
+            a.2.name()
+        };
+        let nb = if b.2.name().is_empty() {
+            b.0
+        } else {
+            b.2.name()
+        };
         let cost_asc = ca.cmp(&cb).then_with(|| na.cmp(nb));
         match sort {
             ListSort::CostAsc => cost_asc,
             ListSort::CostDesc => cb.cmp(&ca).then_with(|| na.cmp(nb)),
-            ListSort::Type => {
-                a.2.map_or(u8::MAX, |c| card_kind_rank(&c.card_type))
-                    .cmp(&b.2.map_or(u8::MAX, |c| card_kind_rank(&c.card_type)))
-                    .then(cost_asc)
-            }
+            ListSort::Type => a.2.kind_rank().cmp(&b.2.kind_rank()).then(cost_asc),
             ListSort::Rarity => {
-                a.2.map_or(u8::MAX, |c| rarity_rank(c.rarity))
-                    .cmp(&b.2.map_or(u8::MAX, |c| rarity_rank(c.rarity)))
+                a.2.rarity()
+                    .map(rarity_rank)
+                    .unwrap_or(u8::MAX)
+                    .cmp(&b.2.rarity().map(rarity_rank).unwrap_or(u8::MAX))
                     .then(cost_asc)
             }
         }
@@ -520,8 +681,13 @@ pub(super) fn sorted_rows<'a>(
 }
 
 /// 违规行原因（导入带进的违规卡，product-spec 51）：单卡违规精确到卡；
-/// 主/盟超上限时整侧行都标（这些行就是超限来源）。未知卡码跳过。
-pub(super) fn row_violations(deck: &Deck, data: &OfficialData) -> HashMap<String, String> {
+/// 主/盟超上限时整侧行都标（这些行就是超限来源）。T80：缺 DIY 码行 =「缺失」
+/// 标记；DIY 卡行违规同官方口径（同名上限按映射档）。
+pub(super) fn row_violations(
+    deck: &Deck,
+    data: &OfficialData,
+    diy: &[DiyCard],
+) -> HashMap<String, String> {
     use kz_core::deck::Violation;
     let mut map = HashMap::new();
     for v in kz_core::deck::validate_deck(deck, data) {
@@ -552,6 +718,24 @@ pub(super) fn row_violations(deck: &Deck, data: &OfficialData) -> HashMap<String
                 }
             }
             Violation::AllyMissing | Violation::AllyEqMain => {}
+        }
+    }
+    // T80：缺卡行（官方 + DIY 库都无）+ DIY 行同名上限（官方引擎跳过未知码）。
+    for (code, n) in &deck.cards {
+        if *n == 0 || map.contains_key(code) {
+            continue;
+        }
+        if data.card(code).is_none() {
+            if let Some(d) = diy.iter().find(|d| &d.code == code) {
+                let cap = kz_core::deck::copy_cap(d.rarity);
+                if *n > cap {
+                    map.entry(code.clone())
+                        .or_insert(format!("{code} {n} 张超过同名上限 {cap} 张"));
+                }
+            } else {
+                map.entry(code.clone())
+                    .or_insert_with(|| "库中无此 DIY 卡，导出码已保留".to_owned());
+            }
         }
     }
     map

@@ -337,3 +337,220 @@ fn renders_sample_and_leo_with_style_facts() {
     assert!(wrapped.height() > 974, "换行后标题区加高");
     assert_eq!(wrapped.width(), 1620, "宽不变");
 }
+
+/// T80 卡组图 DIY 分支取证（产品 100/101）：含 DIY 卡的卡组——总部第 1 格、卡牌
+/// 第 2 格起、不足 10 张的行后面空位线框；库内 DIY 卡槽画缩略卡图、缺 DIY 码槽 =
+/// 线框 + 主国图标；末行卡组码带 `|DIY|` 段后变长 → 副标题实测换行（标题区加高、
+/// 卡图整体下移）。产物 = `docs/07-验收/M9-DIY编辑器_diy/shots/`。
+///
+/// 槽位装配 = app.rs `render_deck_png` 同源（官方段走卡图容器；库内码 = 缩略
+/// 字节直读；缺卡码 = 线框 + 主国图标）。
+#[test]
+#[ignore = "取证生成器（重 CPU）；手动跑：cargo nextest run -p kz-app --test deck_image_export diy_deck_image -- --ignored"]
+fn diy_deck_image_hq_first_wrap_and_missing_frame() {
+    use kz_core::deckcode::{build_code_with_diy, DIY_SEG};
+    let data = load_all();
+    let shots =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/07-验收/M9-DIY编辑器_diy/shots");
+    std::fs::create_dir_all(&shots).expect("建 shots 目录");
+
+    // 库内 DIY 卡缩略（416×585 双色条纹 PNG = 成品缩略字节等价物，只驻内存）。
+    let code_missing = "ZZZZZZZZZZZZZZZZ";
+    let thumb = image::RgbImage::from_fn(416, 585, |x, y| {
+        image::Rgb([
+            ((x / 4) % 2 * 90) as u8 + 60,
+            20,
+            ((y / 4) % 2 * 70) as u8 + 40,
+        ])
+    });
+    let mut thumb_bytes = Vec::new();
+    image::DynamicImage::ImageRgb8(thumb)
+        .write_to(
+            &mut std::io::Cursor::new(&mut thumb_bytes),
+            image::ImageFormat::Png,
+        )
+        .expect("缩略编码");
+
+    // DIY 卡组：主苏联 / 盟美国，官方 3 张 + DIY 20 行（19 张库内 + 1 张缺卡）——
+    // |DIY| 段 ~350 字符实测换行；23 张不满一行，空位线框断言有明确边界。
+    let a = data.by_import_code["7Z"].clone();
+    let b = data.by_import_code["bP"].clone();
+    let c = data.by_import_code["8i"].clone();
+    let library_codes: Vec<String> = (0..19)
+        .map(|i| format!("202612161200{:X}{:X}AA", i % 16, i / 16))
+        .collect();
+    let mut rows: Vec<(String, u8)> = vec![(a, 1), (b, 1), (c, 1)];
+    rows.extend(library_codes.iter().map(|c| (c.clone(), 1u8)));
+    rows.push((code_missing.to_owned(), 1));
+    let mut deck = deck_of(
+        "T80 DIY卡组取证".into(),
+        Nation::SovietUnion,
+        Nation::UnitedStates,
+        None,
+        rows,
+    );
+    let official_cards: Vec<(String, u8)> = deck
+        .cards
+        .iter()
+        .filter(|(id, _)| data.card(id).is_some())
+        .map(|(k, v)| (k.clone(), *v))
+        .collect();
+
+    // 纯官方回归（T45 口径）：同卡表官方模式 + 纯官方码 → 单行小字 = 974 高、HQ 末格。
+    let official = kz_core::build_code(deck.main_nation, deck.ally_nation, &official_cards, &data)
+        .expect("官方段");
+    let plain_png = render_with_diy_assets(&deck, &data, &official, &[], None, &thumb_bytes);
+    let plain_img = image::load_from_memory(&plain_png)
+        .expect("PNG 可解码")
+        .to_rgb8();
+    assert_eq!(plain_img.height(), 974, "官方版式单行小字（回归）");
+    let (lx, ly) = cell_origin(&plain_img, 39, 58);
+    assert!(
+        !is_bg(mean(&plain_img, lx, ly + 20, 3, 40)),
+        "官方 HQ 末格线框"
+    );
+
+    deck.mode = kz_core::MODE_DIY.into();
+
+    // 含 DIY 段的码：19 张库内码（码序 = BTreeMap 同序）+ 1 张缺卡码。
+    let mut diy: Vec<(String, u8)> = library_codes.iter().map(|c| (c.clone(), 1u8)).collect();
+    diy.push((code_missing.to_owned(), 1));
+    let full_code = build_code_with_diy(
+        deck.main_nation,
+        deck.ally_nation,
+        &official_cards,
+        &diy,
+        &data,
+    )
+    .expect("混合码");
+    assert!(full_code.contains(DIY_SEG), "码含 |DIY| 段：{full_code}");
+    assert!(
+        full_code.len() > 200,
+        "|DIY| 段变长实测（len = {}）",
+        full_code.len()
+    );
+
+    let png = render_with_diy_assets(&deck, &data, &full_code, &diy, Some(&shots), &thumb_bytes);
+    let img = image::load_from_memory(&png).expect("PNG 可解码").to_rgb8();
+
+    // 产品 101：|DIY| 段变长 → 副标题换行 → 标题区加高、卡图整体下移。
+    assert!(
+        img.height() > 974,
+        "码顶右缘换行 → 高度 974 → {}",
+        img.height()
+    );
+    // height = 2·MARGIN + header_h + 4·CELL_H + 3·GAP → header_h 反推。
+    let header_h = img.height() - MARGIN * 2 - 4 * CELL_H - 3 * 8;
+    assert!(header_h > 58, "标题区加高一行：header_h = {header_h}");
+    // 网格坐标断言：HQ 格 0（线框 + 图标）、卡牌格 1 起（官方 3 张展开 → cell 1–3）。
+    let (hx, hy) = cell_origin(&img, 0, header_h);
+    assert!(
+        !is_bg(mean(&img, hx + 20, hy + CELL_H / 2 - 20, 40, 40)),
+        "HQ 首格图标/线框"
+    );
+    let (c1x, c1y) = cell_origin(&img, 1, header_h);
+    assert!(
+        !is_bg(mean(&img, c1x + 8, c1y + 8, 40, 40)),
+        "卡牌从第 2 格起"
+    );
+    // 库内 DIY 槽（cell 4 = 第 1 张库内码，官方 3 张之后）：条纹缩略，非底色非线框。
+    let (dx, dy) = cell_origin(&img, 4, header_h);
+    assert!(
+        !is_bg(mean(&img, dx + 40, dy + 40, 60, 60)),
+        "库内 DIY 卡槽画缩略卡图"
+    );
+    // 缺 DIY 码槽（3 官方 + 20 DIY = 23 张 → 末卡 = cell 23）= 线框：左边线在、内部近底色。
+    let (mx, my) = cell_origin(&img, 23, header_h);
+    assert!(!is_bg(mean(&img, mx, my + 20, 3, 40)), "缺卡槽线框左边线");
+    assert!(
+        is_bg(mean(&img, mx + 30, my + 20, 30, 30)),
+        "缺卡槽内部无线框外内容"
+    );
+    // 不足 10 张的行后面空位线框（24 张卡+HQ → 第 24 格起全空位）。
+    let (bx, by) = cell_origin(&img, 24, header_h);
+    assert!(!is_bg(mean(&img, bx, by + 20, 3, 40)), "空位左边线");
+    assert!(
+        is_bg(mean(&img, bx + 30, by + 20, 30, 30)),
+        "空位内部近底色"
+    );
+}
+
+/// T80 取证装配（app.rs `render_deck_png` 同构）：官方段走卡图容器；`diy_bytes`
+/// 非空 = 库内码槽画条纹缩略、缺卡码槽 = None（线框）；`out` = Some 落 shots。
+#[allow(clippy::too_many_arguments)]
+fn render_with_diy_assets(
+    deck: &Deck,
+    data: &OfficialData,
+    code: &str,
+    diy: &[(String, u8)],
+    out: Option<&Path>,
+    thumb_bytes: &[u8],
+) -> Vec<u8> {
+    let core_slots = kz_core::deck_image::deck_image_slots(deck, data);
+    let diy_codes: Vec<&str> = diy.iter().map(|(c, _)| c.as_str()).collect();
+    // 官方卡图走容器（cards.zip）+ 目录回落，与 app.rs card_images 同一读链。
+    let cards = kz_media::CardSource::open(
+        data_dir().join("卡牌图片_images"),
+        Some(data_dir().join("cards.zip")),
+    );
+    let assets: Vec<(Option<Vec<u8>>, Option<PathBuf>)> = core_slots
+        .iter()
+        .map(|s| match s {
+            DeckImageSlot::Card(id) => {
+                if let Some(card) = data.card(id) {
+                    return (cards.read(&card.image_rel), icon_path(card.nation));
+                }
+                if diy_codes.contains(&id.as_str()) && *id != "ZZZZZZZZZZZZZZZZ" {
+                    return (Some(thumb_bytes.to_vec()), icon_path(Nation::SovietUnion));
+                }
+                (None, icon_path(deck.main_nation))
+            }
+            DeckImageSlot::Hq { nation, .. } | DeckImageSlot::Blank { nation } => {
+                (None, icon_path(*nation))
+            }
+        })
+        .collect();
+    let slots: Vec<ImageSlot<'_>> = core_slots
+        .iter()
+        .zip(&assets)
+        .map(|(s, (img, icon))| match s {
+            DeckImageSlot::Card(_) => ImageSlot::Card {
+                image: img.as_deref(),
+                icon: icon.as_deref(),
+            },
+            DeckImageSlot::Hq { label, .. } => ImageSlot::Frame {
+                icon: icon.as_deref(),
+                label,
+            },
+            DeckImageSlot::Blank { .. } => ImageSlot::Frame {
+                icon: icon.as_deref(),
+                label: "",
+            },
+        })
+        .collect();
+    let fonts_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/fonts");
+    let regular =
+        std::fs::read(fonts_dir.join("SourceHanSansSC-Regular.subset.ttf")).expect("字体");
+    let bold = std::fs::read(fonts_dir.join("SourceHanSansSC-Medium.subset.ttf")).expect("字体");
+    let fonts = resolve_fonts(None, &regular, &bold);
+    let subtitle = kz_core::nation_line(deck.main_nation, deck.ally_nation, false);
+    let spec = DeckImageSpec {
+        title: &deck.name,
+        subtitle: &subtitle,
+        code,
+        slots: &slots,
+    };
+    let png = render_png(
+        &spec,
+        &FontBytes {
+            regular: &fonts.regular,
+            bold: &fonts.bold,
+        },
+    )
+    .expect("渲染成功");
+    if let Some(dir) = out {
+        std::fs::create_dir_all(dir).expect("建 shots 目录");
+        std::fs::write(dir.join("T80-DIY卡组图.png"), &png).expect("落 shots");
+    }
+    png
+}
