@@ -10,13 +10,14 @@ pub(super) struct PreviousFrame {
     ppp: f32,
     time: Instant,
     prims: Vec<ClippedPrimitive>,
+    metas: Vec<Option<MeshBbox>>,
 }
 
-// 两端内容相同的图元不影响差分。中间有新增、删除或重排时，取新旧裁剪区的并集。
+// 两端内容相同的图元不影响差分。中间有新增、删除或重排时，取新旧图元可见范围的并集。
 // 只缩小提交区域，内存缓冲每帧仍完整绘制。没有变化时也全量提交以响应系统重画。
 fn damage(
-    old: &[ClippedPrimitive],
-    new: &[ClippedPrimitive],
+    (old, old_bounds): (&[ClippedPrimitive], &[Option<MeshBbox>]),
+    (new, new_bounds): (&[ClippedPrimitive], &[Option<MeshBbox>]),
     ppp: f32,
     w: u32,
     h: u32,
@@ -34,27 +35,60 @@ fn damage(
         .zip(new.iter().rev())
         .take_while(same)
         .count();
+    let old = &old[..old.len() - tail];
+    let new = &new[..new.len() - tail];
     let mut rect = egui::Rect::NOTHING;
-    for p in old[..old.len() - tail]
-        .iter()
-        .chain(&new[..new.len() - tail])
-    {
-        rect = rect.union(p.clip_rect);
+    // 复用光栅化时已算好的物理包围盒。取新旧两帧与裁剪区的交集，
+    // 贴着裁剪边界的零宽交集也要保留。
+    let mut include = |p: &ClippedPrimitive, bbox: Option<MeshBbox>| {
+        let mut bounds = p.clip_rect * ppp;
+        if let Some(b) = bbox {
+            bounds = bounds.intersect(egui::Rect::from_min_max(
+                egui::pos2(b.x0, b.y0),
+                egui::pos2(b.x1, b.y1),
+            ));
+        }
+        if !bounds.is_negative() {
+            rect = rect.union(bounds);
+        }
+    };
+    for (i, p) in old.iter().enumerate() {
+        if old.len() != new.len() || !same(&(p, &new[i])) {
+            include(p, old_bounds[start + i]);
+            if old.len() == new.len() {
+                include(&new[i], new_bounds[start + i]);
+            }
+        }
+    }
+    if old.len() != new.len() {
+        for (i, p) in new.iter().enumerate() {
+            include(p, new_bounds[start + i]);
+        }
     }
     if !rect.is_positive() {
         return None;
     }
     // 光栅化包含右、下边界，向外取整并保留一个物理像素余量。
-    let x = ((rect.min.x * ppp).floor() as u32).saturating_sub(1);
-    let y = ((rect.min.y * ppp).floor() as u32).saturating_sub(1);
-    let right = ((rect.max.x * ppp).ceil() as u32).saturating_add(1).min(w);
-    let bottom = ((rect.max.y * ppp).ceil() as u32).saturating_add(1).min(h);
+    let x = (rect.min.x.floor() as u32).saturating_sub(1);
+    let y = (rect.min.y.floor() as u32).saturating_sub(1);
+    let right = (rect.max.x.ceil() as u32).saturating_add(1).min(w);
+    let bottom = (rect.max.y.ceil() as u32).saturating_add(1).min(h);
     Some(softbuffer::Rect {
         x,
         y,
         width: right.checked_sub(x)?.try_into().ok()?,
         height: bottom.checked_sub(y)?.try_into().ok()?,
     })
+}
+
+fn mesh_bounds(prims: &[ClippedPrimitive], ppp: f32) -> Vec<Option<MeshBbox>> {
+    prims
+        .iter()
+        .map(|p| match &p.primitive {
+            Primitive::Mesh(m) => Some(mesh_bbox(m, ppp)),
+            _ => None,
+        })
+        .collect()
 }
 
 impl SwApp {
@@ -142,6 +176,7 @@ impl SwApp {
             .expect("resize");
         let mut buf = self.surface.buffer_mut().expect("buffer");
         let stride = w as usize;
+        let metas;
         {
             let data: &mut [u32] = &mut buf;
             // 清屏色沿用原 clear_color 语义（X5 纸底）；最高字节必须 0（P1-5）。
@@ -157,13 +192,7 @@ impl SwApp {
             // D1：mesh bbox 每帧算一次（原本每带重算一遍顶点 bbox，16 带 = 16×）；
             // 统计计数只在 KARZS_FPS 下累加（热路径原子操作归零）。
             let stats = self.fps_log;
-            let metas: Vec<Option<MeshBbox>> = prims
-                .iter()
-                .map(|prim| match &prim.primitive {
-                    egui::epaint::Primitive::Mesh(m) => Some(mesh_bbox(m, ppp)),
-                    _ => None,
-                })
-                .collect();
+            metas = mesh_bounds(&prims, ppp);
             data.par_chunks_mut(band * stride)
                 .enumerate()
                 .flat_map(|(bi, rows)| {
@@ -215,7 +244,7 @@ impl SwApp {
                     && p.ppp == ppp
                     && t0.saturating_duration_since(p.time) < std::time::Duration::from_millis(50)
             })
-            .and_then(|p| damage(&p.prims, &prims, ppp, w, h));
+            .and_then(|p| damage((&p.prims, &p.metas), (&prims, &metas), ppp, w, h));
         if let Some(rect) = region {
             buf.present_with_damage(&[rect]).expect("present");
         } else {
@@ -226,6 +255,7 @@ impl SwApp {
             ppp,
             time: Instant::now(),
             prims,
+            metas,
         });
         self.seg.present += seg_t0.elapsed().as_secs_f32() * 1000.0;
         if !self.painted_once {
@@ -357,13 +387,42 @@ impl SwApp {
 mod tests {
     use super::*;
 
+    fn damage(
+        old: &[ClippedPrimitive],
+        new: &[ClippedPrimitive],
+        ppp: f32,
+        w: u32,
+        h: u32,
+    ) -> Option<softbuffer::Rect> {
+        super::damage(
+            (old, &mesh_bounds(old, ppp)),
+            (new, &mesh_bounds(new, ppp)),
+            ppp,
+            w,
+            h,
+        )
+    }
+
     fn item(x: f32, id: u64) -> ClippedPrimitive {
+        let clip_rect = egui::Rect::from_min_size(egui::pos2(x, 1.0), egui::vec2(10.0, 4.0));
+        let mut mesh = egui::epaint::Mesh::with_texture(egui::TextureId::Managed(id));
+        mesh.add_rect_with_uv(clip_rect, egui::Rect::ZERO, egui::Color32::WHITE);
         ClippedPrimitive {
-            clip_rect: egui::Rect::from_min_size(egui::pos2(x, 1.0), egui::vec2(10.0, 4.0)),
-            primitive: Primitive::Mesh(egui::epaint::Mesh::with_texture(egui::TextureId::Managed(
-                id,
-            ))),
+            clip_rect,
+            primitive: Primitive::Mesh(mesh),
         }
+    }
+
+    #[test]
+    fn damage_uses_visible_bounds_and_skips_stable_middle() {
+        let mut a = [item(10.0, 0), item(70.0, 1), item(30.0, 2)];
+        let mut b = [item(15.0, 0), item(70.0, 1), item(35.0, 2)];
+        for p in a.iter_mut().chain(&mut b) {
+            p.clip_rect = egui::Rect::EVERYTHING;
+        }
+        b[2].clip_rect.max.x = 41.0;
+        let r = damage(&a, &b, 1.0, 100, 50).expect("两处变化");
+        assert_eq!((r.x, r.y, r.width.get(), r.height.get()), (9, 0, 33, 6));
     }
 
     #[test]

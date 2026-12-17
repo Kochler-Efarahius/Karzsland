@@ -132,6 +132,17 @@ pub(super) fn rasterize_mesh(
             verts[*i1 as usize],
             verts[*i2 as usize],
         );
+        // 大网格可能横跨几十个任务。先仅用纵坐标剔除带外三角，
+        // 避免为每个任务重复传递顶点、转换横坐标和计算完整包围盒。
+        let ay = a.pos.y * ppp;
+        let by = b.pos.y * ppp;
+        let cy = c.pos.y * ppp;
+        if (ay < cy0s && by < cy0s && cy < cy0s) || (ay > cy1s && by > cy1s && cy > cy1s) {
+            if stats {
+                TRI_SKIPPED.fetch_add(1, Ordering::Relaxed);
+            }
+            continue;
+        }
         raster_tri(
             data, stride, sw, sh, &phys_clip, a, b, c, img, ppp, y_off, start, stats,
         );
@@ -414,9 +425,14 @@ fn modulate(color: [u32; 4], texel: &[u8; 4]) -> [u32; 4] {
 /// 水平纹理行，白色顶点不调色，不透明像素直接覆盖。保留透明边缘的预乘混合。
 fn sample_row(dst: &mut [u32], rgba: &[u8], color: [u32; 4], mut u: f32, du: f32) {
     let row = rgba.as_chunks::<4>().0;
+    // 图片宽度在 u32 范围内。热循环只转换到 32 位，再拓宽为数组索引，
+    // 避免 x64 上每像素执行浮点到无符号 64 位的转换。
+    let width = row.len() as f32;
+    let last = row.len() - 1;
+    let index = |u: f32| ((u * width) as u32 as usize).min(last);
     if color == [255; 4] {
         for pixel in dst {
-            let [r, g, b, a] = row[texel_index(u, row.len())];
+            let [r, g, b, a] = row[index(u)];
             *pixel = if a == 255 {
                 u32::from_be_bytes([a, r, g, b])
             } else {
@@ -426,7 +442,7 @@ fn sample_row(dst: &mut [u32], rgba: &[u8], color: [u32; 4], mut u: f32, du: f32
         }
     } else {
         for pixel in dst {
-            let texel = &row[texel_index(u, row.len())];
+            let texel = &row[index(u)];
             *pixel = over(modulate(color, texel), *pixel);
             u += du;
         }
@@ -536,6 +552,45 @@ mod tests {
         for part in [1, 13, 16, 21] {
             assert_eq!(whole, render(part));
         }
+    }
+
+    #[test]
+    fn triangles_touching_task_and_clip_edges_match_full_pass() {
+        let mut mesh = egui::Mesh::default();
+        for y in [0.0, 3.2, 6.4, 9.6, 12.8] {
+            mesh.add_colored_rect(
+                egui::Rect::from_min_size(egui::pos2(1.0, y), egui::vec2(5.0, 3.2)),
+                egui::Color32::from_white_alpha(128),
+            );
+        }
+        let bbox = mesh_bbox(&mesh, 1.25);
+        let clip = egui::Rect::from_min_max(egui::pos2(0.0, 3.2), egui::pos2(8.0, 12.8));
+        let tex = TexTable::new();
+        let render = |step: usize| {
+            let mut pixels = vec![0; 10 * 20];
+            for (i, rows) in pixels.chunks_mut(step * 10).enumerate() {
+                rasterize_mesh(
+                    rows,
+                    10,
+                    10,
+                    step as u32,
+                    &clip,
+                    &mesh,
+                    1.25,
+                    &tex,
+                    0,
+                    i * step,
+                    20,
+                    &bbox,
+                    false,
+                );
+            }
+            pixels
+        };
+        let full = render(20);
+        assert_ne!(full[4 * 10 + 3], 0);
+        assert_ne!(full[16 * 10 + 3], 0);
+        assert_eq!(render(4), full);
     }
 
     #[test]

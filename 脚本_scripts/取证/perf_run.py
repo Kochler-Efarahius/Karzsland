@@ -1,4 +1,5 @@
 """Windows P0，先执行 perf_build.py。所有测量子进程都使用新建的隔离用户目录。"""
+import argparse
 import ctypes as c
 from ctypes import wintypes
 import json
@@ -88,7 +89,7 @@ def frame_budget(dt, stages):
     return result
 
 
-def measure(label, user, page="home", frames=1):
+def measure(label, user, page="home", frames=1, *, exe=EXE):
     user.mkdir(exist_ok=True)
     if label != "fresh":
         (user / "state.json").write_text(json.dumps(dict(schema=1, last_page=page)))
@@ -97,7 +98,7 @@ def measure(label, user, page="home", frames=1):
     assets = ROOT / "crates/kz-app/assets"
     env.update(KARZS_SHOT_DIR=str(assets / "home-shots"), KARZS_ICON_DIR=str(assets / "nations"))
     start = time.perf_counter()
-    proc = subprocess.Popen([EXE], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    proc = subprocess.Popen([exe], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     guard = Timer(90, proc.kill)
     guard.start()
     result = {"label": label, "page": page}
@@ -159,21 +160,52 @@ def measure(label, user, page="home", frames=1):
         result.update(frame_budget(dt, stages[80:]))
         result.update(fps=round(1000/st.mean(dt), 1),
                       ms=[sorted(dt)[math.ceil(len(dt)*p)-1] for p in (.5,.95,.99)],
-                      draw_ms=round(st.mean(draw), 3),
+                      draw_ms=round(st.mean(draw), 3), worst_ms=max(dt),
                       private_ws_peak=[max(col) for col in zip(*mem)])
     print(result, flush=True)
     with (RUN / "results.jsonl").open("a", encoding="utf8") as out:
         print(json.dumps(result), file=out)
 
 
-measure("fresh", RUN / "fresh")
-work = RUN / "test"
-(work / "cache").mkdir(parents=True)
-measure("preheat", work, frames=0)
-seed(work / "user.db")
-for n in range(10):
-    measure(f"warm{n}", work)
-measure("idle", work, frames=0)
-for n in range(3):
-    for page in ["home", "cards", "decks", "board", "analysis", "diy"]:
-        measure(f"{page}{n}", work, page, 400)
+def multi_size(work, baseline):
+    """P8 通过隔离用户库设置逻辑窗口大小。实际物理尺寸以 READY 日志为准。"""
+    sizes = [(1024, 576), (1280, 720), (1440, 900)]
+    builds = [("new", EXE)]
+    if baseline:
+        builds.insert(0, ("base", baseline))
+    for n in range(4):
+        for size in sizes[n % 3:] + sizes[:n % 3]:
+            for page in ("cards", "home"):
+                for tag, exe in (reversed(builds) if n % 2 else builds):
+                    with sqlite3.connect(work / "user.db") as db:
+                        db.execute("INSERT OR REPLACE INTO settings(key,value_json) VALUES(?,?)",
+                                   ("window_size", json.dumps(size)))
+                    measure(f"{page}-{size[0]}-{tag}-{n}", work, page, 400, exe=exe)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--multi-size", action="store_true", help="单独复测三种窗口大小")
+    parser.add_argument("--baseline", type=Path, help="多尺寸模式下交替运行的旧版计时程序")
+    args = parser.parse_args()
+    if args.baseline and (not args.multi_size or not args.baseline.is_file()):
+        parser.error("--baseline 需要同时指定 --multi-size 和有效的旧版探针路径")
+    if not args.multi_size:
+        measure("fresh", RUN / "fresh")
+    work = RUN / "test"
+    (work / "cache").mkdir(parents=True)
+    measure("preheat", work, frames=0)
+    seed(work / "user.db")
+    if args.multi_size:
+        multi_size(work, args.baseline)
+        return
+    for n in range(10):
+        measure(f"warm{n}", work)
+    measure("idle", work, frames=0)
+    for n in range(3):
+        for page in ["home", "cards", "decks", "board", "analysis", "diy"]:
+            measure(f"{page}{n}", work, page, 400)
+
+
+if __name__ == "__main__":
+    main()
