@@ -1,5 +1,7 @@
 # 脚本_scripts/ · 工具脚本
 
+Windows 独立 Release 性能探针用 Python 3 依次执行 `取证/perf_build.py`、`取证/perf_run.py`，方法与场景见 [P0](../docs/07-验收/M2-首页与外壳收口_home/P0-性能基线.md)。
+
 本机工具脚本，按类分子文件夹；每个脚本独立可跑：`powershell -NoProfile -ExecutionPolicy Bypass -File <脚本路径>`。
 
 | 目录 | 管什么 |

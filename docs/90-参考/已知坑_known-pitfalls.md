@@ -108,3 +108,4 @@
 | 97 | **canvas 合成必须复刻 8-bit 预乘链**(T74 实证):premul=round(c·a/255)→over=round(dp·(255−sa)/255)→unpremul=round(p·255/a),三处 round 缺一不可;浮点直通在低 alpha 处色差可达 40——diy_render 全部图层走 composite.rs 同一链,新图层禁止自写合成 |
 | 98 | **kittest diy 系快照 AA/1px 抖动**(T80/T81 两度观察,#45 家族扩展):diy_skeleton 等含真渲染 1000×1404 纹理的快照在全量并行时偶发 1px 差异,单跑恒绿、stash 后 HEAD 基线同样复现——非代码回归;处置 = 全量复跑确认+单跑钉住,勿盲目重建快照 |
 | 99 | **素材甄别：通道存在 ≠ 真透明**（修订批三实锤，2026-12-17）：cornerIcon 11 件素材 `identify %A` 报 Blend（有 alpha 通道）但 `minima α=255` 全不透明 = 白底方块上卡；甄别用 `magick <file> -alpha extract -format '%[fx:round(minima*255)]'`（=255 即假透明）；旧库同名目录才是 4× 真透明版（diy.js `?v=4x` 缓存参数即指此）——从参照库拷素材后必须跑一遍 alpha minima 验证 |
+| 100 | **全新用户根缺 cache 子目录会跳过预热**（P0 实测）。直接创建 thumbs.zip 失败后降级读源图，已有空目录则预热 2 秒以上。sw 的首绘计时从装配后起算且可能命中进度页。 | 基线分开记录无目录、空目录和缓存命中三种路径，计时到首次通过预热并提交主界面。测量副本显式设置首页与图标目录，解码失败整轮作废。 |
