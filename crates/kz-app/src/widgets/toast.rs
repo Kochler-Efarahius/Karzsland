@@ -24,7 +24,9 @@ impl Kind {
     }
 }
 
-/// 单条提示的宿主（新提示替换旧条；多条队列等真实需要时再加）。
+/// 单条提示的宿主。单槽规则（需求方拍板 2026-12-18）：**维持单槽，后来的立刻
+/// 覆盖前一个（并重置 3.4s 计时），不排队**——调用方要保证重要信息并进同一条
+/// 文案（A6 F4 口径），不要指望连发两条都能被看到。
 #[derive(Default)]
 pub struct ToastHost {
     current: Option<(Kind, String, f64)>, // 类型、文本、出现时刻（ctx.time()）
@@ -35,7 +37,7 @@ impl ToastHost {
         Self { current: None }
     }
 
-    /// 弹出提示（3.4 秒后自动消失，M-03）。
+    /// 弹出提示（3.4 秒后自动消失，M-03）：立刻替换正在显示的那条并重置计时。
     pub fn show(&mut self, ctx: &Context, kind: Kind, text: impl Into<String>) {
         self.current = Some((kind, text.into(), ctx.time()));
     }
@@ -121,5 +123,25 @@ impl ToastHost {
                     anim::fade(fg, alpha),
                 );
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 单槽拍板（2026-12-18）：先 A 后 B（B 在 A 显示期到达），最终显示的是 B
+    /// ——立刻覆盖 + 计时重置（born 换成 B 的时刻）。
+    #[test]
+    fn later_toast_replaces_earlier_immediately() {
+        let ctx = Context::default();
+        let mut host = ToastHost::default();
+        host.show(&ctx, Kind::Success, "先到的 A");
+        assert_eq!(host.last_text(), Some("先到的 A"));
+        host.show(&ctx, Kind::Warn, "后到的 B");
+        assert_eq!(host.last_text(), Some("后到的 B"), "后来的应立刻覆盖前一个");
+        // 计时重置：槽里的出现时刻 = 最后一次 show 的时刻（同帧即同刻）。
+        let (_, _, born) = host.current.expect("应有当前条");
+        assert_eq!(born, ctx.time(), "覆盖时应重置计时");
     }
 }

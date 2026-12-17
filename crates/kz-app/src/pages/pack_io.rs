@@ -34,7 +34,10 @@ impl Default for PackExportPage {
 }
 
 impl PackExportPage {
+    /// 打开（A7 F3）：勾选随打开复位为默认不勾——上次留着「已勾选」直接导出会
+    /// 意外走含图的同步渲染。
     pub fn open(&mut self, now: f64) {
+        self.include_images = false;
         self.modal.open(now);
     }
 

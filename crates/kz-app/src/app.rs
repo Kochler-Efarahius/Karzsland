@@ -93,6 +93,15 @@ fn official_version() -> String {
         .unwrap_or_else(|| "—".into())
 }
 
+/// 导出浮层「官方卡组 N 套」的计数（R5a）：与 kz-store `pack_export` 的实跳口径
+/// 对齐——只数官方卡组，DIY 卡组导入导出都会跳过，不应计入。
+fn official_deck_count(decks: &[kz_core::Deck]) -> usize {
+    decks
+        .iter()
+        .filter(|d| d.mode == kz_core::MODE_OFFICIAL)
+        .count()
+}
+
 /// 官方数据加载：KARZS_DATA_DIR → 默认仓库旁 data/（S5 打包后 = exe 旁）。
 pub fn load_official() -> anyhow::Result<OfficialData> {
     let root = data_root();
@@ -1655,7 +1664,10 @@ impl App {
                     }
                 }
                 // Esc 关最上面那一层：确认浮层 > 新建卡组浮层 > 加入卡组浮层 >
-                // 送入白板浮层 > 卡牌库放大浮层（M-06：点遮罩、点 ×、按 Esc 走同一套）。
+                // 送入白板浮层 > 回收站 / 封面 / 导出 / 导入报告 / DIY 导入报告 >
+                // 卡牌库放大浮层（M-06：点遮罩、点 ×、按 Esc 走同一套；A6 F5 拍板
+                // 「一并收」——后三者在拍板前不在链上）。DIY 报告壳只在 DIY 页逐帧
+                // 重绘（show 里才有 finish），臂加页守卫防止离页时吞掉 Esc。
                 Some(widgets::hotkeys::Action::CloseOverlay) if self.confirm.active() => {
                     self.confirm.close(ctx.time());
                 }
@@ -1667,6 +1679,24 @@ impl App {
                 }
                 Some(widgets::hotkeys::Action::CloseOverlay) if self.deck_new.active() => {
                     self.deck_new.close(ctx.time());
+                }
+                Some(widgets::hotkeys::Action::CloseOverlay) if self.deck_trash.active() => {
+                    self.deck_trash.close(ctx.time());
+                }
+                Some(widgets::hotkeys::Action::CloseOverlay) if self.deck_cover.active() => {
+                    self.deck_cover.close(ctx.time());
+                }
+                Some(widgets::hotkeys::Action::CloseOverlay) if self.pack_export.active() => {
+                    self.pack_export.close(ctx.time());
+                }
+                Some(widgets::hotkeys::Action::CloseOverlay) if self.pack_report.active() => {
+                    self.pack_report.close(ctx.time());
+                }
+                Some(widgets::hotkeys::Action::CloseOverlay)
+                    if self.route.current == pages::Page::Diy
+                        && self.diy_editor.zip_report.active() =>
+                {
+                    self.diy_editor.zip_report.close(ctx.time());
                 }
                 Some(widgets::hotkeys::Action::CloseOverlay)
                     if self.route.current == pages::Page::Cards =>
@@ -2121,7 +2151,9 @@ impl App {
 
         // zip 导出勾选浮层（T51 / #101⑤ B 方案）：确认 → rfd 保存 → pack_export。
         if self.pack_export.active() {
-            if let Some(include_images) = self.pack_export.show(ui, self.decks.len()) {
+            if let Some(include_images) =
+                self.pack_export.show(ui, official_deck_count(&self.decks))
+            {
                 self.pack_export.close(ctx.time());
                 self.export_zip(ctx, include_images);
             }
@@ -2615,6 +2647,8 @@ impl App {
 
     /// T47 粘贴导入（产品 110 / 草图 G2）：读剪贴板 → `parse_deck_batch` 多码批量建组，
     /// 无浮层；违规内容警告但允许保存（产品 110 口径，接口 `decks/import` 维持 M5 契约）。
+    /// 结果只发一条 toast（A6 F4：单槽同帧第二条会顶掉第一条——级别与文案在
+    /// [`Self::paste_import_toast`] 集中选）。
     fn paste_import_from_clipboard(&mut self, ctx: &egui::Context) {
         let text = self.clipboard.get().unwrap_or_default();
         if text.trim().is_empty() {
@@ -2628,13 +2662,32 @@ impl App {
                 .show(ctx, widgets::toast::Kind::Warn, "用户库未打开，无法导入");
             return;
         };
+        let now = kz_store::now_iso();
+        let (imported, failed, warned) =
+            Self::paste_import_decks(store, &batches, &self.data, &now);
+        self.refresh_decks(ctx);
+        let (kind, msg) = Self::paste_import_toast(imported, &failed, warned);
+        self.toast.show(ctx, kind, msg);
+    }
+
+    /// 粘贴导入落库核心（无 UI，测试直驱）：逐段建卡组写库。
+    /// 返回（成功套数，失败明细，含不合规卡的成功套数）。
+    fn paste_import_decks(
+        store: &mut kz_store::Store,
+        batches: &[kz_core::deckcode::DeckBatch],
+        data: &kz_core::OfficialData,
+        now: &str,
+    ) -> (usize, Vec<String>, usize) {
         let mut names: Vec<String> = store
             .deck_list()
             .map(|l| l.iter().map(|d| d.name.clone()).collect())
             .unwrap_or_default();
-        let now = kz_store::now_iso();
+        // 同名改名助手（拍板 2026-12-18）：与 zip 导入通道同走 kz-core
+        // `packs::unique_name`——#97③「名 = 文本名称行」口径不变，只在重名时 (2) 起号。
+        let mut taken: std::collections::BTreeSet<String> = names.iter().cloned().collect();
         let mut imported = 0usize;
         let mut failed: Vec<String> = Vec::new();
+        let mut warned = 0usize;
         for (bi, b) in batches.iter().enumerate() {
             if !b.errors.is_empty() {
                 failed.push(format!("第 {} 段解析失败", bi + 1));
@@ -2644,11 +2697,19 @@ impl App {
                 failed.push(format!("第 {} 段缺主国/盟国", bi + 1));
                 continue;
             };
-            let name = b.name.clone().unwrap_or_else(|| {
-                let n = kz_core::deck::next_default_import_name(&names);
-                names.push(n.clone());
-                n
-            });
+            let name = match b.name.clone() {
+                Some(n) => {
+                    let n = kz_core::packs::unique_name(&n, &mut taken);
+                    names.push(n.clone());
+                    n
+                }
+                None => {
+                    let n = kz_core::deck::next_default_import_name(&names);
+                    names.push(n.clone());
+                    taken.insert(n.clone());
+                    n
+                }
+            };
             let mut deck = kz_core::Deck {
                 id: kz_store::new_deck_id(),
                 name,
@@ -2668,11 +2729,11 @@ impl App {
                 main_cap: None,
                 ally_cap: None,
                 ally_gold_allowed: None,
-                created_at: now.clone(),
-                updated_at: now.clone(),
+                created_at: now.to_owned(),
+                updated_at: now.to_owned(),
             };
             // 产品 110：违规 = 警告但允许保存（problems 非空仍写库）。
-            let problems = kz_core::deck::import_cards_into(&mut deck, &b.cards, &self.data);
+            let problems = kz_core::deck::import_cards_into(&mut deck, &b.cards, data);
             // T80：`|DIY|` 段码入表（库内 / 库外都原样保留——缺卡由编辑器缺卡行提示）。
             for (code, n) in &b.diy {
                 deck.add_card(code, *n);
@@ -2682,20 +2743,36 @@ impl App {
                 continue;
             }
             if !problems.is_empty() {
-                self.toast.show(
-                    ctx,
-                    widgets::toast::Kind::Warn,
-                    format!("「{}」含不合规卡，已按原样保存", deck.name),
-                );
+                warned += 1;
             }
             imported += 1;
         }
-        self.refresh_decks(ctx);
+        (imported, failed, warned)
+    }
+
+    /// 结果提示（单条，A6 F4 拍板 2026-12-18）：按结果选级别——全部失败 Error /
+    /// 部分失败或含违规 Warn / 全部成功 Success；成功数与警告并进同一条文案
+    /// （产品 110「违规给警告但允许保存」口径；措辞全部复用既有字）。
+    fn paste_import_toast(
+        imported: usize,
+        failed: &[String],
+        warned: usize,
+    ) -> (widgets::toast::Kind, String) {
         let mut msg = format!("已从剪贴板导入 {imported} 套卡组");
         if !failed.is_empty() {
             msg.push_str(&format!("；{}", failed.join("、")));
         }
-        self.toast.show(ctx, widgets::toast::Kind::Success, msg);
+        if warned > 0 {
+            msg.push_str(&format!("；{warned} 套含不合规卡，已按原样保存"));
+        }
+        let kind = if imported == 0 {
+            widgets::toast::Kind::Error
+        } else if !failed.is_empty() || warned > 0 {
+            widgets::toast::Kind::Warn
+        } else {
+            widgets::toast::Kind::Success
+        };
+        (kind, msg)
     }
 
     // ===== T50 回收站 =====
@@ -3040,6 +3117,16 @@ impl App {
             self.open_restore_confirm(ctx, name);
         }
         if std::mem::take(&mut self.settings_page.open_trash_request) {
+            // 无库闸（R5a 第 5 条，A8 对齐项）：同函数备份 / 恢复都有 Warn，此处补齐
+            // ——不开空浮层。
+            if self.store.is_none() {
+                self.toast.show(
+                    ctx,
+                    widgets::toast::Kind::Warn,
+                    "用户库未打开，无法打开回收站",
+                );
+                return;
+            }
             let entries = self
                 .store
                 .as_ref()
@@ -3796,5 +3883,157 @@ mod restore_backup_join {
             "恢复后卡组应回到备份时点（d2 被换掉）"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// B4b（2026-12-18）：导入导出流程与浮层关闭的回归测试（A6 F4 / #97③ / R5a 第 2、5 条）。
+/// 粘贴导入的 UI 入口读系统剪贴板（测试不碰真实剪贴板），落库与提示经
+/// [`App::paste_import_decks`] / [`App::paste_import_toast`] 两个无 UI 函数直驱；
+/// 「只有一条 toast」由调用点单次 show 保证（循环内不发警告条）。
+#[cfg(test)]
+mod b4b_paste_and_trash {
+    use super::*;
+
+    fn empty_data() -> OfficialData {
+        kz_core::OfficialData::build(Vec::new(), Vec::new(), Vec::new()).expect("空数据集应可构建")
+    }
+
+    fn deck(id: &str, name: &str, mode: &str) -> kz_core::Deck {
+        kz_core::Deck {
+            id: id.into(),
+            name: name.into(),
+            mode: mode.into(),
+            main_nation: kz_core::Nation::SovietUnion,
+            ally_nation: kz_core::Nation::UnitedStates,
+            hq_name: None,
+            cards: Default::default(),
+            cover_card_id: None,
+            highlighted: false,
+            main_cap: None,
+            ally_cap: None,
+            ally_gold_allowed: None,
+            created_at: "2026-12-18T00:00:00Z".into(),
+            updated_at: "2026-12-18T00:00:00Z".into(),
+        }
+    }
+
+    /// 有名有国家的合法批（空数据集下 0 张卡 = 空卡组，正常入库）。
+    fn batch(name: Option<&str>) -> kz_core::deckcode::DeckBatch {
+        kz_core::deckcode::DeckBatch {
+            name: name.map(str::to_owned),
+            main: Some(kz_core::Nation::SovietUnion),
+            ally: Some(kz_core::Nation::UnitedStates),
+            hq: None,
+            cards: Vec::new(),
+            diy: Vec::new(),
+            errors: Vec::new(),
+        }
+    }
+
+    fn bad_batch() -> kz_core::deckcode::DeckBatch {
+        kz_core::deckcode::DeckBatch {
+            errors: vec!["bad".to_owned()],
+            ..kz_core::deckcode::DeckBatch::default()
+        }
+    }
+
+    fn temp_store(tag: &str) -> (std::path::PathBuf, kz_store::Store) {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("kz-b4b-{tag}-{}-{nanos}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = kz_store::Store::open(&dir.join("user.db")).expect("开临时用户库");
+        (dir, store)
+    }
+
+    const NOW: &str = "2026-12-18T00:00:00Z";
+
+    /// A6 F4：全部失败 → 一条 Error（修前末尾恒 Success，失败明细混在成功提示里）。
+    #[test]
+    fn paste_import_all_failed_is_error() {
+        let data = empty_data();
+        let (_dir, mut store) = temp_store("all-fail");
+        let (imported, failed, warned) =
+            App::paste_import_decks(&mut store, &[bad_batch()], &data, NOW);
+        assert_eq!(imported, 0);
+        assert_eq!(warned, 0);
+        let (kind, msg) = App::paste_import_toast(imported, &failed, warned);
+        assert!(
+            matches!(kind, widgets::toast::Kind::Error),
+            "全部失败应为 Error"
+        );
+        assert!(msg.contains("第 1 段解析失败"), "应含失败明细：{msg}");
+        assert!(!msg.contains("已按原样保存"), "无违规不应提违规：{msg}");
+    }
+
+    /// A6 F4：部分失败 → 单条 Warn，文案同时含成功数与失败明细（修前恒 Success，
+    /// 且同帧两条互相顶掉）。单条 = 函数只产出一个（级别, 文案）对，调用点只 show 一次。
+    #[test]
+    fn paste_import_partial_failure_is_single_warn_with_counts() {
+        let data = empty_data();
+        let (_dir, mut store) = temp_store("partial");
+        let (imported, failed, warned) =
+            App::paste_import_decks(&mut store, &[batch(Some("好套")), bad_batch()], &data, NOW);
+        assert_eq!(imported, 1);
+        assert_eq!(failed.len(), 1);
+        let (kind, msg) = App::paste_import_toast(imported, &failed, warned);
+        assert!(
+            matches!(kind, widgets::toast::Kind::Warn),
+            "部分失败应为 Warn"
+        );
+        assert!(msg.contains("已从剪贴板导入 1 套卡组"), "应含成功数：{msg}");
+        assert!(msg.contains("第 2 段解析失败"), "应含失败明细：{msg}");
+    }
+
+    /// 需求方拍板 2026-12-18：文本通道卡组名与 zip 通道同走 kz-core `packs::unique_name`
+    /// ——#97③「名 = 文本名称行」口径不变，只在重名时 (2) 起号。
+    #[test]
+    fn paste_import_same_name_twice_second_gets_paren_two() {
+        let data = empty_data();
+        let (_dir, mut store) = temp_store("same-name");
+        App::paste_import_decks(&mut store, &[batch(Some("同名套"))], &data, NOW);
+        App::paste_import_decks(&mut store, &[batch(Some("同名套"))], &data, NOW);
+        let mut names: Vec<String> = store
+            .deck_list()
+            .expect("列卡组")
+            .iter()
+            .map(|d| d.name.clone())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            vec!["同名套".to_owned(), "同名套 (2)".to_owned()],
+            "第二次同名导入应得 (2)"
+        );
+    }
+
+    /// R5a 第 2 条：导出浮层「官方卡组 N 套」只数官方（DIY 会被跳过，不应计入）。
+    #[test]
+    fn official_deck_count_skips_diy_decks() {
+        let decks = vec![
+            deck("d1", "官方套", kz_core::MODE_OFFICIAL),
+            deck("d2", "DIY 套", kz_core::MODE_DIY),
+        ];
+        assert_eq!(official_deck_count(&decks), 1, "DIY 卡组不应计入官方数");
+    }
+
+    /// R5a 第 5 条：无库「打开回收站」→ Warn、不开浮层（对齐同函数备份 / 恢复的闸）。
+    #[test]
+    fn open_trash_without_store_warns_and_stays_closed() {
+        let ctx = egui::Context::default();
+        let mut app = build_app_ctx(
+            &ctx,
+            empty_data(),
+            false,
+            Some(std::path::PathBuf::from("kz-b4b-no-media")),
+            state::AppState::default(),
+            None,
+        );
+        app.settings_page.open_trash_request = true;
+        app.settings_after_show(&ctx);
+        assert!(!app.deck_trash.active(), "无库不应打开回收站浮层");
+        assert_eq!(app.toast.last_text(), Some("用户库未打开，无法打开回收站"));
     }
 }
