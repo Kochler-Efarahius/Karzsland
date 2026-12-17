@@ -220,7 +220,7 @@ pub(super) fn raster_tri(
     // 常量采样判定：无纹理（=白 texel），或三顶点 uv 全同（epaint 0.38 白 texel
     // 并入 fonts atlas——纯色 rect 的 uv 恒指向同一 texel，读一次即常量；
     // 1×1 纹理任意 uv 亦然）。α=255 → 整行 fill（memset 级）；α<255 → 行内
-    // 常量 src-over（blend8 None 路径 ~10 条指令 vs 全路径 40 条）。
+    // 常量 src-over，避免逐像素采样。
     let const_texel: Option<[u8; 4]> = match img {
         None => Some([255, 255, 255, 255]),
         Some((px, tw, th)) if a.uv == b.uv && b.uv == c.uv => {
@@ -266,9 +266,8 @@ pub(super) fn raster_tri(
                     let bits = (255 << 24) | (col[0] << 16) | (col[1] << 8) | col[2];
                     data[row + x0 as usize..=row + x1 as usize].fill(bits);
                 } else {
-                    for x in x0..=x1 {
-                        let i = row + x as usize;
-                        data[i] = blend8(col, None, 0.0, 0.0, data[i]);
+                    for dst in &mut data[row + x0 as usize..=row + x1 as usize] {
+                        *dst = over(col, *dst);
                     }
                 }
             }
@@ -279,6 +278,10 @@ pub(super) fn raster_tri(
         }
     }
 
+    // 卡面、图标和文字通常只用一种顶点色。保留原来的边插值、像素覆盖与 UV
+    // 累加顺序，跳过逐像素四通道浮点插值。旋转图片仍按每个像素的 v 采样。
+    let tint =
+        (a.color == b.color && b.color == c.color).then(|| a.color.to_array().map(u32::from));
     // ── 渐变/纹理路径（60fps 方案②：行内增量递推替代逐像素除法与 lerp 乘法）。
     let edge =
         |p: &egui::epaint::Vertex, q: &egui::epaint::Vertex, y: f32| -> (f32, f32, f32, [f32; 4]) {
@@ -348,6 +351,20 @@ pub(super) fn raster_tri(
         let du = (ub - ua) * inv;
         let dv = (vb - va) * inv;
         let (mut uu, mut vv) = (ua + (ub - ua) * dk * inv, va + (vb - va) * dk * inv);
+        let pixels = &mut data[row + x0 as usize..=row + x1 as usize];
+        if let (Some(color), Some((tex, width, height))) = (tint, img) {
+            if dv == 0.0 {
+                let start = texel_index(vv, *height) * *width * 4;
+                sample_row(pixels, &tex[start..start + *width * 4], color, uu, du);
+            } else {
+                for dst in pixels {
+                    *dst = blend8(color, img, uu, vv, *dst);
+                    uu += du;
+                    vv += dv;
+                }
+            }
+            continue;
+        }
         let mut c = [
             ca[0] + (cb[0] - ca[0]) * dk * inv,
             ca[1] + (cb[1] - ca[1]) * dk * inv,
@@ -360,14 +377,14 @@ pub(super) fn raster_tri(
             (cb[2] - ca[2]) * inv,
             (cb[3] - ca[3]) * inv,
         ];
-        for x in x0..=x1 {
+        for dst in pixels {
             let cc = [
                 ((c[0] + 0.5).clamp(0.0, 255.0)) as u32,
                 ((c[1] + 0.5).clamp(0.0, 255.0)) as u32,
                 ((c[2] + 0.5).clamp(0.0, 255.0)) as u32,
                 ((c[3] + 0.5).clamp(0.0, 255.0)) as u32,
             ];
-            data[row + x as usize] = blend8(cc, img, uu, vv, data[row + x as usize]);
+            *dst = blend8(cc, img, uu, vv, *dst);
             uu += du;
             vv += dv;
             c[0] += dcl[0];
@@ -381,27 +398,54 @@ pub(super) fn raster_tri(
     }
 }
 
-/// egui 标准混合：src = 顶点色 × 纹理色（分量乘，均预乘）；out = src + dst×(1−src.a)。
-pub(super) fn blend8(
-    color: [u32; 4],
-    img: Option<&(Vec<u8>, usize, usize)>,
-    u: f32,
-    v: f32,
-    dst: u32,
-) -> u32 {
-    let (mut sr, mut sg, mut sb, mut sa) = (color[0], color[1], color[2], color[3]);
-    if let Some((px, tw, th)) = img {
-        let tu = (u.clamp(0.0, 1.0) * (*tw as f32)).floor() as isize;
-        let tv = (v.clamp(0.0, 1.0) * (*th as f32)).floor() as isize;
-        let xi = tu.clamp(0, *tw as isize - 1) as usize;
-        let yi = tv.clamp(0, *th as isize - 1) as usize;
-        let off = (yi * *tw + xi) * 4;
-        let p = &px[off..off + 4];
-        sr = sr * p[0] as u32 / 255;
-        sg = sg * p[1] as u32 / 255;
-        sb = sb * p[2] as u32 / 255;
-        sa = sa * p[3] as u32 / 255;
+/// 归一化 UV 最近邻采样。浮点转无符号整数自带负数归零与向下截断。
+#[inline]
+fn texel_index(uv: f32, size: usize) -> usize {
+    ((uv * size as f32) as usize).min(size - 1)
+}
+
+#[inline]
+fn modulate(color: [u32; 4], texel: &[u8; 4]) -> [u32; 4] {
+    std::array::from_fn(|i| color[i] * u32::from(texel[i]) / 255)
+}
+
+/// 水平纹理行，白色顶点不调色，不透明像素直接覆盖。保留透明边缘的预乘混合。
+fn sample_row(dst: &mut [u32], rgba: &[u8], color: [u32; 4], mut u: f32, du: f32) {
+    let row = rgba.as_chunks::<4>().0;
+    if color == [255; 4] {
+        for pixel in dst {
+            let [r, g, b, a] = row[texel_index(u, row.len())];
+            *pixel = if a == 255 {
+                u32::from_be_bytes([a, r, g, b])
+            } else {
+                over([r, g, b, a].map(u32::from), *pixel)
+            };
+            u += du;
+        }
+    } else {
+        for pixel in dst {
+            let texel = &row[texel_index(u, row.len())];
+            *pixel = over(modulate(color, texel), *pixel);
+            u += du;
+        }
     }
+}
+
+#[inline]
+fn blend8(color: [u32; 4], img: Option<&(Vec<u8>, usize, usize)>, u: f32, v: f32, dst: u32) -> u32 {
+    let src = match img {
+        Some((px, tw, th)) => {
+            let idx = texel_index(v, *th) * *tw + texel_index(u, *tw);
+            modulate(color, &px.as_chunks::<4>().0[idx])
+        }
+        None => color,
+    };
+    over(src, dst)
+}
+
+/// 预乘混合，含加色像素（alpha 为零但 RGB 非零），保留原来的整数舍入。
+#[inline]
+fn over([sr, sg, sb, sa]: [u32; 4], dst: u32) -> u32 {
     let dr = (dst >> 16) & 0xFF;
     let dg = (dst >> 8) & 0xFF;
     let db = dst & 0xFF;
@@ -413,4 +457,52 @@ pub(super) fn blend8(
     let g = (sg + div255(dg * inv)).min(255);
     let b = (sb + div255(db * inv)).min(255);
     (255 << 24) | (r << 16) | (g << 8) | b
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // P4 的采样和混合公式，单独计算以检测边缘采样、舍入和加色差异。
+    fn reference(color: [u32; 4], tex: &[u8], u: f32, dst: u32) -> u32 {
+        let width = tex.len() / 4;
+        let i = ((u.clamp(0.0, 1.0) * width as f32).floor() as usize).min(width - 1);
+        let src: [u32; 4] = std::array::from_fn(|c| color[c] * u32::from(tex[i * 4 + c]) / 255);
+        let channel = |c: usize, shift: u32| {
+            (src[c] + ((dst >> shift) & 255) * (255 - src[3]) / 255).min(255)
+        };
+        0xff00_0000 | channel(0, 16) << 16 | channel(1, 8) << 8 | channel(2, 0)
+    }
+
+    #[test]
+    fn row_matches_reference_for_tints_transparency_and_reversed_uv() {
+        let tex: Vec<_> = (0..=255u8).flat_map(|a| [a / 3, a / 2, 7, a]).collect();
+        for color in [[255; 4], [120, 0, 97, 132], [0; 4], [255, 127, 11, 0]] {
+            for (u, du) in [(-0.2, 0.003), (1.2, -0.003), (1.0, 0.0), (0.0, 0.0)] {
+                let mut pixels = [0x0031_71af; 512];
+                sample_row(&mut pixels, &tex, color, u, du);
+                let mut x = u;
+                for actual in pixels {
+                    assert_eq!(actual, reference(color, &tex, x, 0x0031_71af));
+                    x += du;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn non_square_texture_clamps_both_axes() {
+        let texture = ((1..=6u8).flat_map(|r| [r, 2, 3, 255]).collect(), 3, 2);
+        for (u, v, expected) in [
+            (-1.0, -0.5, 1),
+            (1.0, 0.0, 3),
+            (0.4, 0.5, 5),
+            (1.25, 2.0, 6),
+        ] {
+            assert_eq!(
+                blend8([255; 4], Some(&texture), u, v, 0),
+                0xff00_0203 | expected << 16
+            );
+        }
+    }
 }

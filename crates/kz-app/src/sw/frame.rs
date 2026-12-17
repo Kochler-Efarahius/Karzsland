@@ -94,7 +94,6 @@ impl SwApp {
             let bg = crate::style::BG;
             let bg_bits = ((bg.r() as u32) << 16) | ((bg.g() as u32) << 8) | bg.b() as u32;
             let seg_t0 = Instant::now();
-            data.fill(bg_bits);
             // 行带并行（rayon，报备理由见 Cargo.toml）：每带独立光栅化全部 mesh——
             // src-over 逐像素独立无跨界混合，带间零同步；带外三角被 bbox 早退砍。
             let n_bands = rayon::current_num_threads().clamp(1, 16);
@@ -109,11 +108,11 @@ impl SwApp {
                     _ => None,
                 })
                 .collect();
-            let bands: Vec<&mut [u32]> = data.chunks_mut(band * stride).collect();
-            bands
-                .into_par_iter()
+            data.par_chunks_mut(band * stride)
                 .enumerate()
                 .for_each(|(bi, band_slice)| {
+                    // 每条带由同一线程清屏并绘制，避免主线程先串行写完整个缓冲。
+                    band_slice.fill(bg_bits);
                     let y_off = (bi * band) as i32;
                     let band_h = (band_slice.len() / stride) as u32;
                     let y0 = y_off as f32;
