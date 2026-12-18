@@ -258,18 +258,19 @@ impl SwApp {
         self.seg.present += seg_t0.elapsed().as_secs_f32() * 1000.0;
         if !self.painted_once {
             let elapsed_ms = self.main_start.elapsed().as_millis() as u64;
+            let draw_ms = t0.elapsed().as_millis() as u64;
             self.painted_once = true;
             #[cfg(windows)]
             crate::splash::finish();
             tracing::info!(
                 elapsed_ms,
-                draw_ms = t0.elapsed().as_millis() as u64,
+                draw_ms,
+                ui_ms = self.seg.ui.round() as u64,
+                raster_ms = self.seg.mesh.round() as u64,
+                present_ms = self.seg.present.round() as u64,
                 "主界面首次提交"
             );
-            println!(
-                "[sw] main→主界面首次提交 = {} ms",
-                self.main_start.elapsed().as_millis()
-            );
+            println!("[sw] 进程创建→主界面首次提交 = {elapsed_ms} ms");
             let _ = std::io::stdout().flush();
             // 仅在真正提交首帧后启动，命中时不复制卡表。
             self.app

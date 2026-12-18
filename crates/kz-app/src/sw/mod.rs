@@ -1,6 +1,6 @@
 //! 软渲染主路径（唯一渲染后端，决策 #66：S0 spike 三数字通过 → S1 真机迁移 →
 //! 删 glow/eframe 执行）：winit + egui-winit + softbuffer（GDI BitBlt）驱动
-//! **真实 App**——构造走 `app::build_app_ctx`，与 kittest 同一份渲染路径；
+//! **真实 App**——构造走 `app::build_app`，与 kittest 同一份渲染路径；
 //! 光栅化器自写（egui tessellation 输出 → CPU 扫描线 → present）。
 //!
 //! 事件驱动：egui `set_request_repaint_callback` → EventLoopProxy → 立即
@@ -110,6 +110,18 @@ impl SwApp {
 
         // 真实 App：bin 同款构造（state.json 启动落点）。
         let st = crate::state::AppState::load(&crate::state::AppState::state_path());
+        let resources = crate::app::prepare_resources(&egui_ctx, true, None);
+        let egui_state = EguiWinitState::new(
+            egui_ctx.clone(),
+            egui::ViewportId::ROOT,
+            el,
+            None,
+            None,
+            None,
+        );
+        let sb_ctx = softbuffer::Context::new(window.clone()).expect("softbuffer ctx");
+        let surface = Surface::new(&sb_ctx, window.clone()).expect("softbuffer surface");
+
         // T26：用户库句柄进 App（T27 卡组页起用）；坏库自愈提示首帧转 toast。
         let (data, report) = startup
             .join()
@@ -124,7 +136,7 @@ impl SwApp {
             }
             None => (None, None),
         };
-        let mut app = crate::app::build_app_ctx(&egui_ctx, data, true, None, st, store);
+        let mut app = crate::app::build_app(&egui_ctx, resources, data, st, store);
         app.startup_recovery = recovery;
         app.window_hwnd = window_hwnd(&window);
         // T84 窗口尺寸记忆：启动应用保存的尺寸（逻辑像素；缺键 = 程序默认不动），
@@ -135,17 +147,6 @@ impl SwApp {
                 window.request_inner_size(winit::dpi::LogicalSize::new(f64::from(w), f64::from(h)));
         }
         clamp_initial_height(&window);
-
-        let egui_state = EguiWinitState::new(
-            egui_ctx.clone(),
-            egui::ViewportId::ROOT,
-            el,
-            None,
-            None,
-            None,
-        );
-        let sb_ctx = softbuffer::Context::new(window.clone()).expect("softbuffer ctx");
-        let surface = Surface::new(&sb_ctx, window.clone()).expect("softbuffer surface");
 
         Self {
             app,

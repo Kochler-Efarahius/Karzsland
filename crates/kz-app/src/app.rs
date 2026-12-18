@@ -98,12 +98,41 @@ fn official_deck_count(decks: &[kz_core::Deck]) -> usize {
         .count()
 }
 
+/// 按完整行拆分卡表。并行收集保持块顺序；坏数据交给同一解析器串行定位全局行号。
+fn parse_cards(bytes: &[u8]) -> Result<Vec<kz_core::Card>, kz_core::KzError> {
+    use rayon::prelude::*;
+    const BLOCK: usize = 128 * 1024;
+    if bytes.len() <= BLOCK {
+        return load_official_from_reader(bytes);
+    }
+    let mut rest = bytes;
+    let mut blocks = Vec::new();
+    while let Some(tail) = rest.get(BLOCK..) {
+        let Some(end) = tail.iter().position(|&b| b == b'\n') else {
+            break;
+        };
+        let (block, next) = rest.split_at(BLOCK + end + 1);
+        blocks.push(block);
+        rest = next;
+    }
+    if !rest.is_empty() {
+        blocks.push(rest);
+    }
+    let parsed: Result<Vec<_>, _> = blocks
+        .into_par_iter()
+        .map(load_official_from_reader)
+        .collect();
+    match parsed {
+        Ok(parts) => Ok(parts.into_iter().flatten().collect()),
+        Err(_) => load_official_from_reader(bytes),
+    }
+}
+
 /// 官方数据加载：KARZS_DATA_DIR → 默认仓库旁 data/（S5 打包后 = exe 旁）。
 pub fn load_official() -> anyhow::Result<OfficialData> {
     let root = data_root();
-    let cards = load_official_from_reader(
-        std::fs::File::open(root.join("官方导出_official/cards.jsonl"))
-            .context("打开 cards.jsonl")?,
+    let cards = parse_cards(
+        &std::fs::read(root.join("官方导出_official/cards.jsonl")).context("读取 cards.jsonl")?,
     )
     .context("解析 cards")?;
     let relations = load_relations_from_reader(
@@ -436,8 +465,7 @@ pub struct App {
     pub startup_decks_error: Option<String>,
 }
 
-/// 后端中立构造入口（S1 解耦；删 glow #66 后 = 唯一构造入口）：bin（sw 主路径）与
-/// kittest（with_context_setup）各自建好 Context 后都走这里，App 渲染路径只有一份。
+/// 数据已就绪的构造入口。与桌面启动共用资源准备和 App 构造。
 /// `media_img_dir = Some(空路径)` 时瓦片全灰底（T95 快照确定性，坑 #35 同款）；
 /// `with_preheat`：bin = true（读取已有缩略图缓存）；测试 = false（headless 直接进主界面）；
 /// `state`：调用方加载好传入（bin 读盘 / 测试手造——测试不碰真档）。
@@ -447,8 +475,25 @@ pub fn build_app_ctx(
     with_preheat: bool,
     media_img_dir: Option<PathBuf>,
     state: state::AppState,
-    mut store: Option<kz_store::Store>,
+    store: Option<kz_store::Store>,
 ) -> App {
+    let resources = prepare_resources(ctx, with_preheat, media_img_dir);
+    build_app(ctx, resources, data, state, store)
+}
+
+pub(crate) struct StartupResources {
+    media: CardMedia,
+    card_images: Arc<kz_media::CardSource>,
+    test_fonts: bool,
+    with_preheat: bool,
+}
+
+/// 只读卡图和已有缓存的目录，不等用户库。缺失的缩略图仍由首帧提交后触发生成。
+pub(crate) fn prepare_resources(
+    ctx: &egui::Context,
+    with_preheat: bool,
+    media_img_dir: Option<PathBuf>,
+) -> StartupResources {
     let img_dir = media_img_dir
         .clone()
         .unwrap_or_else(|| data_root().join("卡牌图片_images"));
@@ -458,9 +503,23 @@ pub fn build_app_ctx(
     });
     // 卡图容器与卡图目录同级（data/cards.zip）；测试目录下若无容器 → 目录回落 → 灰底。
     let cards_zip = Some(img_dir.with_file_name("cards.zip"));
-    let source = Arc::new(kz_media::CardSource::open(img_dir.clone(), cards_zip));
-    let card_images = Arc::clone(&source);
+    let card_images = Arc::new(kz_media::CardSource::open(img_dir, cards_zip));
     style::install(ctx, dev_fonts());
+    StartupResources {
+        media: CardMedia::new(ctx.clone(), Arc::clone(&card_images), thumbs_zip),
+        card_images,
+        test_fonts: media_img_dir.is_some(),
+        with_preheat,
+    }
+}
+
+pub(crate) fn build_app(
+    ctx: &egui::Context,
+    resources: StartupResources,
+    data: OfficialData,
+    state: state::AppState,
+    mut store: Option<kz_store::Store>,
+) -> App {
     // 卡组缓存（T27）：store 有则读一次；无库（快照/降级）= 空。排序同写后刷新
     // （规则在 kz-core `sort_for_library`，接口列表与界面共用）。
     // 读失败 ≠ 没有卡组：让卡组库保持空态会让用户以为数据全丢（还会往同一个库上重建），
@@ -497,7 +556,6 @@ pub fn build_app_ctx(
     // refresh_diy_index 重建）。thumb_rel 以绝对路径落位——kz-media CardSource
     // 目录回落 `root.join(rel)` 对绝对路径整体替换，官方容器 / 目录链路不受影响。
     let diy = load_diy_index(store.as_ref());
-    let media = CardMedia::new(ctx.clone(), source, thumbs_zip);
     let mut cards = pages::cards::CardsPage::new(&data);
     // 卡牌列表默认形式（T84 / CARDS_LIST_FORM / 产品 13「设置可选默认形式」）：
     // 键只定初始值，会话内侧栏手动切换仍内存态、不回写键。
@@ -541,7 +599,7 @@ pub fn build_app_ctx(
     // 测试走 build_app_with 恒 false = 终态，快照确定性不随时钟漂移。
     let mut home = pages::home::HomePage::new();
     home.center_idx = center_idx;
-    home.entrance_pending = with_preheat;
+    home.entrance_pending = resources.with_preheat;
     // 设置页（T82）：启动读一次键表（容错回落默认），减少动效旗标随之装配。
     let mut settings_page = pages::settings::SettingsPage::default();
     settings_page.reload(store.as_ref());
@@ -639,8 +697,8 @@ pub fn build_app_ctx(
         today_card,
         wall_cards,
         official_version,
-        media,
-        card_images,
+        media: resources.media,
+        card_images: resources.card_images,
         top_bar,
         toast: widgets::toast::ToastHost::new(),
         hotkeys,
@@ -674,7 +732,7 @@ pub fn build_app_ctx(
             ctx.clone(),
             pages::diy::DiyAssets {
                 card_make_dir: data_root().join("diy-assets/CardMake"),
-                font_roots: diy_font_roots(media_img_dir.is_some()),
+                font_roots: diy_font_roots(resources.test_fonts),
             },
         ),
         pending_confirm: PendingConfirm::DeleteDeck,

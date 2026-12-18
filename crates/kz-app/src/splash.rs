@@ -216,12 +216,10 @@ mod tests {
     fn offline_splash_contains_title_and_stage() {
         let frame = paint("正在加载卡牌");
         assert_eq!(frame.len(), (W * H * 4) as usize);
+        let (pixels, _) = frame.as_chunks::<4>();
         for rows in [210..252, 252..305] {
-            assert!(frame
-                .chunks_exact(W as usize * 4)
-                .skip(rows.start)
-                .take(rows.len())
-                .any(|row| row.chunks_exact(4).any(|p| p[0] < 150)));
+            let region = &pixels[rows.start * W as usize..rows.end * W as usize];
+            assert!(region.iter().any(|p| p[0] < 150));
         }
     }
 }

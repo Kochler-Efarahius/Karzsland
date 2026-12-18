@@ -512,6 +512,10 @@ fn latest_backup(backups_dir: &Path) -> Option<std::path::PathBuf> {
 /// 坏份不占保留名额也不参与轮换（backup.rs 同款纪律，坑 #110；A1 审计 F2）。
 fn prune_backups(backups_dir: &Path) {
     let mut names = list_backup_names(backups_dir);
+    // 新副本在发布前已校验。连坏份一起数也没超限时，无须再逐个打开 SQLite。
+    if names.len() <= BACKUP_KEEP {
+        return;
+    }
     names.retain(|n| crate::backup::backup_valid(&backups_dir.join(n)));
     while names.len() > BACKUP_KEEP {
         let oldest = names.remove(0);
