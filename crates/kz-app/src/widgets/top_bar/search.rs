@@ -111,8 +111,6 @@ impl TopBar {
                 };
                 // 回车选首条（T91 挂账闭环，M1 收口）：下拉开着且有结果时 Enter = 点第一行
                 // （点选 / 回车两条路同参——任务卡 T91 步骤 3；卡组模式空态不响应）。
-                // 回车选首条（T91 挂账闭环，M1 收口）：下拉开着且有结果时 Enter = 点第一行
-                // （点选 / 回车两条路同参——任务卡 T91 步骤 3；卡组模式空态不响应）。
                 // 两条路的下标域不同：卡牌 = data.cards 下标，卡组 = decks 下标——必须按模式分支。
                 let enter = ui.ctx().input(|i| i.key_pressed(Key::Enter));
                 if enter && !results.is_empty() {
@@ -144,6 +142,8 @@ impl TopBar {
                         ))
                         .show(ui, |ui| {
                             ui.set_min_width(resp.rect.width());
+                            // 结果整行可点，名称和费用标签不能抢走行点击。
+                            ui.style_mut().interaction.selectable_labels = false;
                             if results.is_empty() {
                                 let empty = match mode {
                                     SearchMode::Cards => "没有匹配的卡牌",

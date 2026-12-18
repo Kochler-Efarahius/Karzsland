@@ -29,7 +29,14 @@ impl Kind {
 /// 文案（A6 F4 口径），不要指望连发两条都能被看到。
 #[derive(Default)]
 pub struct ToastHost {
-    current: Option<(Kind, String, f64)>, // 类型、文本、出现时刻（ctx.time()）
+    current: Option<Toast>,
+}
+
+struct Toast {
+    kind: Kind,
+    text: String,
+    requested_frame: u64,
+    born: Option<f64>,
 }
 
 impl ToastHost {
@@ -39,30 +46,46 @@ impl ToastHost {
 
     /// 弹出提示（3.4 秒后自动消失，M-03）：立刻替换正在显示的那条并重置计时。
     pub fn show(&mut self, ctx: &Context, kind: Kind, text: impl Into<String>) {
-        self.current = Some((kind, text.into(), ctx.time()));
+        self.current = Some(Toast {
+            kind,
+            text: text.into(),
+            requested_frame: ctx.cumulative_frame_nr(),
+            born: None,
+        });
+        ctx.request_repaint();
     }
 
     /// 最近一次提示文本（不管存活期；测试断言「show 被触发」用）。
     pub fn last_text(&self) -> Option<&str> {
-        self.current.as_ref().map(|(_, t, _)| t.as_str())
+        self.current.as_ref().map(|toast| toast.text.as_str())
     }
 
     /// App::ui 每帧调用（画在顶栏之后、页面之上）。
     pub fn draw(&mut self, ctx: &Context) {
-        let Some((kind, text, born)) = &self.current else {
+        let Some(toast) = &mut self.current else {
             return;
         };
+        // 原生另存为等同步操作返回时，当前帧的时间仍是打开对话框前的时间。
+        // show 已请求下一帧，从新帧开始计时，避免用户选路径耗尽提示的显示期。
+        if toast.requested_frame == ctx.cumulative_frame_nr() {
+            return;
+        }
+        let born = *toast.born.get_or_insert_with(|| ctx.time());
+        let kind = toast.kind;
+        let text = &toast.text;
         const HOLD: f64 = 3.4;
-        let elapsed = (ctx.time() - *born) as f32;
-        let visible = (elapsed as f64) < HOLD;
+        let elapsed = ctx.time() - born;
+        let visible = elapsed < HOLD;
 
         // 出现段：手动时间插值——egui animate 对**新 id 首帧直接返回目标值**（动画管理器
         // None 分支 from=to=target），带时间戳盐的 id 永远是新 id，淡入会整段跳过；
-        // 手动插值 + 未到位时 request_repaint。到位后不再请求（静止零重绘语义保持）。
+        // 淡入结束后只预约到期唤醒，否则无输入时事件循环会一直睡眠。
         let open = style::MOTION_SMALL.open_dur;
-        let appear_t = (elapsed / open).clamp(0.0, 1.0);
+        let appear_t = (elapsed as f32 / open).clamp(0.0, 1.0);
         if appear_t < 1.0 {
             ctx.request_repaint();
+        } else if visible {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(HOLD - elapsed));
         }
         let appear = (style::MOTION_SMALL.open_ease)(appear_t);
         // 存活开关：超时置 off → 原地淡出（egui 动画，id 已在首帧插入，反向有动画）。
@@ -130,6 +153,45 @@ impl ToastHost {
 mod tests {
     use super::*;
 
+    #[test]
+    fn idle_toast_schedules_expiry_and_resets_on_replacement() {
+        let ctx = Context::default();
+        let mut host = ToastHost::new();
+        let frame = |host: &mut ToastHost, now, message: Option<&str>| {
+            let input = egui::RawInput {
+                time: Some(now),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |_| {
+                if let Some(text) = message {
+                    host.show(&ctx, Kind::Success, text);
+                }
+                host.draw(&ctx);
+            });
+            out.textures_delta.clear();
+            out.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+        };
+        frame(&mut host, 0.0, Some("A"));
+        frame(&mut host, 0.0, None);
+        for i in 1..10 {
+            frame(&mut host, i as f64 / 10.0, None);
+        }
+        let delay = frame(&mut host, 1.0, None).as_secs_f64();
+        assert!((2.35..=2.4).contains(&delay), "idle delay = {delay}");
+        frame(&mut host, 2.0, Some("B"));
+        // 模拟另存为阻塞 10 秒。下一个有效帧从 12 秒开始。
+        for i in 120..134 {
+            frame(&mut host, i as f64 / 10.0, None);
+        }
+        let delay = frame(&mut host, 13.4, None).as_secs_f64();
+        assert!((1.95..=2.0).contains(&delay), "reset delay = {delay}");
+        frame(&mut host, 15.399, None);
+        assert_eq!(host.last_text(), Some("B"));
+        assert!(frame(&mut host, 15.4, None).is_zero());
+        frame(&mut host, 15.7, None);
+        assert_eq!(host.last_text(), None);
+    }
+
     /// 单槽拍板（2026-12-18）：先 A 后 B（B 在 A 显示期到达），最终显示的是 B
     /// ——立刻覆盖 + 计时重置（born 换成 B 的时刻）。
     #[test]
@@ -140,8 +202,6 @@ mod tests {
         assert_eq!(host.last_text(), Some("先到的 A"));
         host.show(&ctx, Kind::Warn, "后到的 B");
         assert_eq!(host.last_text(), Some("后到的 B"), "后来的应立刻覆盖前一个");
-        // 计时重置：槽里的出现时刻 = 最后一次 show 的时刻（同帧即同刻）。
-        let (_, _, born) = host.current.expect("应有当前条");
-        assert_eq!(born, ctx.time(), "覆盖时应重置计时");
+        assert_eq!(host.current.expect("应有当前条").born, None);
     }
 }

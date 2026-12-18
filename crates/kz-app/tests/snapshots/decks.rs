@@ -746,6 +746,41 @@ fn deck_new_pick_then_create_at_125() {
     });
 }
 
+/// T28 修订后，再点主国清空两国。相同组合连续创建时编号递增。
+#[test]
+fn deck_new_reselect_and_number_two_decks() {
+    let mut h = store_harness("new-twice", &[]);
+    h.run();
+    for number in 1..=2 {
+        goto_decks(&mut h);
+        with_app_mut(&h, |a| a.decks_page.requested_new = true);
+        h.run();
+        for label in ["苏联", "波兰", "苏联"] {
+            h.get_by_label(label).click();
+            h.run();
+        }
+        with_app(&h, |a| {
+            assert_eq!((a.deck_new.main, a.deck_new.ally), (None, None));
+        });
+        assert!(h
+            .get_by_label("创建并进入编辑器")
+            .accesskit_node()
+            .is_disabled());
+        for label in ["苏联", "波兰", "创建并进入编辑器"] {
+            h.get_by_label(label).click();
+            h.run();
+        }
+        with_app(&h, |a| {
+            assert_eq!(a.route.current, kz_app::pages::Page::DeckEdit);
+            let decks = a.store.as_ref().unwrap().deck_list().unwrap();
+            assert_eq!(decks.len(), number);
+            let id = a.deck_edit.deck_id().unwrap();
+            let deck = decks.iter().find(|d| d.id == id).unwrap();
+            assert_eq!(deck.name, format!("苏联卡组 {number}"));
+        });
+    }
+}
+
 /// T33 首页接入卡组（决策 #71）：卡组库里选中的卡组 = 动态列「上一次的卡组」；从动态列点进去
 /// = 回卡组库并定位到它；卡组删了动态列清空（显示「无」）。数据条的卡组数见 home_footer 快照。
 #[test]

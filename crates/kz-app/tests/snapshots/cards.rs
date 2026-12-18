@@ -312,4 +312,250 @@ fn cards_zoom_today_caption() {
     h.get_by_label("放大卡牌").click();
     h.run();
     assert!(h.query_by_label(&expected).is_some(), "{expected}");
+    click_painted(&mut h, "×");
+    assert!(h.query_by_label(&expected).is_none());
+    h.get_by_label("放大卡牌").click();
+    h.run();
+    assert!(h.query_by_label(&expected).is_some());
+    h.key_press(egui::Key::Escape);
+    h.run();
+    assert!(h.query_by_label(&expected).is_none());
+    assert!(with_app(&h, |a| a.cards.selected_id() == Some("v1_flying_bomb")));
+}
+
+// 部分控件用 painter 自绘。按当帧文字定位点击，不依赖字体宽度或固定窗口坐标。
+fn painted(h: &Harness<'_, HeldApp>, label: &str) -> egui::Pos2 {
+    painted_in(h, label, |_| true)
+}
+
+fn painted_in(
+    h: &Harness<'_, HeldApp>,
+    label: &str,
+    accept: impl Fn(egui::Pos2) -> bool,
+) -> egui::Pos2 {
+    h.output()
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == label => {
+                let center = t.pos + t.galley.rect.center().to_vec2();
+                (s.clip_rect.contains(center) && accept(center)).then_some(center)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("视口未绘制 {label}"))
+}
+
+fn click_painted(h: &mut Harness<'_, HeldApp>, label: &str) {
+    let pos = painted(h, label);
+    click_at(h, pos);
+}
+
+fn click_at(h: &mut Harness<'_, HeldApp>, pos: egui::Pos2) {
+    h.event(egui::Event::PointerMoved(pos));
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run();
+    }
+}
+
+#[test]
+fn cards_list_compact_and_grid_roundtrip() {
+    use kz_core::settings::CardsListForm;
+    let mut h = harness_1440();
+    h.run();
+    click_painted(&mut h, "列表");
+    assert_eq!(with_app(&h, |a| a.cards.list_form()), CardsListForm::Spread);
+    click_painted(&mut h, "紧凑");
+    assert_eq!(
+        with_app(&h, |a| a.cards.list_form()),
+        CardsListForm::Compact
+    );
+    click_painted(&mut h, "卡片");
+    painted(&h, "页面行数");
+}
+
+#[test]
+fn cards_search_and_filter_chip_clear() {
+    let mut h = harness_1440();
+    let count =
+        |h: &Harness<'static, HeldApp>| with_app_mut(h, |a| a.cards.hit_count(&a.data, &a.diy));
+    with_app_mut(&h, |a| a.cards.filter.search = "T-34".into());
+    h.run();
+    assert!((1..1745).contains(&count(&h)));
+    h.get_by_label("搜索 T-34 ×").click();
+    h.run();
+    assert_eq!(count(&h), 1745);
+    h.get_by_label("苏联 293").click();
+    h.run();
+    assert_eq!(count(&h), 293);
+    let five = with_app(&h, |a| {
+        a.data
+            .cards
+            .iter()
+            .filter(|c| c.nation == Nation::SovietUnion && c.cost == Some(5))
+            .count()
+    });
+    let branches = painted(&h, "兵种");
+    let bar = painted_in(&h, "5", |p| p.y > branches.y);
+    assert!(
+        h.output().shapes.iter().any(|s| matches!(&s.shape,
+        egui::Shape::Text(t) if t.galley.text() == five.to_string()
+        && (t.pos + t.galley.rect.center().to_vec2()).distance(bar + egui::vec2(0.0, 16.0)) < 1.0))
+    );
+    click_at(&mut h, bar);
+    assert_eq!(count(&h), five);
+    h.get_by_label(&format!("苏联 {five}"));
+    click_painted(&mut h, "单位");
+    assert!(count(&h) < five);
+    h.get_all_by_label("清除").next().unwrap().click();
+    h.run();
+    assert_eq!(count(&h), five);
+    h.get_by_label("国家 苏联 ×");
+    h.get_by_label("费用 5 ×").click();
+    h.run();
+    assert_eq!(count(&h), 293);
+    click_at(&mut h, bar);
+    h.get_by_label("清空全部").click();
+    h.run();
+    assert_eq!(count(&h), 1745);
+    assert!(h.query_by_label("清空全部").is_none());
+}
+
+#[test]
+fn cards_detail_copy_and_jump_to_related_tile() {
+    let mut h = harness(
+        egui::vec2(1440.0, 1100.0),
+        load_official().unwrap(),
+        AppState {
+            last_page: Some("cards".into()),
+            ..Default::default()
+        },
+        Some(PathBuf::from(".kittest-no-media")),
+    );
+    h.run();
+    with_app_mut(&h, |a| a.cards.jump_to("", "1081st_smolensk"));
+    h.run();
+    with_app(&h, |a| {
+        let c = a.data.card("1081st_smolensk").unwrap();
+        let category = format!(
+            "{} · {} · {} · {}",
+            kz_core::nation_label(c.nation),
+            c.card_type.trim_end_matches("单位"),
+            c.series,
+            kz_core::rarity_label(c.rarity)
+        );
+        for label in [
+            &category,
+            &c.name,
+            &c.english,
+            &c.text_flat,
+            &c.keywords.join(" · "),
+            "费用",
+            "攻击",
+            "防御",
+            "行动",
+            "导入码",
+            "卡池",
+            "关联卡",
+        ] {
+            painted_in(&h, label, |p| p.x > 1100.0);
+        }
+    });
+    h.get_by_label("复制导入码").click();
+    let mut copied = Vec::new();
+    for _ in 0..6 {
+        h.step();
+        for cmd in &h.output().platform_output.commands {
+            if let egui::OutputCommand::CopyText(text) = cmd {
+                copied.push(text.clone());
+            }
+        }
+    }
+    assert_eq!(copied, ["yZ"]);
+    click_painted(&mut h, "爆破");
+    assert!(with_app(&h, |a| a.cards.selected_id() == Some("blast")));
+    // 网格仅为选中瓦片绘制 14px 勾选角标。目标卡和来源卡相隔四费，原视口没有它。
+    assert!(
+        h.output().shapes.iter().any(|s| matches!(&s.shape,
+        egui::Shape::Rect(r) if r.rect.size() == egui::Vec2::splat(14.0)
+        && (260.0..1100.0).contains(&r.rect.center().x)
+        && s.clip_rect.contains(r.rect.center()))),
+        "关联卡需滚入网格"
+    );
+}
+
+#[test]
+fn cards_global_search_click_and_enter_select_first_hit() {
+    for enter in [true, false] {
+        let mut h = harness_1440();
+        h.run();
+        let (id, name) = with_app(&h, |a| {
+            let first = kz_core::search_hits(&a.data, "T-34", 1)[0];
+            let c = &a.data.cards[first];
+            (c.id.clone(), c.name.clone())
+        });
+        h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::S);
+        h.run();
+        h.event(egui::Event::Text("T-34".into()));
+        h.run();
+        assert!(with_app(&h, |a| a.top_bar.search_open));
+        if enter {
+            h.key_press(egui::Key::Enter);
+        } else {
+            click_painted(&mut h, &name);
+        }
+        h.run();
+        with_app(&h, |a| {
+            assert_eq!(a.route.current, kz_app::pages::Page::Cards);
+            assert_eq!(a.cards.filter.search, "T-34", "enter={enter}");
+            assert_eq!(a.cards.selected_id(), Some(id.as_str()));
+            assert!(!a.top_bar.search_open);
+        });
+    }
+}
+
+#[test]
+fn cards_global_search_click_deck_name_opens_panel() {
+    let deck = crate::editor::editor_deck(&load_official().unwrap());
+    let mut h = store_harness("search-deck-click", std::slice::from_ref(&deck));
+    // 从卡牌库搜索，避免同名卡组卡干扰下拉行定位，同时验证跨页跳转。
+    with_app_mut(&h, |a| a.route.switch_to(kz_app::pages::Page::Cards, 1.0));
+    h.run();
+    h.get_by_label("卡牌").click();
+    h.run();
+    with_app_mut(&h, |a| a.top_bar.debug_prime_search("苏美"));
+    h.run();
+    click_painted(&mut h, &deck.name);
+    with_app(&h, |a| {
+        assert_eq!(a.route.current, kz_app::pages::Page::Decks);
+        assert_eq!(a.decks_page.located.as_deref(), Some(deck.id.as_str()));
+        assert_eq!(a.decks_page.selected.as_deref(), Some(deck.id.as_str()));
+    });
+}
+
+#[test]
+fn cards_global_search_blocks_n_and_dismisses() {
+    for escape in [true, false] {
+        let mut h = harness_1440();
+        h.run();
+        h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::S);
+        h.run();
+        h.key_press(egui::Key::N);
+        h.event(egui::Event::Text("N".into()));
+        h.run();
+        assert!(with_app(&h, |a| a.top_bar.search_open && !a.deck_new.active()));
+        if escape {
+            h.key_press(egui::Key::Escape);
+        } else {
+            click_painted(&mut h, "页面行数");
+        }
+        h.run();
+        assert!(with_app(&h, |a| !a.top_bar.search_open && !a.deck_new.active()));
+    }
 }
