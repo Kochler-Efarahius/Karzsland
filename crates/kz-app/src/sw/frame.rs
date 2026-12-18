@@ -94,6 +94,10 @@ fn mesh_bounds(prims: &[ClippedPrimitive], ppp: f32) -> Vec<Option<MeshBbox>> {
 impl SwApp {
     pub(super) fn draw(&mut self, el: &ActiveEventLoop) {
         let t0 = Instant::now();
+        // 只在取证时记录真实绘制调用，不加定时器，不触发重绘。
+        if self.trace_draw {
+            tracing::info!(at_ms = self.main_start.elapsed().as_millis() as u64, "draw");
+        }
         // 取证句柄每帧喂入（F11 / KARZS_DEV_SHOT 用；双门 cfg 与 dev_shot 模块一致）。
         #[cfg(all(debug_assertions, feature = "dev-shot"))]
         {
@@ -259,11 +263,13 @@ impl SwApp {
         });
         self.seg.present += seg_t0.elapsed().as_secs_f32() * 1000.0;
         if !self.painted_once {
+            let elapsed_ms = self.main_start.elapsed().as_millis() as u64;
             self.painted_once = true;
             #[cfg(windows)]
             crate::splash::finish();
             tracing::info!(
-                elapsed_ms = self.main_start.elapsed().as_millis() as u64,
+                elapsed_ms,
+                draw_ms = t0.elapsed().as_millis() as u64,
                 "主界面首次提交"
             );
             println!(

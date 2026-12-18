@@ -1,0 +1,2 @@
+# 文本卡组逐字节往返的标准样例，format_text 固定输出 LF。
+"资料_reference/卡牌数据库_cards-md/卡组/宇 宙 苏.txt" text eol=lf

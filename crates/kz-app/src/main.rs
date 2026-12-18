@@ -25,6 +25,7 @@ fn main() -> Result<(), winit::error::EventLoopError> {
     let start = kz_app::splash::process_start();
     #[cfg(not(windows))]
     let start = Instant::now();
+    let entry_ms = start.elapsed().as_millis() as u64;
     let serve = std::env::args_os().nth(1).is_some_and(|v| v == "serve");
     if let Err(e) = kz_app::runtime::initialize() {
         if serve {
@@ -51,6 +52,7 @@ fn main() -> Result<(), winit::error::EventLoopError> {
     #[cfg(windows)]
     let _splash = kz_app::splash::watch(start);
     kz_app::logging::init(&user_root.join("logs"));
+    let paths_ms = start.elapsed().as_millis() as u64;
     std::thread::scope(|scope| {
         let startup = scope.spawn(|| {
             // A6 审计 F2：加载失败不再 expect 崩线程——release 无控制台、panic 不进
@@ -72,6 +74,7 @@ fn main() -> Result<(), winit::error::EventLoopError> {
                     std::process::exit(1);
                 }
             };
+            let data_ms = start.elapsed().as_millis() as u64;
             println!(
                 "Karzsland 卡兹大陆 v{} — 数据加载 {:?}（{} 卡）",
                 env!("CARGO_PKG_VERSION"),
@@ -93,7 +96,12 @@ fn main() -> Result<(), winit::error::EventLoopError> {
                     None
                 }
             };
-            tracing::info!(cards = data.cards.len(), "启动");
+            tracing::info!(
+                cards = data.cards.len(),
+                entry_ms, paths_ms, data_ms,
+                db_ms = start.elapsed().as_millis() as u64,
+                "启动"
+            );
             #[cfg(windows)]
             kz_app::splash::stage("正在准备主界面");
             (data, report)

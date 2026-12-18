@@ -128,7 +128,7 @@ fn paint(text: &str) -> Vec<u8> {
         H as u32,
         1.,
     );
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
         pixel[3] = 0;
     }

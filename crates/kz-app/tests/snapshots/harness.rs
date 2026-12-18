@@ -192,22 +192,35 @@ pub(crate) fn decks_harness_fast(
 pub(crate) fn editor_harness_images(
     size: egui::Vec2,
     decks: Vec<kz_core::Deck>,
-    tag: &str,
-) -> Harness<'static, HeldApp> {
-    let _ = tag;
-    harness_with(
+    snapshot: &'static str,
+) -> (Harness<'static, HeldApp>, String) {
+    let root = kz_app::app::data_root();
+    let mut data = load_official().expect("官方数据加载失败");
+    // #52 排除 cards.zip。干净检出仍跑完整交互、解码和像素比对，使用独立金样。
+    let (media, name) = if root.join("cards.zip").is_file()
+        && std::env::var_os("KARZS_TEST_PLACEHOLDER").is_none()
+    {
+        (root.join("卡牌图片_images"), snapshot.to_owned())
+    } else {
+        for card in &mut data.cards {
+            "placeholder.jpg".clone_into(&mut card.image_rel);
+        }
+        (root.join("diy-assets"), format!("{snapshot}_placeholder"))
+    };
+    let harness = harness_with(
         size,
-        load_official().expect("官方数据加载失败"),
+        data,
         AppState {
             last_page: Some("cards".into()),
             ..AppState::default()
         },
         Some(decks),
-        Some(kz_app::app::data_root().join("卡牌图片_images")),
+        Some(media),
         None,
         None,
         None,
-    )
+    );
+    (harness, name)
 }
 
 /// 带临时用户库的 harness：星标 / 删除 / 加入卡组要验证落库，快照用的 store=None 走不到

@@ -105,21 +105,58 @@ begin
   end;
 end;
 
+// 不删除、不改名。以写入及删除权限试开现有 EXE，确保可替换后才开始复制。
+function OpenExisting(Name: String; Access, Share, Security, Creation, Flags, Template: LongWord): Integer;
+  external 'CreateFileW@kernel32.dll stdcall';
+function ReleaseFile(Handle: Integer): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function Replaceable(Name: String): Boolean;
+var Handle: Integer;
+begin
+  Result := True;
+  if not FileExists(Name) then Exit;
+  // GENERIC_WRITE | DELETE, OPEN_EXISTING，不请求 DELETE_ON_CLOSE。
+  Handle := OpenExisting(Name, $40010000, 0, 0, 3, 0, 0);
+  Result := Handle <> -1;
+  if Result then ReleaseFile(Handle);
+end;
+
+function BusyFile(Dir: String): String;
+var R: TFindRec;
+begin
+  Result := Dir + 'Karzsland.exe';
+  if not Replaceable(Result) then Exit;
+  Result := '';
+  if FindFirst(Dir + 'unins???.exe', R) then begin
+    try
+      repeat
+        if not Replaceable(Dir + R.Name) then begin
+          Result := Dir + R.Name;
+          Break;
+        end;
+      until not FindNext(R);
+    finally
+      FindClose(R);
+    end;
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
-var Exe: String; Stream: TFileStream;
+var Dir, Busy: String; Attempt: Integer;
 begin
   Result := '';
   if not CanUse(WizardDirValue) then begin
     Result := '无法使用该目录，请返回选择其他目录。';
     Exit;
   end;
-  Exe := AddBackslash(WizardDirValue) + 'Karzsland.exe';
-  if FileExists(Exe) then begin
-    try
-      Stream := TFileStream.Create(Exe, fmOpenReadWrite or fmShareExclusive);
-      Stream.Free;
-    except
-      Result := '请正常退出 Karzsland 后重试。';
-    end;
+  Dir := AddBackslash(WizardDirValue);
+  for Attempt := 0 to 60 do begin
+    Busy := BusyFile(Dir);
+    if Busy = '' then Exit;
+    if Attempt = 0 then Log('Waiting for replace access: ' + Busy);
+    if Attempt < 60 then Sleep(250);
   end;
+  Result := '暂时无法替换 ' + ExtractFileName(Busy) +
+    '。请正常退出 Karzsland，确认目录可写后稍等片刻再重试。';
 end;

@@ -997,7 +997,11 @@ fn deck_edit_candidate_list_view() {
 fn deck_edit_art_thumbnails() {
     let data = load_official().expect("测试加载官方数据失败");
     let deck = editor_deck(&data);
-    let mut h = editor_harness_images(egui::vec2(1440.0, 794.0), vec![deck], "editor-art");
+    let (mut h, snapshot) = editor_harness_images(
+        egui::vec2(1440.0, 794.0),
+        vec![deck],
+        "deck_edit_art_thumbnails",
+    );
     goto_deck_edit(&mut h, "e1");
     h.run();
     wait_art(&mut h, 12);
@@ -1008,7 +1012,7 @@ fn deck_edit_art_thumbnails() {
             a.media.art_len()
         );
     });
-    h.snapshot("deck_edit_art_thumbnails");
+    h.snapshot(&snapshot);
 }
 
 /// T39 / 产品 55：点「排序」小字循环 费用升序 → 费用降序 → 类型 → 稀有度 → 回费用升序；
@@ -1110,7 +1114,11 @@ fn deck_edit_cost_curve_popup() {
         })
         .expect("没有可加入的苏联铁卡");
     let free_name = free.name.clone();
-    let mut h = editor_harness_images(egui::vec2(1440.0, 794.0), vec![deck], "editor-curve");
+    let (mut h, snapshot) = editor_harness_images(
+        egui::vec2(1440.0, 794.0),
+        vec![deck],
+        "deck_edit_cost_curve",
+    );
     goto_deck_edit(&mut h, "e1");
     h.run();
     wait_art(&mut h, 12);
@@ -1120,7 +1128,7 @@ fn deck_edit_cost_curve_popup() {
     with_app(&h, |a| {
         assert!(a.deck_edit.debug_curve_open(), "点费用曲线没开浮层")
     });
-    h.snapshot("deck_edit_cost_curve");
+    h.snapshot(&snapshot);
 
     // 点左栏 / 中间候选区的任何内容都不关（需求方 2026-12-14：只认右栏内点击）。
     // 点候选瓦片 = 加卡（左中区不受浮层影响），浮层应还在。
@@ -1228,7 +1236,11 @@ fn editor_builds_yuzhou_sample() {
         created_at: "2026-12-14T00:00:00Z".into(),
         updated_at: "2026-12-14T00:00:00Z".into(),
     };
-    let mut h = editor_harness_images(egui::vec2(1440.0, 1240.0), vec![deck], "editor-yuzhou");
+    let (mut h, snapshot) = editor_harness_images(
+        egui::vec2(1440.0, 1240.0),
+        vec![deck],
+        "deck_edit_yuzhou_sample",
+    );
     goto_deck_edit(&mut h, "yzs");
     h.run();
     // 逐张：搜索卡名 → 点「加入」n 次（真实点击，走 T36 的加卡出口）。
@@ -1266,7 +1278,7 @@ fn editor_builds_yuzhou_sample() {
             YUZHOU_SAMPLE.len()
         )
     });
-    h.snapshot("deck_edit_yuzhou_sample");
+    h.snapshot(&snapshot);
 }
 
 // ===== 2026-12-14：响应式侧栏（极限窄窗不叠，卡牌库同规则） =====

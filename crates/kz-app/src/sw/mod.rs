@@ -53,6 +53,7 @@ struct SwApp {
     tex: TexTable,
     previous: Option<frame::PreviousFrame>,
     painted_once: bool,
+    trace_draw: bool,
     exited: bool,
     /// request_repaint_after 的到点时刻（>0 delay 走 WaitUntil 而非忙等）。
     next_repaint: Option<std::time::Instant>,
@@ -157,6 +158,7 @@ impl SwApp {
             tex: TexTable::new(),
             previous: None,
             painted_once: false,
+            trace_draw: std::env::var_os("KARZS_TRACE_DRAW").is_some(),
             fps_log: std::env::var_os("KARZS_FPS").is_some(),
             frame_ms_sum: 0.0,
             frame_ms_n: 0,
