@@ -83,6 +83,57 @@ fn with_app<R>(h: &Harness<'static, HeldApp>, f: impl FnOnce(&App) -> R) -> R {
     f(g.as_ref().expect("app"))
 }
 
+/// T89 用真实滚轮事件，从页顶找到按钮，展开后滚到末段，再回到按钮收起。
+#[test]
+fn settings_help_scroll_and_toggle() {
+    for (width, height) in [(800.0, 480.0), (1280.0, 720.0)] {
+        let mut h = settings_harness((width, height), None);
+        h.run();
+        let scroll_to = |h: &mut Harness<'static, HeldApp>, text: &str, delta: f32| {
+            for _ in 0..24 {
+                if let Some(node) = h.query_by_label_contains(text) {
+                    let r = node.rect();
+                    if r.top() >= 48.0 && r.bottom() <= height {
+                        assert!(r.left() >= 0.0 && r.right() <= width, "{text} {r:?}");
+                        return;
+                    }
+                }
+                h.hover_at(egui::pos2(width / 2.0, height / 2.0));
+                h.input_mut().events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, delta),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                    modifiers: Default::default(),
+                });
+                h.run();
+            }
+            panic!("{width}×{height} 未滚到 {text}");
+        };
+        for (title, first, last) in [
+            ("怎么调参数", "先想清楚，再动参数。", "关页面前会自动保存"),
+            (
+                "数据分析说明",
+                "数据分析的数是怎么算的",
+                "两条会自动改你输入的规则",
+            ),
+        ] {
+            let expand = format!("{title} · 展开");
+            let collapse = format!("{title} · 收起");
+            scroll_to(&mut h, &expand, -140.0);
+            h.get_by_label(&expand).click();
+            h.run();
+            scroll_to(&mut h, first, -140.0);
+            scroll_to(&mut h, last, -140.0);
+            scroll_to(&mut h, &collapse, 140.0);
+            h.get_by_label(&collapse).click();
+            h.run();
+            assert!(h.query_by_label(first).is_none());
+            assert!(h.query_by_label_contains(last).is_none());
+        }
+    }
+}
+
 /// 整页快照（1440 标准）：页头 + 六块两列栅格 + 页脚关于。
 #[test]
 fn settings_page_snapshot() {

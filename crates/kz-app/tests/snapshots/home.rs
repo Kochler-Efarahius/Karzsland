@@ -227,6 +227,11 @@ fn home_footer() {
     h.snapshot_options("home_footer", &opts());
     h.get_by_label("查看快捷键").click();
     h.run_steps(10);
+    let shortcut = h.get_by_label("Ctrl+S").rect();
+    assert!(
+        shortcut.top() >= 32.0 && shortcut.bottom() < 260.0,
+        "{shortcut:?}"
+    );
     with_app_mut(&h, |app| {
         assert_eq!(app.route.current, kz_app::pages::Page::Settings);
         assert!(!app.settings_page.focus_shortcuts);

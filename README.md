@@ -19,6 +19,14 @@ KARDS 卡牌的本地全中文工作台与数据库：卡牌检索、卡组构�
 
 升级前请退出程序并另存用户目录，包含卡组、备份和 DIY 素材。官方卡图和数据随完整版本更新。重装或移动前请勿删除唯一的用户目录。双击重复启动同一用户库会尝试唤醒原窗口。
 
+卸载便携版时，先退出并把 `用户数据_user` 备份到程序目录以外，再删除解压目录。更新官方数据时，安装版覆盖安装完整新版，便携版按上表迁移用户目录。请保留新版自带的 `data/`。
+
+### 快捷键和分析说明
+
+- 点击首页页脚「查看快捷键」，可直接定位到设置页的快捷键列表。点击某行「修改」后按下新组合键。
+- 数据分析页和设置页都能展开「怎么调参数」和「数据分析说明」。前者介绍导入卡组、调度及读图，后者解释达标概率、期望回合和多路线计算。点击「收起」即可折叠。
+- DIY 制卡使用第三方卡框、图标及字体。许可和随包范围见[版权声明第 6 节](docs/90-参考/版权声明_copyright.md#6-许可范围)。
+
 ### 开发者生成发行包
 
 使用 Windows x64、PowerShell 7.2+、Git、Rust MSVC、Windows SDK 及 Inno Setup 6。准备本地 `data/cards.zip` 和完整官方资源。将 ISCC.exe 安装到默认位置，或放置完整编译器到 `target/inno/`。如缺简体中文翻译，从 [Inno Setup 翻译目录](https://jrsoftware.org/files/istrans/) 下载 ChineseSimplified.isl 放入 `target/`。
@@ -47,7 +55,7 @@ KARDS 卡牌的本地全中文工作台与数据库：卡牌检索、卡组构�
 | `docs/` | 文档体系（总索引与写入路由 [docs/README.md](docs/README.md)；AI 入口 current-state.md） |
 | `脚本_scripts/` | 本机工具脚本（工作流 / 取证分类；入口 [脚本_scripts/README.md](脚本_scripts/README.md)） |
 
-## 打开程序（日常使用）
+## 开发者本机启动（源码工作区）
 
 双击**桌面快捷方式「卡兹大陆」**即可（启动器 `启动卡兹大陆.bat` 在本地根目录，不入库——决策 #51）：
 
@@ -59,6 +67,8 @@ KARDS 卡牌的本地全中文工作台与数据库：卡牌检索、卡组构�
 日常启动沿用默认 Release，优先保证交互速度。需要较小的 EXE 时，执行 `cargo build --frozen --profile compact -p kz-app`，产物为 `target/compact/karzsland.exe`。两种构建都需要本地数据和素材，紧凑版的卡牌库滚动帧率较低，详见 [P2 实测](docs/07-验收/M2-首页与外壳收口_home/P2-构建瘦身.md)。
 
 ## 上传到 GitHub
+
+提交前按文件暂存，运行 `pwsh -NoProfile -File 脚本_scripts/工作流_workflow/check-sync.ps1 -DryRun`。脚本先用示例验证拦截规则，再检查整个 Git 索引中的禁用路径、个人数据、超过 50 MB 的文件和疑似密钥。发现问题先撤出相关文件并复查。发行包、用户数据、私人字体和截图均留在本地。
 
 双击**桌面快捷方式「卡兹大陆-上传」**（上传器 `上传卡兹大陆.bat` 在本地根目录，不入库——决策 #51）：先列出待提交变更，输入提交信息（直接回车用默认「chore: 手动存档 日期」），自动 `git add -A` + commit + **push 到 GitHub**（[Kochler-Efarahius/Karzsland](https://github.com/Kochler-Efarahius/Karzsland)，决策 #107）。工作区干净时也会补推本地未推的提交；推送失败（断网 / SSH 认证）不影响本地提交，修复后再双击即补推。
 

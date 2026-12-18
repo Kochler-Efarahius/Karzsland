@@ -297,6 +297,7 @@ fn analysis_guide_toggle() {
     h.run();
     h.get_by_label("怎么调参数 · 展开").click();
     h.run();
+    h.get_by_label("先想清楚，再动参数。");
     with_app(&h, |a| assert!(a.analysis.guide_open, "引导应展开"));
     h.get_by_label("怎么调参数 · 收起").click();
     h.run();
@@ -304,6 +305,9 @@ fn analysis_guide_toggle() {
     h.get_by_label("数据分析说明 · 展开").click();
     h.run();
     h.get_by_label("数据分析的数是怎么算的");
+    h.get_by_label("数据分析说明 · 收起").click();
+    h.run();
+    assert!(h.query_by_label("数据分析的数是怎么算的").is_none());
 }
 
 /// 产品 79「带入」：卡组张数变了 → 点目标牌行 → y 重读卡组张数 + 主口径切该行
