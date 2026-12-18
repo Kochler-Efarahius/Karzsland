@@ -10,7 +10,9 @@ KARDS 卡牌的本地全中文工作台与数据库：卡牌检索、卡组构�
 
 ## Windows 安装和便携使用
 
-本地候选包在 `发行产物/` 的版本子目录中。先用 PowerShell 的 `Get-FileHash` 核对同目录 `SHA256.txt`。解压后请保留完整目录结构。
+普通用户从 GitHub Releases 下载：打开 [Releases 页](https://github.com/Kochler-Efarahius/Karzsland/releases/latest)，下载 `Karzsland-vX.Y.Z-Portable.zip`（便携版，解压即用），并核对 Release 附带的 `SHA256SUMS.txt`（PowerShell `Get-FileHash <文件>`）。解压后请保留完整目录结构。
+
+开发者的本地候选包在 `发行产物/` 的版本子目录中（不随仓库分发），核对方式同上。
 
 | 版本 | 启动与更新 | 用户文件 |
 |---|---|---|
@@ -31,7 +33,7 @@ KARDS 卡牌的本地全中文工作台与数据库：卡牌检索、卡组构�
 
 使用 Windows x64、PowerShell 7.2+、Git、Rust MSVC、Windows SDK 及 Inno Setup 6。准备本地 `data/cards.zip` 和完整官方资源。将 ISCC.exe 安装到默认位置，或放置完整编译器到 `target/inno/`。如缺简体中文翻译，从 [Inno Setup 翻译目录](https://jrsoftware.org/files/istrans/) 下载 ChineseSimplified.isl 放入 `target/`。
 
-双击 `脚本_scripts/工作流_workflow/生成发行包.cmd`。后台运行可用 `pwsh -NoProfile -File 脚本_scripts/工作流_workflow/release.ps1 -NoOpen`。安装包和便携包仅本地生成，不自动发布。私人字体不随包提供，公开分发前须核对第三方素材许可。
+双击 `脚本_scripts/工作流_workflow/生成发行包.cmd`。后台运行可用 `pwsh -NoProfile -File 脚本_scripts/工作流_workflow/release.ps1 -NoOpen`。安装包和便携包仅本地生成，公开发布须手动上传到 GitHub Releases（首例 v1.0.0，2026-12-18）。私人字体不随包提供，公开分发前须核对第三方素材许可。
 
 ## 当前状态
 
@@ -68,7 +70,7 @@ KARDS 卡牌的本地全中文工作台与数据库：卡牌检索、卡组构�
 
 ## 上传到 GitHub
 
-提交前按文件暂存，运行 `pwsh -NoProfile -File 脚本_scripts/工作流_workflow/check-sync.ps1 -DryRun`。脚本先用示例验证拦截规则，再检查整个 Git 索引中的禁用路径、个人数据、超过 50 MB 的文件和疑似密钥。发现问题先撤出相关文件并复查。发行包、用户数据、私人字体和截图均留在本地。
+提交前按文件暂存，运行 `pwsh -NoProfile -File 脚本_scripts/工作流_workflow/check-sync.ps1 -DryRun`。脚本先用示例验证拦截规则，再检查整个 Git 索引中的禁用路径、个人数据、超过 50 MB 的文件和疑似密钥。发现问题先撤出相关文件并复查。发行包不入 git 仓库（公开发布走 GitHub Releases）；用户数据、私人字体和截图均留在本地。
 
 双击**桌面快捷方式「卡兹大陆-上传」**（上传器 `上传卡兹大陆.bat` 在本地根目录，不入库——决策 #51）：先列出待提交变更，输入提交信息（直接回车用默认「chore: 手动存档 日期」），自动 `git add -A` + commit + **push 到 GitHub**（[Kochler-Efarahius/Karzsland](https://github.com/Kochler-Efarahius/Karzsland)，决策 #107）。工作区干净时也会补推本地未推的提交；推送失败（断网 / SSH 认证）不影响本地提交，修复后再双击即补推。
 
