@@ -352,9 +352,10 @@ pub struct App {
     /// 连拍会话（决策 #72；仅 debug+dev-shot）：按住 Shift+F11 期间或连拍脚本运行时有值。
     #[cfg(all(debug_assertions, feature = "dev-shot"))]
     pub dev_burst: Option<dev_shot::Burst>,
-    /// 后端窗口句柄（S1 解耦）：sw 后端每帧喂入，仅 dev-shot 取证用；
-    /// headless 测试恒 None。放 App 是因为 F11 / KARZS_DEV_SHOT 钩子在渲染路径内。
+    /// 建窗时写入一次，原生文件对话框和调试取证共用。无窗口测试为 None。
     pub window_hwnd: Option<isize>,
+    #[cfg(test)]
+    cards_export_target: Option<std::path::PathBuf>,
     /// 用户库句柄（T26 接入，T27 卡组页起用）：bin 启动时 open_user_db 注入；
     /// kittest 快照等无库路径为 None。
     pub store: Option<kz_store::Store>,
@@ -654,6 +655,8 @@ pub fn build_app_ctx(
         #[cfg(all(debug_assertions, feature = "dev-shot"))]
         dev_burst: None,
         window_hwnd: None,
+        #[cfg(test)]
+        cards_export_target: None,
         decks_page: pages::decks::DecksPage::default(),
         deck_new: pages::deck_new::DeckNewPage::default(),
         deck_cover: pages::deck_cover::DeckCoverPage::default(),
@@ -1519,7 +1522,7 @@ impl App {
         if ctx.input(|i| i.key_pressed(egui::Key::F11) && !i.modifiers.shift) {
             // T94 取证快照（决策 #50 通道 B）：进程内截屏 + meta.json 落
             // 用户数据_user/dev/shots/，替代外部 PowerShell 取证链（坑 #21/#24/IME/坐标手测）。
-            // 句柄由后端每帧喂入 window_hwnd（S1 解耦——glow/sw 双后端同钩）。
+            // 句柄由后端建窗时写入 window_hwnd（S1 解耦——glow/sw 双后端同钩）。
             match self.window_hwnd {
                 Some(hwnd) => {
                     let route_dbg = format!("{:?}", self.route.current);
@@ -3717,16 +3720,19 @@ impl App {
     /// T47 / 产品 28：卡牌库「导出列表」——当前筛选结果 TSV 落文件（旧版口径：
     /// 11 列 + BOM + CRLF + 注入防护 + `卡牌列表-YYYY-MM-DD.tsv`；toast 报张数）。
     fn export_cards_list(&mut self, ctx: &egui::Context) {
-        let (tsv, n) = self.cards.export_list(&self.data, &self.diy);
-        let date = kz_store::now_iso();
-        let file = format!("卡牌列表-{}.tsv", &date[..10.min(date.len())]);
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("TSV 表格", &["tsv"])
-            .set_file_name(&file)
-            .save_file()
-        else {
-            return; // 用户取消
+        let path = self.window_hwnd.and_then(|_| {
+            let date = kz_store::now_iso();
+            rfd::FileDialog::new()
+                .add_filter("TSV 表格", &["tsv"])
+                .set_file_name(format!("卡牌列表-{}.tsv", &date[..10.min(date.len())]))
+                .save_file()
+        });
+        #[cfg(test)]
+        let path = path.or_else(|| self.cards_export_target.take());
+        let Some(path) = path else {
+            return;
         };
+        let (tsv, n) = self.cards.export_list(&self.data, &self.diy);
         match std::fs::write(&path, tsv.as_bytes()) {
             Ok(()) => self.toast.show(
                 ctx,
@@ -3951,6 +3957,69 @@ impl App {
         {
             tracing::warn!(error = %e, "窗口尺寸保存失败（不影响退出）");
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn export_filtered_cards_from_button() {
+    use egui_kittest::{kittest::Queryable, Harness};
+
+    let target = std::env::temp_dir().join(format!(
+        "kz-卡牌列表-{}-{}.tsv",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("系统时间")
+            .as_nanos()
+    ));
+    let path = target.clone();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1440.0, 794.0))
+        .with_step_dt(0.1)
+        .with_max_steps(80)
+        .build_ui_state(
+            move |ui, state: &mut Option<App>| {
+                let app = state.get_or_insert_with(|| {
+                    let mut app = build_app_ctx(
+                        ui.ctx(),
+                        load_official().expect("官方卡牌"),
+                        false,
+                        Some(".kittest-no-media".into()),
+                        state::AppState {
+                            last_page: Some("cards".into()),
+                            ..Default::default()
+                        },
+                        None,
+                    );
+                    app.cards_export_target = Some(path.clone());
+                    app
+                });
+                app.ui(ui);
+            },
+            None,
+        );
+    h.run();
+    let app = h.state_mut().as_mut().expect("卡牌库");
+    let total = app.cards.hit_count(&app.data, &app.diy);
+    app.cards.filter.costs.insert(5);
+    h.run();
+    let app = h.state_mut().as_mut().expect("筛选结果");
+    let hits = app.cards.hit_count(&app.data, &app.diy);
+    assert!(hits > 0 && hits < total);
+    h.get_by_label("导出列表").click();
+    h.run();
+    let text = std::fs::read_to_string(&target).expect("导出 TSV");
+    std::fs::remove_file(target).expect("清理测试文件");
+    let mut rows = text.strip_prefix('\u{feff}').expect("BOM").split("\r\n");
+    assert_eq!(
+        rows.next().expect("表头"),
+        kz_core::export::LIST_HEADERS.join("\t")
+    );
+    assert_eq!(rows.clone().count(), hits);
+    for row in rows {
+        assert_eq!(row.split('\t').count(), 11);
+        assert!(row.starts_with("5\t"));
     }
 }
 

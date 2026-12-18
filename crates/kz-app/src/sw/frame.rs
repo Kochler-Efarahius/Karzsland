@@ -98,12 +98,6 @@ impl SwApp {
         if self.trace_draw {
             tracing::info!(at_ms = self.main_start.elapsed().as_millis() as u64, "draw");
         }
-        // 取证句柄每帧喂入（F11 / KARZS_DEV_SHOT 用；双门 cfg 与 dev_shot 模块一致）。
-        #[cfg(all(debug_assertions, feature = "dev-shot"))]
-        {
-            self.app.window_hwnd = window_hwnd(&self.window);
-        }
-
         // ── 输入 + UI（真实 App：与 bin/kittest 同一份渲染路径）──
         let mut raw = self.egui_state.take_egui_input(&self.window);
         // KARZS_FPS 测量钩子：每帧交替方向注入滚轮 → 首页吸附动画反向打断重定向

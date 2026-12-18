@@ -30,9 +30,7 @@ mod window;
 pub use export::{rasterize_prims_rgba, TexMap};
 
 use raster::TexTable;
-use window::clamp_initial_height;
-#[cfg(all(debug_assertions, feature = "dev-shot"))]
-use window::window_hwnd;
+use window::{clamp_initial_height, window_hwnd};
 
 /// egui 重绘请求 → 事件循环唤醒（set_request_repaint_callback 的线程侧出口）。
 #[derive(Debug)]
@@ -128,6 +126,7 @@ impl SwApp {
         };
         let mut app = crate::app::build_app_ctx(&egui_ctx, data, true, None, st, store);
         app.startup_recovery = recovery;
+        app.window_hwnd = window_hwnd(&window);
         // T84 窗口尺寸记忆：启动应用保存的尺寸（逻辑像素；缺键 = 程序默认不动），
         // 仍过 #55④ 钳制（外框 ≤ 工作区）。建窗后、显示前改尺寸无闪烁。
         if let Some([w, h]) = app.start_window_size {

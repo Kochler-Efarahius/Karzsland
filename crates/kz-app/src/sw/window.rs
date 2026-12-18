@@ -89,10 +89,9 @@ extern "system" {
     ) -> i32;
 }
 
-/// winit Window → Win32 HWND（取证双后端共用，dev-shot 双门编译）。
-#[cfg(all(debug_assertions, feature = "dev-shot"))]
+/// 原生文件对话框和调试取证共用。无窗口测试不经过这里。
 pub(super) fn window_hwnd(w: &Window) -> Option<isize> {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let handle = w.window_handle().ok()?;
     match handle.as_raw() {
         RawWindowHandle::Win32(win) => Some(win.hwnd.get()),
