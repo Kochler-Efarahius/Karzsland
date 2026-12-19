@@ -23,7 +23,7 @@ use kz_media::CardMedia;
 
 use super::canvas::{self, PaintOpts, View};
 use crate::style;
-use crate::sw::{rasterize_prims_rgba, TexMap};
+use kz_sw::{rasterize_prims_rgba, TexMap};
 
 /// 导出四周留白（产品 72 / 旧版 margin=40）。
 pub const EXPORT_MARGIN: f32 = 40.0;

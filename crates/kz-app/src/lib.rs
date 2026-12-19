@@ -19,9 +19,7 @@ pub mod widgets;
 #[cfg(all(debug_assertions, feature = "dev-shot"))]
 pub mod dev_shot;
 
-// 软渲染器（决策 #66：唯一渲染后端——glow/eframe 已删）：纯帧驱动 + 光栅化，
-// 零 app 符号（5d-1 解耦，5d-2 整体搬 kz-sw crate）。
-pub mod sw;
+// 软渲染器在 kz-sw crate（5d-2 自本 crate src/sw 整体搬出；决策 #66 唯一渲染后端）。
 
 // T23 内存拆账（KARZS_PERF=1 时随 5s perf 行打印）：计数分配器把「Rust 堆存活字节」
 // 从进程私有字节里单独拆出——差值即 GPU 纹理/驱动私有，优化方向据此定。

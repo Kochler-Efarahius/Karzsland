@@ -6,6 +6,7 @@ members = [
     "crates/kz-render",
     "crates/kz-media",
     "crates/kz-api",
+    "crates/kz-sw",
     "crates/kz-app",
 ]
 
@@ -30,6 +31,10 @@ egui = "0.38"
 # 批 5b 拆 kz-render 后两个 crate 声明 → 按「≥2 crate 上提」规则入 workspace（版本逐字同批 5a-4 记录）。
 ab_glyph = "0.2"
 tiny-skia = "0.11"
+# 批 5d-2 拆 kz-sw 后 kz-sw / kz-app 两个 crate 声明 → 同「≥2 crate 上提」规则（版本逐字同 kz-app 原声明）。
+winit = "0.30"
+egui-winit = { version = "0.38", default-features = false, features = ["clipboard"] }
+rayon = "1"
 
 [workspace.lints.clippy]
 all = "warn"

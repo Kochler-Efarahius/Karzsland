@@ -41,6 +41,7 @@ flowchart LR
     media["kz-media\n缩略图纹理池"]
     render["kz-render\n离屏合成/卡组图/DIY/PNG"]
     api["kz-api\naxum /api/v1"]
+    sw["kz-sw\n软渲染器"]
     app["kz-app\negui GUI"]
   end
   jsonl --> store
@@ -52,6 +53,7 @@ flowchart LR
   app --> store
   app --> media
   app --> render
+  app --> sw
   api --> core
   api --> store
   api --> media
@@ -134,7 +136,7 @@ kz-store 定义 `trait OfficialSource`：v1 唯一实现 `LocalFiles`（读 data
 
 | 约定 | 内容 |
 |---|---|
-| 目录结构 | crates 职责见 §1 图：kz-core / kz-store / kz-render / kz-media / kz-api / kz-app |
+| 目录结构 | crates 职责见 §1 图：kz-core / kz-store / kz-render / kz-media / kz-api / kz-sw / kz-app |
 | 命名 | 代码遵循 rust-skills 规则（类型 CamelCase、函数 snake_case、禁 Service/Manager 空词）；**卡牌 id 保持数据原样（snake_case，外部契约不改编）**；文档名 = 中文名_英文名（决策 #16） |
 | 错误处理 | 库 crate（core/store/media）用 thiserror 定义 KzError 系；应用/接口层用 anyhow + context；API 错误体统一 `{"error":{"code","message"}}`，code 为稳定标识；生产路径禁 unwrap（expect 仅限注释过的不变量） |
 | 状态管理 | egui App 单一结构持有全部状态，**禁全局 static**（api-avoid-statics）；共享 Store 用 `Arc<RwLock<>>`，锁内不做 IO/长计算 |
@@ -168,7 +170,7 @@ kz-store 定义 `trait OfficialSource`：v1 唯一实现 `LocalFiles`（读 data
 2. **界面与方案 A 实物的偏差**（原「YSL 设计语言在 egui 的还原偏差」，决策 #34 换轨后改写）——T07 验收整体打了 ✓，对照样机 02 仍有 7 处可见差异（`docs/design/ui-baseline.md` 的 D1–D7），说明粗粒度验收挡不住。
    防线三层：①`设计对照_方案A.md` 把 14 张样机拆成逐项清单，界面任务收口时逐行打勾；②每个里程碑以「与样机逐项对照」收口，截图入 `07-验收/`；③启用 eframe `__screenshot` 特性做**像素级回归**（M11 前），样式改动可视化对比，不靠肉眼。
 3. **平台无关纪律泄漏**——kz-core 一旦顺手用了 Windows 路径拼接/系统时间，移动端就要返工。
-   防线三层：①core/store/render/media 禁平台 API（路径/时钟/随机注入）；②FFI 只经 uniffi 不手写 unsafe；③**CI 与本地都跑 `cargo check --target aarch64-linux-android`**（仅 core/store/render/media 四 crate；check 不需要 NDK，本机 target 已装）——泄漏当天就红，不用等移动端开工。
+   防线三层：①core/store/render/media 禁平台 API（路径/时钟/随机注入；kz-sw 属 GUI 渲染栈，依赖 winit/softbuffer，不在平台无关清单）；②FFI 只经 uniffi 不手写 unsafe；③**CI 与本地都跑 `cargo check --target aarch64-linux-android`**（仅 core/store/render/media 四 crate；check 不需要 NDK，本机 target 已装）——泄漏当天就红，不用等移动端开工。
 
 （附）卡组规则细节（HQ 不占位不进码 / 盟国无金卡 / 衍生码不占 39）全部用 golden 测试锁死，不靠人记。
 
@@ -208,7 +210,7 @@ kz-store 定义 `trait OfficialSource`：v1 唯一实现 `LocalFiles`（读 data
 
 ### 9.1 模块归属与依赖方向（已确认）
 
-沿用既有分层：领域规则进 kz-core（纯函数零 IO），落盘进 kz-store，纯合成（无 GUI、无平台 API）进 kz-render（2026-12-19 批 5b 自 kz-media 拆出），像素与纹理进 kz-media，界面进 kz-app，HTTP 进 kz-api。
+沿用既有分层：领域规则进 kz-core（纯函数零 IO），落盘进 kz-store，纯合成（无 GUI、无平台 API）进 kz-render（2026-12-19 批 5b 自 kz-media 拆出），像素与纹理进 kz-media，屏幕软渲染进 kz-sw（2026-12-20 批 5d-2 自 kz-app 拆出），界面进 kz-app，HTTP 进 kz-api。
 
 | 领域 | kz-core | kz-store | kz-render | kz-media | kz-app |
 |---|---|---|---|---|---|

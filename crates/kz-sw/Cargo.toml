@@ -1,0 +1,19 @@
+[package]
+name = "kz-sw"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+egui = { workspace = true }
+# 帧内输入桥（egui_winit::State）与平台输出 / 视口命令出口；clipboard 特性同
+# kz-app 侧（5d-2 自 kz-app 依赖逐字搬入，≥2 crate 用 → 上提 workspace）。
+winit = { workspace = true }
+egui-winit = { workspace = true }
+# softbuffer GDI BitBlt present（决策 #66 软渲染后端）；仅本 crate 用，留在 crate 侧。
+softbuffer = "0.4"
+# 光栅化行带并行（帧率 60fps 硬目标：mesh 段按行带切分零同步——src-over 逐像素独立）。
+rayon = { workspace = true }

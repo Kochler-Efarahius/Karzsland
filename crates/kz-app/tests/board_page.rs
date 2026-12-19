@@ -2668,7 +2668,7 @@ fn render_app_board_png(h: &Harness<'static, HeldApp>, select_first: bool) -> Ve
         None,
         &a.data,
         None,
-        &kz_app::sw::TexMap::new(),
+        &kz_sw::TexMap::new(),
     )
     .expect("导出渲染失败")
 }
@@ -2788,7 +2788,7 @@ fn t59_t60_shots() {
         let board_id = a.board.loaded_id.clone().unwrap();
         let sha = kz_core::sha256_hex(&std::fs::read(&img_path).unwrap());
         let path = root.join(&board_id).join(format!("{0}.png", sha));
-        let mut tex = kz_app::sw::TexMap::new();
+        let mut tex = kz_sw::TexMap::new();
         let key = format!("boardimg:{0}:{1}", board_id, sha);
         if let Some(t) = a.media.icon_texture(&key, &path) {
             let rgba = image::load_from_memory(&std::fs::read(&img_path).unwrap())

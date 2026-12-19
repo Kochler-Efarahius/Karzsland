@@ -1,5 +1,5 @@
 //! T100：主线程等待库、创建首帧期间，独立线程负责慢启动提示。
-use crate::{app, style, sw};
+use crate::{app, style};
 use std::{
     ptr::{null, null_mut},
     sync::{Condvar, Mutex},
@@ -120,8 +120,8 @@ fn paint(text: &str) -> Vec<u8> {
         });
     });
     let prims = ctx.tessellate(out.shapes, 1.);
-    let mut rgba = sw::rasterize_prims_rgba(
-        &sw::TexMap::new(),
+    let mut rgba = kz_sw::rasterize_prims_rgba(
+        &kz_sw::TexMap::new(),
         out.textures_delta,
         prims,
         W as u32,

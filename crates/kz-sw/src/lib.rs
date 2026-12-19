@@ -1,7 +1,8 @@
-//! 软渲染器（唯一渲染后端，决策 #66）：egui tessellation → CPU 扫描线光栅 →
-//! softbuffer（GDI BitBlt）present。winit 事件循环与 App 构造在壳模块（kz-app
-//! `shell`，5d-1 解耦；5d-2 本目录整体搬为 kz-sw crate）——本模块零 app 符号，
-//! 只依赖 std 与外部 crate（egui / egui-winit / softbuffer / winit / rayon）。
+//! kz-sw · 软渲染器（唯一渲染后端，决策 #66）：egui tessellation → CPU 扫描线光栅 →
+//! softbuffer（GDI BitBlt）present。winit 事件循环与 App 构造在应用壳（kz-app
+//! `shell`，5d-1 解耦；5d-2 本目录整体搬为 kz-sw crate）——本 crate 零 app 符号，
+//! 不依赖任何 `kz-` crate，只依赖 std 与外部 crate（egui / egui-winit / softbuffer /
+//! winit / rayon）。
 //!
 //! 事件驱动节奏不变：egui `set_request_repaint_callback`（壳侧接线）→
 //! EventLoopProxy → request_redraw / WaitUntil——无输入无动画时事件循环睡眠。
@@ -13,8 +14,8 @@ mod stats;
 mod window;
 
 pub use export::{rasterize_prims_rgba, TexMap};
-pub(crate) use stats::drain_frame_stats;
-pub(crate) use window::{clamp_initial_height, window_hwnd};
+pub use stats::drain_frame_stats;
+pub use window::{clamp_initial_height, window_hwnd};
 
 use std::rc::Rc;
 
@@ -23,7 +24,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
 
 /// 建窗参数：图标与类名由壳注入（sw 不读 app / 资源侧状态）。
-pub(crate) struct WindowParams {
+pub struct WindowParams {
     pub title: &'static str,
     pub inner_size: (f64, f64),
     /// Win32 窗口类名（单实例唤醒识别，壳传 `runtime::window_class(pid)`）。
@@ -32,7 +33,7 @@ pub(crate) struct WindowParams {
 }
 
 /// 建窗（渲染器就绪前不可见——决策 #48 黑屏纪律，App 首帧 Visible(true) 命令弹出）。
-pub(crate) fn create_window(el: &ActiveEventLoop, p: &WindowParams) -> Rc<Window> {
+pub fn create_window(el: &ActiveEventLoop, p: &WindowParams) -> Rc<Window> {
     let attrs = Window::default_attributes()
         .with_inner_size(winit::dpi::LogicalSize::new(p.inner_size.0, p.inner_size.1))
         .with_title(p.title)
@@ -54,7 +55,7 @@ pub(crate) fn create_window(el: &ActiveEventLoop, p: &WindowParams) -> Rc<Window
 /// 单帧分段耗时。sw 只测单帧回报（FrameInfo.seg），壳累计成 30 帧窗口口径
 /// （原 SwApp::FrameSeg——报表与全程汇总在壳侧打印）。
 #[derive(Default, Clone, Copy)]
-pub(crate) struct FrameSeg {
+pub struct FrameSeg {
     pub ui: f32,
     pub tex: f32,
     pub tess: f32,
@@ -73,7 +74,7 @@ impl std::ops::AddAssign for FrameSeg {
 }
 
 /// 一帧的结果报告：壳据此做首帧后续 / 白板导出 / 报表 / 退出。
-pub(crate) struct FrameInfo {
+pub struct FrameInfo {
     /// 本帧是否实际 present（视口 Close 或零尺寸帧 = false，壳跳过帧后处理）。
     pub presented: bool,
     /// 是否首帧提交（壳：关启动页 + 「主界面首次提交」日志 + 缩略图预热）。
@@ -91,7 +92,7 @@ pub(crate) struct FrameInfo {
 }
 
 /// 帧驱动器：softbuffer surface + 纹理表 + 差分基线 + 视口信息。
-pub(crate) struct Renderer {
+pub struct Renderer {
     surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
     tex: TexTable,
     previous: Option<frame::PreviousFrame>,
@@ -105,7 +106,7 @@ pub(crate) struct Renderer {
 
 impl Renderer {
     /// 建 softbuffer Context / Surface（窗口句柄绑定，失败 panic 同解耦前口径）。
-    pub(crate) fn new(window: Rc<Window>, stats: bool) -> Self {
+    pub fn new(window: Rc<Window>, stats: bool) -> Self {
         let sb_ctx = softbuffer::Context::new(window.clone()).expect("softbuffer ctx");
         let surface = softbuffer::Surface::new(&sb_ctx, window).expect("softbuffer surface");
         Self {
@@ -119,12 +120,12 @@ impl Renderer {
     }
 
     /// 上一帧差分基线失效（resize / move / 遮挡 / 缩放 / 焦点变化时壳调用）。
-    pub(crate) fn invalidate_previous(&mut self) {
+    pub fn invalidate_previous(&mut self) {
         self.previous = None;
     }
 
     /// 只读纹理表（白板导出取卡图像素：egui 不回读纹理，本表是唯一像素来源）。
-    pub(crate) fn textures(&self) -> &TexTable {
+    pub fn textures(&self) -> &TexTable {
         &self.tex
     }
 }

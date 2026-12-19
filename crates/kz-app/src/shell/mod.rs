@@ -1,5 +1,5 @@
 //! winit 事件循环宿主（5d-1 自 sw/mod.rs 迁入）：SwApp = 真实 App + egui-winit 输入桥 +
-//! sw 帧驱动器（`sw::Renderer`）。App 构造（`app::build_app` + 启动回填）、退出保存、
+//! sw 帧驱动器（`kz_sw::Renderer`）。App 构造（`app::build_app` + 启动回填）、退出保存、
 //! 以及每帧 present 之后的帧后处理（首帧关启动页 + 缩略图预热、白板导出 + toast、
 //! KARZS_FPS 诊断报表与全程汇总）都在本模块——sw 只做纯渲染，零 app 符号。
 //!
@@ -18,8 +18,6 @@ use winit::{
     window::{Window, WindowId},
 };
 
-use crate::sw;
-
 /// egui 重绘请求 → 事件循环唤醒（set_request_repaint_callback 的线程侧出口）。
 #[derive(Debug)]
 enum SwEvent {
@@ -37,7 +35,7 @@ struct SwApp {
     egui_ctx: egui::Context,
     egui_state: EguiWinitState,
     window: std::rc::Rc<Window>,
-    renderer: sw::Renderer,
+    renderer: kz_sw::Renderer,
     painted_once: bool,
     trace_draw: bool,
     exited: bool,
@@ -52,7 +50,7 @@ struct SwApp {
     /// 帧分段耗时累计（KARZS_FPS 报表口径）：ui = 布局+绘制指令；tex = TexturesDelta
     /// 应用；tess = tessellation；mesh = 清屏+扫描线；present = GDI BitBlt。
     /// 单帧分段由 Renderer 每帧回报（FrameInfo.seg），这里累计。
-    seg: sw::FrameSeg,
+    seg: kz_sw::FrameSeg,
 }
 
 impl SwApp {
@@ -75,9 +73,9 @@ impl SwApp {
         #[cfg(not(windows))]
         let class_name = None;
         // 渲染器就绪前窗口不显示（决策 #48 黑屏纪律）：App 首帧 Visible(true) 命令弹出。
-        let window = sw::create_window(
+        let window = kz_sw::create_window(
             el,
-            &sw::WindowParams {
+            &kz_sw::WindowParams {
                 title: "Karzsland",
                 inner_size: (1440.0, 900.0),
                 class_name,
@@ -107,7 +105,7 @@ impl SwApp {
             None,
         );
         let fps_log = std::env::var_os("KARZS_FPS").is_some();
-        let renderer = sw::Renderer::new(window.clone(), fps_log);
+        let renderer = kz_sw::Renderer::new(window.clone(), fps_log);
 
         // T26：用户库句柄进 App（T27 卡组页起用）；坏库自愈提示首帧转 toast。
         let (data, report) = startup
@@ -125,7 +123,7 @@ impl SwApp {
         };
         let mut app = crate::app::build_app(&egui_ctx, resources, data, st, store);
         app.startup_recovery = recovery;
-        app.window_hwnd = sw::window_hwnd(&window);
+        app.window_hwnd = kz_sw::window_hwnd(&window);
         // T84 窗口尺寸记忆：启动应用保存的尺寸（逻辑像素；缺键 = 程序默认不动），
         // 仍过 #55④ 钳制（外框 ≤ 工作区）。建窗后、显示前改尺寸无闪烁。
         if let Some([w, h]) = app.start_window_size {
@@ -133,7 +131,7 @@ impl SwApp {
             let _ =
                 window.request_inner_size(winit::dpi::LogicalSize::new(f64::from(w), f64::from(h)));
         }
-        sw::clamp_initial_height(&window);
+        kz_sw::clamp_initial_height(&window);
 
         Self {
             app,
@@ -146,7 +144,7 @@ impl SwApp {
             fps_log,
             frame_ms_sum: 0.0,
             frame_ms_n: 0,
-            seg: sw::FrameSeg::default(),
+            seg: kz_sw::FrameSeg::default(),
             exited: false,
             next_repaint: None,
             main_start,
@@ -300,7 +298,7 @@ impl SwApp {
             if self.frame_ms_n >= 30 {
                 // 诊断计数器归 sw 光栅热路径所有；一次性取样清零（含明细闸门回置），
                 // 报表打印留壳（要读 app.home.scroll）。
-                let st = sw::drain_frame_stats();
+                let st = kz_sw::drain_frame_stats();
                 if st.dumped > 0 {
                     let mut sorted = st.details;
                     sorted.sort_by_key(|d| {
@@ -355,7 +353,7 @@ impl SwApp {
                 let _ = std::io::stdout().flush();
                 self.frame_ms_sum = 0.0;
                 self.frame_ms_n = 0;
-                self.seg = sw::FrameSeg::default();
+                self.seg = kz_sw::FrameSeg::default();
             }
         }
     }

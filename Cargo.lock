@@ -1606,12 +1606,11 @@ dependencies = [
  "kz-media",
  "kz-render",
  "kz-store",
- "raw-window-handle",
+ "kz-sw",
  "rayon",
  "rfd",
  "serde",
  "serde_json",
- "softbuffer",
  "tracing",
  "tracing-subscriber",
  "windows-sys 0.61.2",
@@ -1658,6 +1657,17 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "zip",
+]
+
+[[package]]
+name = "kz-sw"
+version = "1.0.0"
+dependencies = [
+ "egui",
+ "egui-winit",
+ "rayon",
+ "softbuffer",
+ "winit",
 ]
 
 [[package]]

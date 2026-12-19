@@ -23,7 +23,7 @@ pub(super) fn clamp_target_inner_h(
 
 /// 建窗后、显示前调用：外框超工作区才钳高（大屏 900 放得下的常态不动）；
 /// 位置一律归位工作区内居中——OS 默认落点可能压任务栏（本机实测底缘超出 32 物理 px）。
-pub(crate) fn clamp_initial_height(window: &Window) {
+pub fn clamp_initial_height(window: &Window) {
     let Some((wl, wt, wr, wb)) = work_area_px() else {
         return;
     };
@@ -90,7 +90,7 @@ extern "system" {
 }
 
 /// 原生文件对话框和调试取证共用。无窗口测试不经过这里。
-pub(crate) fn window_hwnd(w: &Window) -> Option<isize> {
+pub fn window_hwnd(w: &Window) -> Option<isize> {
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let handle = w.window_handle().ok()?;
     match handle.as_raw() {

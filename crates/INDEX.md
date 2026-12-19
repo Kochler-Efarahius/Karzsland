@@ -12,9 +12,9 @@ crates/
 ├── kz-render  离屏图像合成：卡组图 PNG、DIY 卡面渲染、PNG 编码出口（不依赖 egui 与任何 kz crate）
 ├── kz-media   egui 卡图缩略图纹理管线（LRU + worker 池 + thumbs.zip 缓存 + 预热）
 ├── kz-api     可选 HTTP 适配器 /api/v1（默认不启动，决策 #21）
+├── kz-sw      软渲染器：建窗、帧驱动、CPU 光栅化、内存光栅出口、诊断计数（零 kz 依赖）
 └── kz-app     egui GUI（bin: karzsland；默认模式 / serve 无头模式）
-    ├── src/shell/  winit 事件循环 + App 构造 + 帧后处理（5d-1 自 sw/mod.rs 迁入）
-    └── src/sw/     软渲染器：帧驱动 + CPU 光栅化 + 内存光栅出口（零 app 符号；待 5d-2 搬为 kz-sw crate）
+    └── src/shell/  winit 事件循环 + App 构造 + 帧后处理（5d-1 自 sw/mod.rs 迁入）
 ```
 
 ## 简要说明

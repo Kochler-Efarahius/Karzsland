@@ -27,7 +27,7 @@ pub(super) static FRAME_PIXELS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
 /// 一次 30 帧窗口的全部诊断取样（sw 计数器 swap/take 清零后的快照）。
-pub(crate) struct FrameStats {
+pub struct FrameStats {
     /// 明细闸门读数：0 = 本窗口未采明细（闸门已回置，下窗口再采）。
     pub dumped: usize,
     pub details: Vec<String>,
@@ -42,7 +42,7 @@ pub(crate) struct FrameStats {
 
 /// 取样并清零全部诊断计数器。swap / take 顺序与明细闸门回置（dumped == 0 →
 /// store(1)）与解耦前 frame.rs 报表段逐条一致。
-pub(crate) fn drain_frame_stats() -> FrameStats {
+pub fn drain_frame_stats() -> FrameStats {
     let dumped = MESH_DETAIL_FRAME.swap(0, Ordering::Relaxed);
     let details = std::mem::take(&mut *MESH_DETAIL.lock().unwrap());
     if dumped == 0 {

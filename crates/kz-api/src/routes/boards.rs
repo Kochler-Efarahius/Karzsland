@@ -1,8 +1,8 @@
 //! 第 5 册（T61）：测评白板端点——增删改查 / 加卡 / 图片资产 / 导出。
 //! 与界面同一份 store 出口（kz-store `board_insert` / `board_update` / `board_delete`
 //! 软删进回收站 / `board_add_card` 产品 66 / `board_asset_put` 图片落盘）。
-//! 导出：PNG 依赖 kz-app 的 sw 光栅化器（架构手册 §2 依赖方向 kz-api 不能依赖
-//! kz-app，自建第二套渲染器被否）→ `format=png` 恒 501 `not_implemented`；
+//! 导出：HTTP 侧 PNG 导出未实现，`format=png` 恒 501 `not_implemented`；渲染器
+//! 已独立为 kz-sw crate（批 5d-2），技术上可依赖，但是否放开 HTTP 导出未决；
 //! `format=json` 给画布数据导出（缺省——缺省给可用格式，第三册「缺省 code」同精神）。
 
 use axum::{
@@ -282,10 +282,10 @@ pub(crate) async fn boards_export(
             })
             .into_response())
         }
-        // 渲染器 = kz-app 私有 sw 光栅化链（T60 拍板不下沉 kz-media）：HTTP 无头
-        // 装配没有 egui/sw，也不自建第二套渲染器——暂不提供，端点形态保留。
+        // HTTP 侧 PNG 导出未实现：渲染器已独立为 kz-sw（批 5d-2），技术上可依赖，
+        // 但是否放开 HTTP 导出未决——暂不提供，端点形态保留。
         "png" => Err(ApiError::NotImplemented(
-            "白板 PNG 导出依赖 GUI 进程的 sw 渲染器（kz-app 内），HTTP 无头环境暂不提供；format=json 可导出画布数据".into(),
+            "白板 PNG 导出 HTTP 侧暂不提供（渲染器已独立为 kz-sw，是否放开未决）；format=json 可导出画布数据".into(),
         )),
         other => Err(ApiError::BadRequest(format!(
             "format 只支持 json / png（收到「{other}」）"

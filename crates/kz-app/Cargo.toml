@@ -16,16 +16,18 @@ name = "karzsland"
 path = "src/main.rs"
 
 [dependencies]
-# 渲染后端 = 软渲染（决策 #66：softbuffer GDI BitBlt + 自写光栅化器，sw.rs）——
-# glow/eframe 已删（S0 私有 12MB = glow 116MB 的 10%，四数字达标后 #66 预拍板执行）。
+# 渲染后端 = 软渲染（决策 #66：softbuffer GDI BitBlt + 自写光栅化器）——glow/eframe 已删
+# （S0 私有 12MB = glow 116MB 的 10%，四数字达标后 #66 预拍板执行）。5d-2 起渲染器独立
+# 为 kz-sw crate（建窗 / 帧驱动 / 光栅化 / 离屏出口 / 诊断计数），本 crate 只留事件壳。
 # winit 0.30 + egui-winit 0.38（clipboard 与原 glow 路径对齐：arboard 零新增 crate）。
 egui = { workspace = true }
-winit = "0.30"
-egui-winit = { version = "0.38", default-features = false, features = ["clipboard"] }
-softbuffer = "0.4"
+winit = { workspace = true }
+egui-winit = { workspace = true }
 # 光栅化行带并行（帧率 60fps 硬目标：mesh 段按行带切分零同步——src-over 逐像素独立；
 # 需求方 2026-12-12 指令，agent 报备理由如上）。
-rayon = "1"
+rayon = { workspace = true }
+# 软渲染器 crate（5d-2 自 kz-app src/sw 整体搬出；零 kz 依赖，见 kz-sw/Cargo.toml）。
+kz-sw = { path = "../kz-sw" }
 anyhow = "1"
 # T22 持久化（决策 #56⑤）：state.json 读写——用户已批准（2026-12-11，serde 本就在 kz-core
 # 依赖图内，非全新引入；dev 里的 serde_json 转正式）。
@@ -45,7 +47,6 @@ tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 # DIY 插画额外接受 GIF。Windows 剪贴板的 BMP 由 arboard 自行启用。
 image = { workspace = true, optional = true, features = ["gif"] }
-raw-window-handle = { version = "0.6", optional = true }
 # T47 出图 / 导出列表保存对话框（M5 T40 选型拍板「rfd +2KB 延到 T47」，2026-12-15
 # 需求方最终批复「是」；Windows 原生 IFileDialog，同步模态）。
 rfd = "0.18"
@@ -58,7 +59,7 @@ windows-sys = { version = "0.61.2", features = ["Win32_Graphics_Gdi", "Win32_Sys
 # T77 DIY 编辑器位图能力（默认开——DIY 是 X1 六导航之一，非可选功能）。
 default = ["diy-render"]
 diy-render = ["dep:image"]
-dev-shot = ["dep:image", "dep:raw-window-handle"]
+dev-shot = ["dep:image"]
 # T06（决策 #58①）：serve 显式构建才含 HTTP 栈（kz-api→axum/utoipa/tokio），
 # 默认 GUI 产物零增量（决策 #21：默认不监听任何端口）。
 serve = ["dep:kz-api"]

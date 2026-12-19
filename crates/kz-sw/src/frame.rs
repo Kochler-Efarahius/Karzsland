@@ -106,7 +106,7 @@ impl Renderer {
     /// t0 同值）；`clear` = 清屏色（壳传 style::BG）；`ui` = 每帧 UI pass（泛型闭包，
     /// 帧内零动态分发）。视口 Close 与零尺寸帧不 present（`presented = false`）。
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn frame(
+    pub fn frame(
         &mut self,
         egui_state: &mut EguiWinitState,
         window: &Window,

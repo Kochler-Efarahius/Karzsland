@@ -103,7 +103,8 @@ if ASSETS.exists():
 # Cargo 有时会沿用上一次临时源码目录的指纹。只清理探针目录里的本地包，保留依赖。
 if BUILD.exists():
     subprocess.run(["cargo", "clean", "--frozen", "--release", "--target-dir", str(BUILD),
-                    "-p", "kz-core", "-p", "kz-store", "-p", "kz-media", "-p", "kz-app"],
+                    "-p", "kz-core", "-p", "kz-store", "-p", "kz-media", "-p", "kz-sw",
+                    "-p", "kz-app"],
                    cwd=WORK, check=True)
 subprocess.run(["cargo", "build", "--frozen", "--release", "-p", "kz-app",
                 "--target-dir", str(BUILD)], cwd=WORK, check=True)
