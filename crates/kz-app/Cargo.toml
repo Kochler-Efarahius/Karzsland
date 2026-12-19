@@ -19,7 +19,7 @@ path = "src/main.rs"
 # 渲染后端 = 软渲染（决策 #66：softbuffer GDI BitBlt + 自写光栅化器，sw.rs）——
 # glow/eframe 已删（S0 私有 12MB = glow 116MB 的 10%，四数字达标后 #66 预拍板执行）。
 # winit 0.30 + egui-winit 0.38（clipboard 与原 glow 路径对齐：arboard 零新增 crate）。
-egui = "0.38"
+egui = { workspace = true }
 winit = "0.30"
 egui-winit = { version = "0.38", default-features = false, features = ["clipboard"] }
 softbuffer = "0.4"
@@ -29,8 +29,8 @@ rayon = "1"
 anyhow = "1"
 # T22 持久化（决策 #56⑤）：state.json 读写——用户已批准（2026-12-11，serde 本就在 kz-core
 # 依赖图内，非全新引入；dev 里的 serde_json 转正式）。
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde = { workspace = true, features = ["derive", "std"] } # 默认特性 std 显式补齐（workspace 侧关死 default）
+serde_json = { workspace = true }
 kz-core = { path = "../kz-core" }
 kz-api = { path = "../kz-api", optional = true }
 kz-media = { path = "../kz-media" }
@@ -39,7 +39,7 @@ kz-store = { path = "../kz-store" }
 # T26 日志（决策 #22 删除留痕）：tracing 门面在 store/app 两层发事件，subscriber 只在
 # bin 装配；subscriber 关 ansi/json/env-filter/tracing-log（文件日志最小组）——
 # 5MB 大小轮转自写（tracing-appender 只有按时间轮转），见 logging.rs。
-tracing = "0.1"
+tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 # DIY 插画额外接受 GIF。Windows 剪贴板的 BMP 由 arboard 自行启用。
 image = { workspace = true, optional = true, features = ["gif"] }
@@ -63,7 +63,7 @@ serve = ["dep:kz-api"]
 
 [dev-dependencies]
 # 测试合成 DiyCard 用（layout 字段 = serde_json::Value）。
-serde_json = "1"
+serde_json = { workspace = true }
 # 快照测试用 OfficialData 类型（harness 参数；path 依赖零新增 crate，正式依赖图内）。
 kz-core = { path = "../kz-core" }
 # T95 kittest 快照（决策 #50 通道 A）：egui 官方测试框架，跟 egui 版本走（0.38 配对已核

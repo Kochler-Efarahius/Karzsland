@@ -8,10 +8,10 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-egui = "0.38"
+egui = { workspace = true }
 image.workspace = true
 # 缓存条目恒为 Stored（无压缩），全部压缩后端（deflate/zstd/bzip2）砍掉
-zip = { version = "9.9.0", default-features = false }
+zip = { workspace = true }
 # T45 卡组图文字（标题/小字/总部标签）：ab_glyph 已在依赖树里（epaint 同版本 0.2.33，
 # 决策 #45 口径的「构建图零新增」）——显式引用它做离屏字形光栅化，不再另引入 text 栈。
 ab_glyph = "0.2"
