@@ -1,5 +1,7 @@
 //! T05 验收动作（plan.md）：加载真实 `data/`，打印耗时与计数。
-//! std::fs 只出现在 bin——库本体保持零 IO（决策 #27）。
+//! std::fs 只出现在 example（演示入口）——库本体保持零 IO（决策 #27）。
+//!
+//! 运行：`cargo run -p kz-core --example official_baseline`
 
 use std::error::Error;
 use std::fs::File;
