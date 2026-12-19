@@ -146,15 +146,15 @@ pub fn router(state: ApiState) -> Router {
         .with_state(state)
 }
 
-/// 数据加载（与 GUI 同源 `data/` 布局：官方导出_official/ 两件 + AI索引 hqs/counts）。
+/// 数据加载（与 GUI 同源 `data/` 布局：official/ 两件 + ai-index hqs/counts）。
 /// 布局即契约：打包后 `KARZS_DATA_DIR` 指向同一结构。
 pub fn load_data(data_dir: &Path) -> Result<ApiState, KzError> {
     let open = |name: &str| -> Result<File, KzError> {
         File::open(data_dir.join(name)).map_err(|e| KzError::Data(format!("打开 {name}: {e}")))
     };
-    let cards = load_official_from_reader(open("官方导出_official/cards.jsonl")?)?;
-    let relations = load_relations_from_reader(open("官方导出_official/relations.jsonl")?)?;
-    let hqs = load_hq_placeholders_from_reader(open("AI索引_ai-index/hqs.json")?)?;
+    let cards = load_official_from_reader(open("official/cards.jsonl")?)?;
+    let relations = load_relations_from_reader(open("official/relations.jsonl")?)?;
+    let hqs = load_hq_placeholders_from_reader(open("ai-index/hqs.json")?)?;
     Ok(ApiState {
         data: Arc::new(OfficialData::build(cards, relations, hqs)?),
         official_version: read_official_version(data_dir),
@@ -167,7 +167,7 @@ pub fn load_data(data_dir: &Path) -> Result<ApiState, KzError> {
 
 /// counts.json `official_version`（数据侧维护自动跟随，不写死；读失败 = "—"）。
 fn read_official_version(data_dir: &Path) -> String {
-    File::open(data_dir.join("AI索引_ai-index/counts.json"))
+    File::open(data_dir.join("ai-index/counts.json"))
         .ok()
         .and_then(|f| serde_json::from_reader::<_, Value>(f).ok())
         .and_then(|v| {

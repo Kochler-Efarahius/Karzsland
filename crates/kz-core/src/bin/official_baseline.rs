@@ -17,10 +17,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         None => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data"),
     };
     let start = Instant::now();
-    let cards = load_official_from_reader(File::open(root.join("官方导出_official/cards.jsonl"))?)?;
-    let relations =
-        load_relations_from_reader(File::open(root.join("官方导出_official/relations.jsonl"))?)?;
-    let hqs = load_hq_placeholders_from_reader(File::open(root.join("AI索引_ai-index/hqs.json"))?)?;
+    let cards = load_official_from_reader(File::open(root.join("official/cards.jsonl"))?)?;
+    let relations = load_relations_from_reader(File::open(root.join("official/relations.jsonl"))?)?;
+    let hqs = load_hq_placeholders_from_reader(File::open(root.join("ai-index/hqs.json"))?)?;
     let data = OfficialData::build(cards, relations, hqs)?;
 
     println!("加载耗时：{:?}", start.elapsed());

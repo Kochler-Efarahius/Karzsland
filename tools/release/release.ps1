@@ -26,8 +26,8 @@ try {
         if (!$f -or !$f.Length -or ($f.LinkType -and !($Dest -eq 'Karzsland.exe' -and $f.LinkType -eq 'HardLink'))) { throw "资源缺失、为空或为链接 $Source" }
         $files.Add($Dest, $f.FullName)
     }
-    foreach ($name in 'cards.csv','cards.jsonl','relations.jsonl','metadata.json','kards.sqlite') { Add-Resource "data/官方导出_official/$name" }
-    foreach ($name in 'counts.json','hqs.json') { Add-Resource "data/AI索引_ai-index/$name" }
+    foreach ($name in 'cards.csv','cards.jsonl','relations.jsonl','metadata.json','kards.sqlite') { Add-Resource "data/official/$name" }
+    foreach ($name in 'counts.json','hqs.json') { Add-Resource "data/ai-index/$name" }
     Add-Resource 'data/cards.zip'
     $cards = [IO.Compression.ZipFile]::OpenRead($files['data/cards.zip'])
     try {

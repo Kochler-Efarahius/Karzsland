@@ -29,15 +29,15 @@ fn shots_dir() -> PathBuf {
 fn load_all() -> OfficialData {
     let root = data_dir();
     let cards = load_official_from_reader(
-        std::fs::File::open(root.join("官方导出_official/cards.jsonl")).expect("cards"),
+        std::fs::File::open(root.join("official/cards.jsonl")).expect("cards"),
     )
     .expect("解析 cards");
     let relations = load_relations_from_reader(
-        std::fs::File::open(root.join("官方导出_official/relations.jsonl")).expect("relations"),
+        std::fs::File::open(root.join("official/relations.jsonl")).expect("relations"),
     )
     .expect("解析 relations");
     let hqs = load_hq_placeholders_from_reader(
-        std::fs::File::open(root.join("AI索引_ai-index/hqs.json")).expect("hqs"),
+        std::fs::File::open(root.join("ai-index/hqs.json")).expect("hqs"),
     )
     .expect("解析 hqs");
     OfficialData::build(cards, relations, hqs).expect("索引")
@@ -45,10 +45,9 @@ fn load_all() -> OfficialData {
 
 /// 实样「宇 宙 苏」→ Deck。
 fn sample_deck(data: &OfficialData) -> Deck {
-    let text = std::fs::read_to_string(
-        data_dir().join("../docs/reference/cards-md/卡组/宇 宙 苏.txt"),
-    )
-    .expect("实样文本");
+    let text =
+        std::fs::read_to_string(data_dir().join("../docs/reference/cards-md/卡组/宇 宙 苏.txt"))
+            .expect("实样文本");
     let parsed = parse_text(&text, data);
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
     deck_of(
@@ -350,8 +349,7 @@ fn renders_sample_and_leo_with_style_facts() {
 fn diy_deck_image_hq_first_wrap_and_missing_frame() {
     use kz_core::deckcode::{build_code_with_diy, DIY_SEG};
     let data = load_all();
-    let shots =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../local/shots/m09");
+    let shots = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../local/shots/m09");
     std::fs::create_dir_all(&shots).expect("建 shots 目录");
 
     // 库内 DIY 卡缩略（416×585 双色条纹 PNG = 成品缩略字节等价物，只驻内存）。

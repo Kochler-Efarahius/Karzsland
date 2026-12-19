@@ -15,7 +15,7 @@ from threading import Thread, Timer
 
 ROOT = Path(__file__).resolve().parents[2]
 EXE = ROOT / "target/perf-probe/build/release/karzsland.exe"
-BASE = ROOT / "用户数据_user/dev"
+BASE = ROOT / "local/userdata/dev"
 BASE.mkdir(parents=True, exist_ok=True)
 RUN = Path(tempfile.mkdtemp(dir=BASE, prefix="P0-"))
 print(RUN, flush=True)
@@ -58,7 +58,7 @@ def close_test_window(proc):
 
 
 def seed(db):
-    cards = [json.loads(t) for t in (ROOT / "data/官方导出_official/cards.jsonl")
+    cards = [json.loads(t) for t in (ROOT / "data/official/cards.jsonl")
              .read_text(encoding="utf8").splitlines()]
     ids = [r["id"] for r in cards if r["playable"] and r["nation"].endswith("德国")]
     assert len(ids) >= 94

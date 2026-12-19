@@ -1,4 +1,5 @@
-//! tracing 日志装配（T26 步骤 5）：`用户数据_user/logs/`，单文件 5MB 轮转，保留 5 份。
+//! tracing 日志装配（T26 步骤 5）：`userdata/logs/`（旧名 `用户数据_user` 存在则沿用），
+//! 单文件 5MB 轮转，保留 5 份。
 //! subscriber 在 bin（main.rs）装配；kz-store 只发事件（tracing 门面），分层解耦。
 //!
 //! 轮转自写（tracing-appender 只支持按时间轮转，不支持大小——决策 #22 指名 5MB）。

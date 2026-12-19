@@ -28,11 +28,11 @@
 ```mermaid
 flowchart LR
   subgraph 只读数据["data/ 只读（文本入库；卡图仅本地，决策 #52）"]
-    jsonl["官方导出_official/cards.jsonl（1745 卡）"]
+    jsonl["official/cards.jsonl（1745 卡）"]
     imgs["卡牌图片_images/（1763 张卡图，仅本地）"]
-    hqs["AI索引_ai-index/hqs.json（15 总部）"]
+    hqs["ai-index/hqs.json（15 总部）"]
   end
-  subgraph 用户数据["用户数据_user/（不入库，决策 #29）"]
+  subgraph 用户数据["userdata/（不入库，决策 #29；旧名 用户数据_user 沿用）"]
     db[("user.db (SQLite)")]
   end
   subgraph 进程["karzsland.exe 单进程双模式"]
@@ -98,9 +98,9 @@ serve/GUI 开关同开时共享 `Arc<RwLock<Store>>`；API 写入后通过 `egui
 
 **加载索引**（启动构建，O(n) 一次）：`HashMap<id, idx>`、按国家/费用/稀有度/系列的预排序列表、`HashMap<importCode, id>`（2 字符码 → 卡，编码解码共用）。
 
-### 2.2 用户库（SQLite，`用户数据_user/user.db`）
+### 2.2 用户库（SQLite，`userdata/user.db`）
 
-> 决策 #29：用户数据**不在 data/ 内**——`data/` 是纯官方只读（铁律无例外）；程序唯一可写区为平级 `用户数据_user/`（user.db + backups/ + cache/ + logs/），环境变量 `KARZS_USER_DIR` 可改根。
+> 决策 #29：用户数据**不在 data/ 内**——`data/` 是纯官方只读（铁律无例外）；程序唯一可写区为用户数据目录（开发机 `local/userdata/`、便携版 exe 旁 `userdata/`、安装版 `%LOCALAPPDATA%\Karzsland\userdata/`；旧名 `用户数据_user` 存在则沿用；user.db + backups/ + cache/ + logs/），环境变量 `KARZS_USER_DIR` 可改根。
 
 | 表 | 字段 | 说明 |
 |---|---|---|
@@ -116,7 +116,7 @@ serve/GUI 开关同开时共享 `Arc<RwLock<Store>>`；API 写入后通过 `egui
 
 | 措施 | 内容 |
 |---|---|
-| 滚动安全副本 | 每次启动静默复制 `user.db → 用户数据_user/backups/safe-N.db`，保留最近 3 份，无 UI 无打扰 |
+| 滚动安全副本 | 每次启动静默复制 `user.db → userdata/backups/safe-N.db`，保留最近 3 份，无 UI 无打扰 |
 | 原子写 | 全部写库走事务（WAL + busy_timeout）；单写者（GUI 主线程 / serve 线程互斥） |
 | 损坏自愈 | 启动打开库失败 → 自动换用最近一份安全副本并弹窗告知 |
 | 删除留痕 | 永久删除操作写 tracing 日志（卡组 id/名称/时间），可追溯 |
@@ -134,8 +134,8 @@ kz-store 定义 `trait OfficialSource`：v1 唯一实现 `LocalFiles`（读 data
 | 命名 | 代码遵循 rust-skills 规则（类型 CamelCase、函数 snake_case、禁 Service/Manager 空词）；**卡牌 id 保持数据原样（snake_case，外部契约不改编）**；文档名 = 中文名_英文名（决策 #16） |
 | 错误处理 | 库 crate（core/store/media）用 thiserror 定义 KzError 系；应用/接口层用 anyhow + context；API 错误体统一 `{"error":{"code","message"}}`，code 为稳定标识；生产路径禁 unwrap（expect 仅限注释过的不变量） |
 | 状态管理 | egui App 单一结构持有全部状态，**禁全局 static**（api-avoid-statics）；共享 Store 用 `Arc<RwLock<>>`，锁内不做 IO/长计算 |
-| 环境变量 | `KARZS_DATA_DIR`（默认 exe 旁 `data/`，纯官方只读）、`KARZS_USER_DIR`（默认 exe 旁 `用户数据_user/`，程序唯一可写区）、`KARZS_PORT`（默认 8787，仅显式监听时用）、`KARZS_FONT_DIR`（默认字体库路径）、`RUST_LOG`（默认 info）。CLI 参数 > 环境变量 > 默认值 |
-| 日志 | tracing + tracing-subscriber → `用户数据_user/logs/karzsland.log`（5MB 轮转留 1 份）+ stderr；API 每请求一行结构化字段（路径/耗时/状态码），不记敏感数据 |
+| 环境变量 | `KARZS_DATA_DIR`（默认 exe 旁 `data/`，纯官方只读）、`KARZS_USER_DIR`（默认用户数据根 `userdata/`，程序唯一可写区）、`KARZS_PORT`（默认 8787，仅显式监听时用）、`KARZS_FONT_DIR`（默认字体库路径）、`RUST_LOG`（默认 info）。CLI 参数 > 环境变量 > 默认值 |
+| 日志 | tracing + tracing-subscriber → `userdata/logs/karzsland.log`（5MB 轮转留 1 份）+ stderr；API 每请求一行结构化字段（路径/耗时/状态码），不记敏感数据 |
 | 平台无关 | kz-core/kz-store/kz-media 禁止调用平台 API；路径/时钟/随机数全部注入——移动端复用的前提（决策 #8） |
 | MSRV | rust-version = "1.100"（本机与 CI 同版本，单机项目不追向下兼容） |
 | 测试 | kz-core 规则/编解码用 golden 测试锁死（样例「宇 宙 苏」往返 + 规则矩阵）；store 用临时目录集成测试；API 用 axum 测试客户端契约测试；数据基线断言 1745/403/可构筑 1612（仅官方卡，决策 #32） |
@@ -195,7 +195,7 @@ kz-store 定义 `trait OfficialSource`：v1 唯一实现 `LocalFiles`（读 data
 | 文本卡表 | `Major power: / Ally: / HQ: / 国家分段 / Nx (xK) 卡名` | 同上实样 |
 | 卡组规则 | **39 主卡 + 总部占位 1（固定主国默认总部，不进码，无总部功能）**；**盟国必选且 ≠ 主国**；同名铁4铜3银2金1；盟国 ≤12 且无金卡；衍生物不可构筑 | 需求方 2026-12-09 修正（决策 #30）；旧 `deck-rules.json` 的「hq 可选」作废（json 留档） |
 | 卡牌 ID | = 卡图文件名（去扩展名），永不改名 | 旧库铁律 |
-| 卡组规则数据 | `00_AI速读/deck-rules.json` 全量迁入 data/AI索引_ai-index | schema 已核 |
+| 卡组规则数据 | `00_AI速读/deck-rules.json` 全量迁入 data/ai-index | schema 已核 |
 
 ## 9. 全量范围的设计补充（2026-12-09；需求方复审通过，决策 #45）
 
@@ -235,7 +235,7 @@ kz-store 定义 `trait OfficialSource`：v1 唯一实现 `LocalFiles`（读 data
 
 diy_nations / diy_keywords 是否单独建表，在 M9 设计时定。
 
-用户数据目录随之增加：`用户数据_user/images/<boardId>/`（白板图片）、`用户数据_user/diy/`（DIY 缩略图与插画）、`用户数据_user/backups/`（备份与安全副本）。
+用户数据目录随之增加：`userdata/images/<boardId>/`（白板图片）、`userdata/diy/`（DIY 缩略图与插画）、`userdata/backups/`（备份与安全副本）。
 
 ### 9.3 待验证的选型（验证通过后拍板，每项都要过决策 #25）
 

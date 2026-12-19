@@ -1,5 +1,5 @@
 //! 首页 = 三屏宣传画面（T22，决策 #56；对照基准 = 草图 v4
-//! `用户数据_user/dev/home-sketch/` overview/s3-*）。
+//! `archive/2026-12-19-restructure/lab/userdata-dev/home-sketch/` overview/s3-*）。
 //!
 //! **T22-② = 一二屏**：M-19 两段入场 + 截图轮播 + 顶栏反相；第一屏加 noth.in 式鼠标墨迹显影（2026-12-11 用户指示）。
 //! **T22-③ = 三屏+页底**：今日一卡（随机可构筑官方卡）+ 文本行 + 分类词；页底
@@ -28,7 +28,7 @@ mod hero;
 mod today;
 mod wall;
 
-// ===== 草图 v4 布局参数（用户数据_user/dev/home-sketch/shared.css，1440 基准） =====
+// ===== 草图 v4 布局参数（archive lab userdata-dev/home-sketch/shared.css，1440 基准） =====
 /// 第一屏英文 118px / 字距 14px；中文 96px / 字距 30px（.hero .en/.zh——#64 中文
 /// 字号从草图 64 上调：汉字字面 ≈ 0.88em × 96 ≈ 84px，与英文大写字面 ≈ 0.72em
 /// × 118 ≈ 85px 上下平齐）。中文 = 白字常驻（墨迹黑底上显形——#63 层序）。

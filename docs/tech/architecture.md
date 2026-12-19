@@ -25,7 +25,7 @@ karzsland.exe（单进程，三态，决策 #21/#28）
 │  karzsland serve：显式无头模式，【永不弹窗】，纯 HTTP（端口 KARZS_PORT）
 │
 ├─ kz-core    领域层（纯函数零 IO）：模型/规则/%%编解码 + load_official_from_reader（决策 #27）
-├─ kz-store   存储层：打开数据源交给 core 解析 + 用户库(用户数据_user/user.db) + 迁移 + 副本
+├─ kz-store   存储层：打开数据源交给 core 解析 + 用户库(userdata/user.db) + 迁移 + 副本
 ├─ kz-media   图像层：缩略图 LRU 纹理管线（依赖方向：被 app/api 调用）
 ├─ kz-api     可选 HTTP 适配器（axum /api/v1 + utoipa）——默认不启动
 ├─ kz-app     egui GUI（bin: karzsland）
@@ -61,7 +61,7 @@ karzsland.exe（单进程，三态，决策 #21/#28）
 ## 5. 硬性禁区
 
 - `data/` 官方数据**只读**（改数据走旧库流水线 + 拷贝，见 data/INDEX）；卡图容器 `data/cards.zip` 条目文件名 = 卡牌 ID，**永不改名**
-- `data/` 整个目录**只读无例外**（纯官方数据，决策 #29）；程序唯一可写区是平级 `用户数据_user/`（user.db/备份/缓存/日志）——user.db 结构变更必须走 store 迁移机制，测试用临时目录，不许碰真实库
+- `data/` 整个目录**只读无例外**（纯官方数据，决策 #29）；程序唯一可写区是用户数据目录（开发机 `local/userdata/`、便携版 exe 旁 `userdata/`、安装版 `%LOCALAPPDATA%\Karzsland\userdata/`，旧名 `用户数据_user` 存在则沿用；user.db/备份/缓存/日志）——user.db 结构变更必须走 store 迁移机制，测试用临时目录，不许碰真实库
 - 旧库（根见本机路径表 `paths.legacy_db_dir`）是只读参照，不许改动
 - 两个外部资源目录也是只读参照，不拷贝、不改动：公式原件（根见本机路径表 `paths.formulas_dir`）、diykard 原件（根见本机路径表 `paths.kards_diy_dir`）
 - `AGENTS.md` 保持 ≤120 行（知识进 docs/，不往里堆）

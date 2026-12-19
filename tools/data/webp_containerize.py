@@ -8,7 +8,7 @@
 - 容器条目 = 相对 imageRel 路径，ZIP_STORED（图已压缩不二次压），
   版本条目 _kz_cards_v1（kz-media CardSource::open 校验，不匹配即回落目录）。
 - thumbs.zip 缓存：源图内容变了，运行时预热按版本条目自动重建（_kz_thumbs_v2），
-  本脚本不管 thumbs（属 用户数据_user/）。
+  本脚本不管 thumbs（属 userdata/，旧名 用户数据_user 存在则沿用）。
 
 用法：python tools/data/webp_containerize.py [--source <旧库正源卡图目录>] [--magick <magick.exe>]
 正源与 magick 三级取值：命令行参数 → 环境变量（KZ_CARD_IMAGE_SRC / KZ_MAGICK）

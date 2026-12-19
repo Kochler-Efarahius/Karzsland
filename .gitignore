@@ -29,10 +29,6 @@
 **/tests/snapshots/**/*.new.png
 **/tests/snapshots/**/*.old.png
 
-# ---- 过渡期规则（重构完成前仍需要；批 N 后移除）----
-# 程序唯一可写区（决策 #29）：批 3 迁 local/userdata/ 后移除本条
-/用户数据_user/
-
 # ---- 机器相关（本机工具状态，不入库）----
 /.idea/
 /.obsidian/

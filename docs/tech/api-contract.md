@@ -17,7 +17,7 @@
 | 机器可读文档 | `GET /api/v1/openapi.json`（utoipa 派生，OpenAPI 3.1）；人读 = `GET /swagger-ui/`（离线资产，零外网） |
 | 错误体 | 统一 `{"error":{"code","message"}}`；code ∈ `bad_request` / `not_found` / `data_error` / `forbidden`；第二册增 `rule_rejected` / `unsupported_media_type` / `store_unavailable` / `store_error`（见第二册通用约定） |
 | 字段词表 | 与卡牌库 UI 同源中文标签（国家「苏联」、稀有度「金卡」、类别「官方」）；字段名 snake_case，`card_type` 显式命名（不走 jsonl 的 `type`） |
-| 数据源 | 只读 `data/`（`官方导出_official/cards.jsonl` + `relations.jsonl`、`AI索引_ai-index/hqs.json` + `counts.json`）；`KARZS_DATA_DIR` 可指 |
+| 数据源 | 只读 `data/`（`official/cards.jsonl` + `relations.jsonl`、`ai-index/hqs.json` + `counts.json`）；`KARZS_DATA_DIR` 可指 |
 
 ## GET /api/v1/health
 
@@ -85,7 +85,7 @@ $ curl -s :8799/swagger-ui/                        → 200（HTML）；/api/v1/o
 
 | 项 | 约定 |
 |---|---|
-| 用户库 | `用户数据_user/user.db`（`KARZS_USER_DIR` 可改根，与界面同一个文件）。接口只经 kz-store 读写——加卡规则、设置校验、默认名称、软删与界面是**同一份出口**；界面与 serve 同时开着也安全（SQLite WAL + busy_timeout 串行） |
+| 用户库 | `userdata/user.db`（旧名 `用户数据_user` 存在则沿用；`KARZS_USER_DIR` 可改根，与界面同一个文件）。接口只经 kz-store 读写——加卡规则、设置校验、默认名称、软删与界面是**同一份出口**；界面与 serve 同时开着也安全（SQLite WAL + busy_timeout 串行） |
 | 没接用户库 | `ApiState.store = None` 的装配下，本册端点一律 `503 store_unavailable`（第一册端点不受影响） |
 | 写端点的请求体 | 只收 `Content-Type: application/json`，否则 `415 unsupported_media_type`；请求体里有不认识的字段 = `400`（不静默，同第一册「未知参数值 = 400」）。本接口不带 CORS（跨站预检 `OPTIONS` = 405），JSON 请求体跨站又必先过预检——浏览器里的别的网页改不了数据 |
 | 新增错误码 | `rule_rejected`(409) / `unsupported_media_type`(415) / `store_unavailable`(503) / `store_error`(500) |
@@ -338,7 +338,7 @@ $ curl -D headers.txt "/api/v1/decks/{id}/export?format=image" -o deck.png
 | 与界面同一份逻辑 | 克隆 = kz-store `deck_clone`（T48 面板「克隆」共用）；包导入导出 = kz-store `pack_export` / `pack_import`（T51 界面共用）；软删/恢复/彻底删除 = T50 同一套 store 动作 |
 | DIY 判定 | 导出只收官方卡组：`mode != official`（「DIY 卡组」）与内容违规（「含 DIY 卡」，`classify_deck` #91）都跳过并记入 `manifest.skipped` |
 | zip 压缩 | Stored（T40「zip 零增量」口径，kz-media 同款 features；依赖树零新增包）。本仓产出的包旧版 Python `zipfile` 可读；旧版 deflate 包反向不兼容（导入报「zip 文件非法」400） |
-| 导入备份 | 整包事务落库前自动 `VACUUM INTO` 一份到 `用户数据_user/backups/`（`before-pack-{millis}-{seq}.db`，滚动保留 5 份）；备份失败只记日志不阻断导入，报告中 `backup: null` |
+| 导入备份 | 整包事务落库前自动 `VACUUM INTO` 一份到 `userdata/backups/`（`before-pack-{millis}-{seq}.db`，滚动保留 5 份）；备份失败只记日志不阻断导入，报告中 `backup: null` |
 | 新增错误 | 坏 zip / 缺 `decks.json` / 超 200 条 = `400 bad_request`（内文中文）；封面卡不在组内 = `400 bad_request`；`images=true` 未接卡图资源 = `503 image_unavailable` |
 
 ## 端点
@@ -499,7 +499,7 @@ zip 导出→导入还原 = 同一测试内闭环断言）。`karzsland serve` �
 {"sha256":"<hex>","ext":"png","byte_len":123,"new_entry":true}
 ```
 
-文件 = `用户数据_user/images/<boardId>/<sha256>.<ext>`（原样字节落盘）；`new_entry=false` = 板内已有同内容（幂等落盘、不重复登记行，旧版 `upload_asset` 去重同口径）。`404`：白板不存在。
+文件 = `userdata/images/<boardId>/<sha256>.<ext>`（原样字节落盘）；`new_entry=false` = 板内已有同内容（幂等落盘、不重复登记行，旧版 `upload_asset` 去重同口径）。`404`：白板不存在。
 
 ### GET /api/v1/boards/{id}/export?format=json|png（导出）
 
@@ -639,7 +639,7 @@ zip 导出→导入还原 = 同一测试内闭环断言）。`karzsland serve` �
 
 ## curl 实证(2026-12-17,临时 KARZS_USER_DIR + 8791 端口)
 
-16 步全过:发号→建卡→列表/详情→PUT→版本→回滚→404→模板→zip 导出→base64 导入(占用改号七字段)→软删→回收站恢复→purge 清文件→模板删;结束杀进程 + 临时根整删,真档 `用户数据_user/` 零触碰(取证 16 步记录在 T81 验收（`plan/tasks/active/m09-diy-editor/t81-api-and-home.md`）)。
+16 步全过:发号→建卡→列表/详情→PUT→版本→回滚→404→模板→zip 导出→base64 导入(占用改号七字段)→软删→回收站恢复→purge 清文件→模板删;结束杀进程 + 临时根整删,真档用户数据目录零触碰(取证 16 步记录在 T81 验收（`plan/tasks/active/m09-diy-editor/t81-api-and-home.md`）)。
 
 ---
 
@@ -650,7 +650,7 @@ zip 导出→导入还原 = 同一测试内闭环断言）。`karzsland serve` �
 | 项 | 约定 |
 |---|---|
 | 出处 | kz-store `backup` 模块（T83）的接口面——快照 `VACUUM INTO`、满 7 轮换、坏包先拒、恢复前安全副本、图片加性写回，与设置页**同一份出口**；启动安全副本 `safe-*` 不入册（列表不含、不可恢复） |
-| 备份目录 | `用户数据_user/backups/`（`KARZS_USER_DIR` 可改根）；没接用户库的装配下本册端点一律 `503 store_unavailable`（同第二册口径） |
+| 备份目录 | `userdata/backups/`（`KARZS_USER_DIR` 可改根）；没接用户库的装配下本册端点一律 `503 store_unavailable`（同第二册口径） |
 | 恢复换库 | restore 在锁内**先关本进程连接**再换文件（`-wal`/`-shm` 清理前置，Windows 句柄纪律），无论成败都重开库放回——kz-app T83「关库 → restore → 重开」同构；失败路径库文件未动 |
 | 错误码 | 沿用第二册错误体；本册新增口径：坏备份名 / 备份不存在或损坏 = `400 bad_request`（换库前的拒绝，库不受影响） |
 | 时间 | `modified` = ISO8601 UTC 秒级（同第二册时间口径） |
@@ -767,7 +767,7 @@ T61 白板 / T81 DIY 三类同写一张 trash 表），恢复 / 彻底删除按 
 ## curl 实证（2026-12-17，临时 KARZS_USER_DIR + 临时端口）
 
 八册收口全路由实跑见下方「八册交叉核对」附带的 serve 取证记录（T85 执行报告同源）；
-取证全程临时用户根，真档 `用户数据_user/` 零触碰。
+取证全程临时用户根，真档用户数据目录零触碰。
 
 ## 八册交叉核对（T85 收口）
 

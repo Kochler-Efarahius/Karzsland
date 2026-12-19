@@ -994,15 +994,15 @@ mod tests {
     fn data() -> OfficialData {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
         let cards = load_official_from_reader(
-            std::fs::File::open(root.join("官方导出_official/cards.jsonl")).expect("cards"),
+            std::fs::File::open(root.join("official/cards.jsonl")).expect("cards"),
         )
         .expect("解析 cards");
         let relations = load_relations_from_reader(
-            std::fs::File::open(root.join("官方导出_official/relations.jsonl")).expect("rels"),
+            std::fs::File::open(root.join("official/relations.jsonl")).expect("rels"),
         )
         .expect("解析 relations");
         let hqs = load_hq_placeholders_from_reader(
-            std::fs::File::open(root.join("AI索引_ai-index/hqs.json")).expect("hqs"),
+            std::fs::File::open(root.join("ai-index/hqs.json")).expect("hqs"),
         )
         .expect("解析 hqs");
         OfficialData::build(cards, relations, hqs).expect("索引")

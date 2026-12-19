@@ -26,7 +26,7 @@ fn load_official_missing_dir_is_err_and_real_data_dir_is_ok() {
     assert!(!data.cards.is_empty(), "真实数据应有卡");
 
     // 分块解析后仍须与逐行入口逐张一致，包含顺序、字段和关系。
-    let source = std::fs::File::open(real.join("官方导出_official/cards.jsonl")).unwrap();
+    let source = std::fs::File::open(real.join("official/cards.jsonl")).unwrap();
     let serial = kz_core::load_official_from_reader(source).unwrap();
     assert_eq!(data.cards.len(), serial.len());
     for (card, expected) in data.cards.iter().zip(&serial) {
@@ -39,7 +39,7 @@ fn load_official_missing_dir_is_err_and_real_data_dir_is_ok() {
     }
 
     // 跨块的第二个错误位置不能覆盖前一个，行号包含空行。
-    let export = missing.join("官方导出_official");
+    let export = missing.join("official");
     std::fs::create_dir_all(&export).unwrap();
     let padding = " ".repeat(160 * 1024);
     std::fs::write(

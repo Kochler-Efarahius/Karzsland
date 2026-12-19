@@ -172,7 +172,7 @@ pub struct BoardPage {
     pub(crate) frame_now: f64,
     /// 800ms 防抖到点时刻（None = 没有待存改动；T60 自动保存，编辑器同式）。
     pub(crate) save_due: Option<f64>,
-    /// 图片目录根（`用户数据_user/images`；ensure_board 时从 store 取；
+    /// 图片目录根（`userdata/images`；ensure_board 时从 store 取；
     /// 无库 = None → 图片导入置灰、图片对象灰块）。
     pub(crate) images_root: Option<PathBuf>,
     /// 图片内容指纹 sha256 → 扩展名（载板扫目录建缓存 + 导入时增量——渲染 /

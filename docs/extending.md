@@ -25,7 +25,7 @@
 | 截图 / 动效帧取证 | `local/shots/`（按里程碑分子目录） | ❌ 不入库 |
 | 发行产物 | `local/dist/`（不入 git；公开发布走 GitHub Releases） | ❌ 不入库 |
 | 本机配置 | `local/machine.json`（新增键同步登记进 `local/machine.md`） | ❌ 不入库 |
-| 用户数据 | `用户数据_user/`（程序唯一可写区，决策 #29） | ❌ 绝不入库 |
+| 用户数据 | `userdata/`（开发机 = `local/userdata/`；旧名 `用户数据_user` 存在则沿用，决策 #29） | ❌ 绝不入库 |
 
 ## 命名
 

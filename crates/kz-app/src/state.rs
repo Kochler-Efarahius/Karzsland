@@ -1,4 +1,5 @@
-//! 应用持久化状态（T22-①，决策 #56⑤）：落 `用户数据_user/state.json`。
+//! 应用持久化状态（T22-①，决策 #56⑤）：落 `userdata/state.json`（旧名
+//! `用户数据_user` 存在则沿用）。
 //!
 //! 定位 = **体验加速器，不是数据资产**：损坏 / 缺失一律静默回默认，绝不因此崩或弹窗
 //! （用户库 user.db 才走决策 #22 的备份基线，两者不混）。
@@ -65,7 +66,7 @@ impl Default for AppState {
 }
 
 impl AppState {
-    /// 状态文件落点（`用户数据_user/` 唯一可写区，决策 #29）。
+    /// 状态文件落点（`userdata/` 唯一可写区，决策 #29）。
     pub fn state_path() -> PathBuf {
         crate::app::user_root().join("state.json")
     }

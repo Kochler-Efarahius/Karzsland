@@ -77,7 +77,7 @@ fn diy_font_roots(test: bool) -> Vec<PathBuf> {
 /// 数据条版本号（T22-③）：counts.json 的 official_version（数据侧维护，更新数据
 /// 自动跟随——不写死日期）；读失败 → 「—」（防御，不因此崩）。
 fn official_version() -> String {
-    let path = data_root().join("AI索引_ai-index/counts.json");
+    let path = data_root().join("ai-index/counts.json");
     std::fs::read_to_string(path)
         .ok()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
@@ -131,17 +131,16 @@ fn parse_cards(bytes: &[u8]) -> Result<Vec<kz_core::Card>, kz_core::KzError> {
 /// 官方数据加载：KARZS_DATA_DIR → 默认仓库旁 data/（S5 打包后 = exe 旁）。
 pub fn load_official() -> anyhow::Result<OfficialData> {
     let root = data_root();
-    let cards = parse_cards(
-        &std::fs::read(root.join("官方导出_official/cards.jsonl")).context("读取 cards.jsonl")?,
-    )
-    .context("解析 cards")?;
+    let cards =
+        parse_cards(&std::fs::read(root.join("official/cards.jsonl")).context("读取 cards.jsonl")?)
+            .context("解析 cards")?;
     let relations = load_relations_from_reader(
-        std::fs::File::open(root.join("官方导出_official/relations.jsonl"))
+        std::fs::File::open(root.join("official/relations.jsonl"))
             .context("打开 relations.jsonl")?,
     )
     .context("解析 relations")?;
     let hqs = load_hq_placeholders_from_reader(std::io::BufReader::new(
-        std::fs::File::open(root.join("AI索引_ai-index/hqs.json")).context("打开 hqs.json")?,
+        std::fs::File::open(root.join("ai-index/hqs.json")).context("打开 hqs.json")?,
     ))
     .context("解析 hqs")?;
     OfficialData::build(cards, relations, hqs).context("构建官方数据索引")
@@ -767,7 +766,7 @@ fn load_diy_index(store: Option<&kz_store::Store>) -> Vec<DiyCard> {
     let Some(s) = store else {
         return Vec::new();
     };
-    // rel 前缀 `diy/` 相对 db 父目录（kz-store 落盘口径 `用户数据_user/diy/…`）。
+    // rel 前缀 `diy/` 相对 db 父目录（kz-store 落盘口径 `userdata/diy/…`）。
     let root = s.db_path().parent();
     match s.list_cards_for_index() {
         Ok(list) => absolutize_diy_thumbs(list, root),
@@ -1580,7 +1579,7 @@ impl App {
         #[cfg(all(debug_assertions, feature = "dev-shot"))]
         if ctx.input(|i| i.key_pressed(egui::Key::F11) && !i.modifiers.shift) {
             // T94 取证快照（决策 #50 通道 B）：进程内截屏 + meta.json 落
-            // 用户数据_user/dev/shots/，替代外部 PowerShell 取证链（坑 #21/#24/IME/坐标手测）。
+            // 用户数据 userdata/dev/shots/，替代外部 PowerShell 取证链（坑 #21/#24/IME/坐标手测）。
             // 句柄由后端建窗时写入 window_hwnd（S1 解耦——glow/sw 双后端同钩）。
             match self.window_hwnd {
                 Some(hwnd) => {
@@ -3679,7 +3678,7 @@ impl App {
 
     /// 卡组 → PNG 字节（kz-api 第三册同款装配：core 规划 40 格 → 卡图字节/国家图标
     /// 路径 → kz-media 合成；字体链 = 自定义 → 系统微软雅黑 → 内嵌子集兜底，#95②）。
-    /// T80：DIY 卡槽 = 库内码取缩略字节（`用户数据_user/diy/` 直读）、库外码（缺卡）
+    /// T80：DIY 卡槽 = 库内码取缩略字节（`userdata/diy/` 直读）、库外码（缺卡）
     /// 线框 + 主国图标；末行码含 `|DIY|` 段（产品 100/101）。
     fn render_deck_png(&self, deck: &kz_core::Deck) -> Result<Vec<u8>, String> {
         let core_slots = kz_core::deck_image::deck_image_slots(deck, &self.data);

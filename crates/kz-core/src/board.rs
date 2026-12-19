@@ -271,7 +271,7 @@ impl Default for ShapeObj {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ImageObj {
-    /// 图片内容 sha256（hex 小写；文件 = `用户数据_user/images/<boardId>/<sha256>.<ext>`）。
+    /// 图片内容 sha256（hex 小写；文件 = `userdata/images/<boardId>/<sha256>.<ext>`）。
     pub sha256: String,
     pub pos: Pt,
     /// 落板尺寸（保原图比例，落板必按解码实比重设；默认 0 = 未落板占位）。

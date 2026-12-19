@@ -412,8 +412,7 @@ fn harness() -> Harness<'static, Shared> {
 }
 
 fn save(h: &mut Harness<'static, Shared>, name: &str) {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../local/shots/m04");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../local/shots/m04");
     std::fs::create_dir_all(&dir).expect("创建取证目录");
     let img = h.render().expect("kittest 渲染失败");
     img.save(dir.join(name)).expect("PNG 落盘失败");

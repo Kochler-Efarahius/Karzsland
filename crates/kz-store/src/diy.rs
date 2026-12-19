@@ -4,11 +4,11 @@
 //! - diy_cards 全字段列存储（旧库 diy_cards 同构），diy_versions 快照整存
 //!   fields_json（camelCase，[`kz_core::diy::DiyCardFull`] 序列化面）；
 //! - 缩略图 / 插画 / 种类图 / 角标图落 db 父目录 / `diy`（tech-design §9.2 M9 行
-//!   「用户数据_user/diy/」），文件名 = 码派生，列里只存相对路径；解码与魔数校验
+//!   「userdata/diy/」），文件名 = 码派生，列里只存相对路径；解码与魔数校验
 //!   在 kz-core 纯函数，本层只落盘；
 //! - 软删置 deleted_at + 回收站快照（kind = [`TRASH_KIND_DIY`]，T81；恢复 / 彻底
 //!   删除在 [`crate::decks`] 的 trash 出口按 kind 分流，purge 三清 = diy_cards 行 +
-//!   diy_codes 行 + `用户数据_user/diy/{code}.*` 码派生文件）；
+//!   diy_codes 行 + `userdata/diy/{code}.*` 码派生文件）；
 //! - 发号 = kz-core [`kz_core::diy::next_code`] 纯函数 + diy_cards.id ∪
 //!   diy_codes.code 双表判重（含软删行——码永不复用）。
 
@@ -140,7 +140,7 @@ fn diy_template_id_ok(id: &str) -> bool {
 }
 
 impl Store {
-    /// DIY 文件根 = db 父目录 / `diy`（与 tech-design「用户数据_user/diy/」同源定位，
+    /// DIY 文件根 = db 父目录 / `diy`（与 tech-design「userdata/diy/」同源定位，
     /// images_root 同法；db.rs 白名单限迁移分支，故在此派生）。
     fn diy_root(&self) -> PathBuf {
         self.db_path()
@@ -842,7 +842,7 @@ impl Store {
     ///    [`kz_core::diy::next_code`] 改号 + `mapping`{旧:新}；
     /// 4) schema 1/2 字段迁移复用 [`kz_core::diy::convert_legacy_snapshot`]；
     /// 5) 图片按旧码派生文件名从 images/ 查找 → 魔数校验 → 落盘
-    ///    `用户数据_user/diy/`（缺失 / 非法只记 reasons 不中断）；
+    ///    `userdata/diy/`（缺失 / 非法只记 reasons 不中断）；
     /// 6) 预设去重 = 同 id 或同名同类型已存在跳过；预设图落 templates/；
     /// 7) 整包事务：卡写入任一步失败 → 回滚 + 清理已落盘图片；
     /// 8) 成功写 diy_packs 记录，返回报告。
@@ -3348,7 +3348,7 @@ mod tests {
             "..\\secret.png",
             "diy/../secret.png",
             "/etc/passwd",
-            concat!("C", ":/Windows/secret.png"),   // 盘符绝对路径（拆写避免门禁源码扫描）
+            concat!("C", ":/Windows/secret.png"), // 盘符绝对路径（拆写避免门禁源码扫描）
             "diy//x.png",
         ];
         for rel in dirty {
@@ -3589,21 +3589,21 @@ mod tests {
     fn diy_rel_and_template_id_gates() {
         // rel：被拒形态。
         let bad_rels = [
-            "",                       // 空
-            "diy",                    // 缺 diy/ 前缀
-            "diy/",                   // 尾空组件
-            "diy//x.png",             // 中间空组件
-            "../x.png",               // .. 穿越（无前缀）
-            "diy/../x.png",           // .. 组件
-            "diy/templates/../x.png", // 子目录里的 ..
-            "diy/..\\x.png",          // 反斜杠
-            "..\\..\\x.png",          // 反斜杠 + 穿越
-            "/diy/x.png",             // 绝对前缀
-            concat!("C", ":/diy/x.png"),             // 盘符（拆写避免门禁源码扫描）
-            concat!("C", ":\\diy\\x.png"),          // 盘符 + 反斜杠（拆写）
-            "diy/.",                  // 点组件
-            "data/diy-assets/x.png",  // 指向只读官方素材区（无 diy/ 前缀）
-            "templates/x.png",        // 相对但缺前缀（消费侧会 strip 失败原样 join）
+            "",                            // 空
+            "diy",                         // 缺 diy/ 前缀
+            "diy/",                        // 尾空组件
+            "diy//x.png",                  // 中间空组件
+            "../x.png",                    // .. 穿越（无前缀）
+            "diy/../x.png",                // .. 组件
+            "diy/templates/../x.png",      // 子目录里的 ..
+            "diy/..\\x.png",               // 反斜杠
+            "..\\..\\x.png",               // 反斜杠 + 穿越
+            "/diy/x.png",                  // 绝对前缀
+            concat!("C", ":/diy/x.png"),   // 盘符（拆写避免门禁源码扫描）
+            concat!("C", ":\\diy\\x.png"), // 盘符 + 反斜杠（拆写）
+            "diy/.",                       // 点组件
+            "data/diy-assets/x.png",       // 指向只读官方素材区（无 diy/ 前缀）
+            "templates/x.png",             // 相对但缺前缀（消费侧会 strip 失败原样 join）
         ];
         for rel in bad_rels {
             assert!(!diy_rel_ok(rel), "应拒：{rel:?}");

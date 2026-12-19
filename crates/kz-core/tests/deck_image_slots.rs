@@ -15,18 +15,16 @@ fn data_dir() -> PathBuf {
 
 fn load_all() -> OfficialData {
     let root = data_dir();
-    let cards = load_official_from_reader(
-        File::open(root.join("官方导出_official/cards.jsonl")).expect("cards"),
-    )
-    .expect("解析 cards");
+    let cards =
+        load_official_from_reader(File::open(root.join("official/cards.jsonl")).expect("cards"))
+            .expect("解析 cards");
     let relations = load_relations_from_reader(
-        File::open(root.join("官方导出_official/relations.jsonl")).expect("relations"),
+        File::open(root.join("official/relations.jsonl")).expect("relations"),
     )
     .expect("解析 relations");
-    let hqs = load_hq_placeholders_from_reader(
-        File::open(root.join("AI索引_ai-index/hqs.json")).expect("hqs"),
-    )
-    .expect("解析 hqs");
+    let hqs =
+        load_hq_placeholders_from_reader(File::open(root.join("ai-index/hqs.json")).expect("hqs"))
+            .expect("解析 hqs");
     OfficialData::build(cards, relations, hqs).expect("索引")
 }
 
@@ -51,10 +49,9 @@ fn deck_of(mode: &str, hq: Option<&str>, cards: &[(&str, u8)]) -> Deck {
 
 /// 从实样文本建 Deck（29 行 39 张）。
 fn sample_deck(data: &OfficialData) -> Deck {
-    let text = std::fs::read_to_string(
-        data_dir().join("../docs/reference/cards-md/卡组/宇 宙 苏.txt"),
-    )
-    .expect("实样");
+    let text =
+        std::fs::read_to_string(data_dir().join("../docs/reference/cards-md/卡组/宇 宙 苏.txt"))
+            .expect("实样");
     let p = parse_text(&text, data);
     assert!(p.errors.is_empty(), "{:?}", p.errors);
     let mut d = deck_of(

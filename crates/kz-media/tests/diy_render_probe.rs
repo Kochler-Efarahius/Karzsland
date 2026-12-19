@@ -16,9 +16,9 @@ use std::path::{Path, PathBuf};
 use image::{Rgba, RgbaImage};
 use kz_media::diy_render;
 
-/// 官方导出样张（需求方指定基准；SHA-256 fa302634…3812）。绝对路径经 env `KARZS_DIY_REF`
-/// 传入；本机登记见 local/machine.md 的 paths.diy_ref_card（不入库），不再写死在本仓源码。
-
+// 官方导出样张（需求方指定基准；SHA-256 fa302634…3812）经 env `KARZS_DIY_REF`
+// 传入；本机登记见 local/machine.md 的 paths.diy_ref_card（不入库），不再写死在本仓源码
+//（用法见下方样张比对测试）。
 /// 素材目录（仓库内：`data/diy-assets/CardMake/`，相对本 crate 两级向上）。
 fn card_make_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/diy-assets/CardMake")

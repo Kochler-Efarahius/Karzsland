@@ -3,7 +3,8 @@
 //! 源 = [`CardSource`]：容器 `data/cards.zip`（WebP 内容、条目 = imageRel）优先，
 //! 目录 `data/卡牌图片_images/` 回落（迁移期 / 容器缺失）；解码按内容嗅探
 //!（JPEG / WebP 均可，源图文件名保留 `.jpg` 后缀——卡 ID 禁改名，imageRel 零改动）。
-//! 缓存 = `用户数据_user/cache/thumbs.zip`（条目 q85 JPEG 半尺寸，Stored 无压缩）：
+//! 缓存 = `userdata/cache/thumbs.zip`（旧名 `用户数据_user` 存在则沿用；
+//! 条目 q85 JPEG 半尺寸，Stored 无压缩）：
 //! 预热一次性流式写（worker 并行解码、串行落包）；运行时打开一次常驻，每张图内存解压——
 //! **零逐文件磁盘操作**（杀软 per-file 拦截免疫，2026-12-09 审计 finding 2）。
 //! 缓存带版本条目 [`THUMBS_VERSION_ENTRY`]：源图换代（如 JPEG→WebP）或缓存口径变更时

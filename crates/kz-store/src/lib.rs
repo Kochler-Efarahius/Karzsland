@@ -1,6 +1,7 @@
 //! kz-store · 存储层
 //!
-//! - 用户库可写：`用户数据_user/user.db`（SQLite；打开路径由调用方注入，平台无关）
+//! - 用户库可写：`userdata/user.db`（旧名 `用户数据_user` 存在则沿用；
+//!   SQLite；打开路径由调用方注入，平台无关）
 //!   表随里程碑增量迁移（meta / settings / decks / trash / boards / board_assets /
 //!   analysis_states），聚合内部用 JSON 列整存整取（决策 #19、#20）
 //!   schema 迭代 = meta.schema_version + 顺序迁移函数（见 [`db`]）

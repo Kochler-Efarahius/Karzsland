@@ -12,12 +12,10 @@ fn load_all() -> OfficialData {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let open = |rel: &str| std::fs::File::open(root.join(rel)).expect("打开数据文件");
     OfficialData::build(
-        kz_core::load_official_from_reader(open("官方导出_official/cards.jsonl"))
-            .expect("解析 cards"),
-        kz_core::load_relations_from_reader(open("官方导出_official/relations.jsonl"))
+        kz_core::load_official_from_reader(open("official/cards.jsonl")).expect("解析 cards"),
+        kz_core::load_relations_from_reader(open("official/relations.jsonl"))
             .expect("解析 relations"),
-        kz_core::load_hq_placeholders_from_reader(open("AI索引_ai-index/hqs.json"))
-            .expect("解析 hqs"),
+        kz_core::load_hq_placeholders_from_reader(open("ai-index/hqs.json")).expect("解析 hqs"),
     )
     .expect("构建索引")
 }

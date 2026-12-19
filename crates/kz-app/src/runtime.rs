@@ -1,4 +1,9 @@
 //! Windows 交付与开发构建共用的路径和单实例入口。
+//!
+//! 用户目录解析顺序：`KARZS_USER_DIR` 环境变量最优先；否则开发构建 = 仓库
+//! `local/userdata`，便携版 = exe 旁 `userdata`，安装版 = `%LOCALAPPDATA%\Karzsland\userdata`。
+//! 后三者按 [`pick_user_dir`] 二选一：新目录存在 → 用新；旧目录（旧名
+//! `用户数据_user`）存在 → 沿用旧目录（**不迁移数据**）；都没有 → 新建新目录。
 use anyhow::{bail, Context, Result};
 use std::{
     env,
@@ -36,14 +41,18 @@ fn resolve(
     let user = if let Some(path) = user {
         path
     } else if dev {
-        crate_data(&data).join("../用户数据_user")
+        // 开发构建：仓库 local/userdata（旧仓根 用户数据_user/ 已迁空，不再使用）。
+        crate_data(&data).join("../local/userdata")
     } else if portable {
-        dir.join("用户数据_user")
+        pick_user_dir(&dir.join("userdata"), &dir.join("用户数据_user"))
     } else {
-        local
+        let base = local
             .filter(|p| p.is_absolute())
-            .context("无法定位 LOCALAPPDATA，请检查当前 Windows 用户配置或设置 KARZS_USER_DIR")?
-            .join("Karzsland/用户数据_user")
+            .context("无法定位 LOCALAPPDATA，请检查当前 Windows 用户配置或设置 KARZS_USER_DIR")?;
+        pick_user_dir(
+            &base.join("Karzsland/userdata"),
+            &base.join("Karzsland/用户数据_user"),
+        )
     };
     Ok(Paths {
         data,
@@ -57,6 +66,19 @@ fn crate_data(default: &Path) -> PathBuf {
     env::var_os("KARZS_DATA_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| default.to_owned())
+}
+
+/// 用户目录二选一：新目录存在 → 新；否则旧目录存在 → 旧（旧版数据原地续用，
+/// 不做迁移）；都没有 → 新。纯函数，供便携版与安装版共用。
+fn pick_user_dir(new: &Path, old: &Path) -> PathBuf {
+    let exists = |p: &Path| p.try_exists().unwrap_or(false);
+    if exists(new) {
+        return new.to_path_buf();
+    }
+    if exists(old) {
+        return old.to_path_buf();
+    }
+    new.to_path_buf()
 }
 
 static ROOTS: OnceLock<Paths> = OnceLock::new();
@@ -111,7 +133,7 @@ pub fn check_resources() -> Result<()> {
     let data = crate::app::data_root();
     for path in [
         data.join("cards.zip"),
-        data.join("AI索引_ai-index/counts.json"),
+        data.join("ai-index/counts.json"),
         data.join("diy-assets/placeholder.jpg"),
         data.join("diy-assets/fonts/Roboto-Black.ttf"),
         crate::app::icon_dir().join("eng.png"),
@@ -196,10 +218,10 @@ mod tests {
         let dir = base.join("中文 路径");
         let a = resolve(&dir, false, false, Some(base.clone()), None)?;
         let b = resolve(&dir, false, true, None, None)?;
-        assert_eq!(a.user, base.join("Karzsland/用户数据_user"));
+        assert_eq!(a.user, base.join("Karzsland/userdata"));
         assert_eq!(a.data, b.data);
         assert_eq!(b.assets, dir.join("assets"));
-        assert_eq!(b.user, dir.join("用户数据_user"));
+        assert_eq!(b.user, dir.join("userdata"));
         let moved = resolve(&base, false, true, None, None)?;
         assert_ne!(b.user, moved.user);
         assert!(resolve(&dir, false, false, None, None).is_err());
@@ -207,6 +229,23 @@ mod tests {
             resolve(&dir, false, false, None, Some(base.clone()))?.user,
             base
         );
+        Ok(())
+    }
+    #[test]
+    fn user_dir_picks_new_then_old() -> std::io::Result<()> {
+        let base = env::temp_dir().join(format!("kz-userdir-{}", std::process::id()));
+        let new = base.join("userdata");
+        let old = base.join("用户数据_user");
+        let _ = fs::remove_dir_all(&base);
+        // 都不存在 → 新目录。
+        assert_eq!(pick_user_dir(&new, &old), new);
+        // 只有旧目录 → 沿用旧目录，不迁移。
+        fs::create_dir_all(&old)?;
+        assert_eq!(pick_user_dir(&new, &old), old);
+        // 新目录也在 → 新目录优先。
+        fs::create_dir_all(&new)?;
+        assert_eq!(pick_user_dir(&new, &old), new);
+        fs::remove_dir_all(&base)?;
         Ok(())
     }
     #[test]

@@ -564,7 +564,7 @@ fn hotkey_record_ctrl_shift_b_display_format() {
 /// M-18 录制态高亮：三帧证据（120ms 线性淡入，透明度过渡可打断）。
 /// 点「修改」后逐帧 `step()` 渲染，取「搜索」行带区均值亮度：
 /// 基线（未录制）→ 三帧严格递减（高亮渐显）→ 稳定后 ≤ 基线−5 级（6% 黑可见）。
-/// 三帧 PNG 另存 `用户数据_user/dev/t92-m18-frames/`（截图取证只存本地不入库，
+/// 三帧 PNG 另存 `local/userdata/dev/t92-m18-frames/`（截图取证只存本地不入库，
 /// 决策 #51；写盘失败不影响断言）。减少动效开时位移直接到位、透明度照常过渡
 /// （#106）——本动效是纯透明度，两态同曲线，无需分闸测。
 #[test]
@@ -604,7 +604,7 @@ fn hotkey_record_m18_highlight_three_frames() {
     let base = mean_of(&mut h, base_band);
     // 三帧落盘目录（本地取证，不入库——决策 #51；写盘失败不影响断言）。
     let dir =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../用户数据_user/dev/t92-m18-frames");
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../local/userdata/dev/t92-m18-frames");
     let _ = std::fs::create_dir_all(&dir);
     // 点「修改」→ 录制态；逐帧 step 采三帧（M-18 淡入 120ms @60fps ≈ 7 帧），
     // 渲染帧即取均值即存档（同一帧，断言与取证同参）。

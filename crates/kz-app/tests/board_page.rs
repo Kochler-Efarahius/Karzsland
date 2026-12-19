@@ -701,8 +701,7 @@ fn leave_flush_failure_keeps_board_session_then_retries() {
 // 运行：cargo nextest run -p kz-app --test board_page t55_shots -- --ignored
 
 fn save(h: &mut Harness<'static, HeldApp>, name: &str) {
-    let dir =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../local/shots/m07");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../local/shots/m07");
     std::fs::create_dir_all(&dir).expect("创建取证目录");
     let img = h.render().expect("kittest 渲染失败");
     img.save(dir.join(name)).expect("PNG 落盘失败");
@@ -2830,8 +2829,7 @@ fn t59_t60_shots() {
         (png, red)
     };
     assert!(probe_red, "导出样张应含真实图片像素（纹理 → sw 光栅化器）");
-    let dir =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../local/shots/m07");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../local/shots/m07");
     std::fs::create_dir_all(&dir).expect("创建取证目录");
     std::fs::write(dir.join("t60_export_sample.png"), &png).expect("样张落盘");
     eprintln!(

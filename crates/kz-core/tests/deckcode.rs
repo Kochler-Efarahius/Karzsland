@@ -21,15 +21,15 @@ fn data_dir() -> PathBuf {
 fn load_all() -> OfficialData {
     let root = data_dir();
     let cards = load_official_from_reader(
-        File::open(root.join("官方导出_official/cards.jsonl")).expect("cards.jsonl"),
+        File::open(root.join("official/cards.jsonl")).expect("cards.jsonl"),
     )
     .expect("解析 cards");
     let relations = load_relations_from_reader(
-        File::open(root.join("官方导出_official/relations.jsonl")).expect("relations.jsonl"),
+        File::open(root.join("official/relations.jsonl")).expect("relations.jsonl"),
     )
     .expect("解析 relations");
     let hqs = load_hq_placeholders_from_reader(
-        File::open(root.join("AI索引_ai-index/hqs.json")).expect("hqs.json"),
+        File::open(root.join("ai-index/hqs.json")).expect("hqs.json"),
     )
     .expect("解析 hqs");
     OfficialData::build(cards, relations, hqs).expect("构建索引")

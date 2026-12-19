@@ -1,7 +1,7 @@
 //! F11 取证快照（T94，决策 #50 通道 B；`debug_assertions` + `dev-shot` feature 双门）。
 //!
 //! 进程内一键：窗口 rect / DPI / 页面状态 → meta.json，物理像素拷屏 → PNG，
-//! 落 `用户数据_user/dev/shots/`。替代外部 PowerShell 取证链
+//! 落 `userdata/dev/shots/`（旧名 `用户数据_user` 存在则沿用）。替代外部 PowerShell 取证链
 //! （坑 #21 遮挡与 Add-Type 冷启动、坑 #24 PrintWindow 不可信、IME 拦截、坐标手测）。
 //!
 //! 实现口径：

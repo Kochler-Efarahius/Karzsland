@@ -23,8 +23,8 @@ function Test-ExcludedPath([string]$Path) {
 }
 function Test-PersonalData([string]$Path) {
     # 只放行官方只读库，防止散落在用户目录以外的数据库、事务文件和状态副本入库。
-    if ($Path -ceq 'data/官方导出_official/kards.sqlite') { return $false }
-    $Path -match '(^|/)(用户数据_user|backups|logs)(/|$)|(^|/)state\.json($|\.)|\.(db|sqlite3?)(-(wal|shm|journal))?$|\.(bak|log)$'
+    if ($Path -ceq 'data/official/kards.sqlite') { return $false }
+    $Path -match '(^|/)(userdata|用户数据_user|backups|logs)(/|$)|(^|/)state\.json($|\.)|\.(db|sqlite3?)(-(wal|shm|journal))?$|\.(bak|log)$'
 }
 
 # ---- 新增通用规则（预编译正则；只作用于入库路径与入库文本文件内容，二进制跳过）----
@@ -84,7 +84,7 @@ function Get-ContentHits([string]$RelPath) {
 if ($DryRun) {
     # 自测：全部样例必须被拦截，任何漏拦即抛错（不读真实索引）
     $n = 0
-    foreach ($name in '用户数据_user/user.db','用户数据_user/state.json','用户数据_user/任意文件.txt',
+    foreach ($name in 'userdata/user.db','userdata/state.json','userdata/任意文件.txt','用户数据_user/user.db',
                       'tmp/state.json','tmp/user.db-wal','tmp/user.db-shm','tmp/user.db-journal','tmp/copy.sqlite',
                       'data/cards.zip','local/dist/Setup.exe','data/diy-assets/fonts-private/test.ttf') {
         if (!(Test-ExcludedPath $name) -and !(Test-PersonalData $name)) { throw "漏拦 $name" }

@@ -12,15 +12,15 @@ use kz_core::{
 fn load_all() -> OfficialData {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
     let cards = load_official_from_reader(
-        File::open(root.join("官方导出_official/cards.jsonl")).expect("打开 cards.jsonl"),
+        File::open(root.join("official/cards.jsonl")).expect("打开 cards.jsonl"),
     )
     .expect("解析 cards");
     let relations = load_relations_from_reader(
-        File::open(root.join("官方导出_official/relations.jsonl")).expect("打开 relations.jsonl"),
+        File::open(root.join("official/relations.jsonl")).expect("打开 relations.jsonl"),
     )
     .expect("解析 relations");
     let hqs = load_hq_placeholders_from_reader(
-        File::open(root.join("AI索引_ai-index/hqs.json")).expect("打开 hqs.json"),
+        File::open(root.join("ai-index/hqs.json")).expect("打开 hqs.json"),
     )
     .expect("解析 hqs");
     OfficialData::build(cards, relations, hqs).expect("构建索引")

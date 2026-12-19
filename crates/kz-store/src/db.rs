@@ -51,7 +51,7 @@ pub struct Store {
     /// db 文件路径（打开时记录；`db_path` 查询用——重启等价读侧测试要重开同一文件）。
     path: std::path::PathBuf,
     /// 外部图片目录根（T59）：= db 父目录 / `images`（§9.2 口径
-    /// `用户数据_user/images/<boardId>/<sha256>.<ext>`，与 user.db 同源定位）。
+    /// `userdata/images/<boardId>/<sha256>.<ext>`，与 user.db 同源定位）。
     images_root: std::path::PathBuf,
 }
 
@@ -81,7 +81,7 @@ impl Store {
         &self.path
     }
 
-    /// 外部图片目录根（`用户数据_user/images`；页面渲染 / 导入落点共用）。
+    /// 外部图片目录根（`userdata/images`；页面渲染 / 导入落点共用）。
     pub fn images_root(&self) -> &Path {
         &self.images_root
     }
@@ -208,7 +208,7 @@ fn v2_create_trash(conn: &Connection) -> Result<()> {
 
 /// v3：测评白板两表（T54；tech-design §9.2 M7 行全量列）。链接存 boards.data_json，
 /// 不单设表；board_assets = 外部图片按内容去重的登记行（文件落
-/// `用户数据_user/images/<boardId>/`，T59 才写入，表先建）。
+/// `userdata/images/<boardId>/`，T59 才写入，表先建）。
 fn v3_create_boards(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS boards (
