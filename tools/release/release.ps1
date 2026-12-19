@@ -2,23 +2,46 @@
 # 5.1 兼容点：相对路径用自写 Get-RelativePathUnder（.NET Framework 4.8 无 [IO.Path]::GetRelativePath）；
 # 写文件仅两处 Set-Content，均显式 -Encoding ascii，不依赖任何版本的默认编码。
 #requires -Version 5.1
-param([switch]$NoOpen, [string]$Compiler)
+param([switch]$NoOpen, [string]$Compiler, [string]$ChineseIsl, [switch]$PrintConfig)
 $ErrorActionPreference = 'Stop'
 # 5.1 不保证默认加载 ZipFile 所在程序集（7 默认加载），缺失时补挂。
 if (-not ('System.IO.Compression.ZipFile' -as [type])) { Add-Type -AssemblyName System.IO.Compression.FileSystem }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 Push-Location $root
 try {
-    if (!$Compiler) {
-        $Compiler = @('target/inno/ISCC.exe', "$env:LOCALAPPDATA/Programs/Inno Setup 6/ISCC.exe",
-            "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe", (Get-Command ISCC.exe -ErrorAction Ignore).Source) |
-            Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
+    # 本机配置：仓库根 local/machine.json（不入库；CI 克隆上没有 → 跳过加载）。键目见 local/machine.md。
+    $script:MachinePaths = $null
+    $machineFile = Join-Path $root 'local/machine.json'
+    if (Test-Path -LiteralPath $machineFile) {
+        try { $script:MachinePaths = (Get-Content -LiteralPath $machineFile -Raw -Encoding UTF8 | ConvertFrom-Json).paths }
+        catch { throw "local/machine.json 解析失败：$_" }
     }
-    if (!$Compiler -or !(Test-Path -LiteralPath $Compiler -PathType Leaf)) { throw '未找到 Inno Setup 6 编译器 ISCC.exe。' }
-    $Compiler = (Resolve-Path -LiteralPath $Compiler).Path
-    $lang = Join-Path (Split-Path $Compiler) 'Languages/ChineseSimplified.isl'
-    if (!(Test-Path -LiteralPath $lang)) { $lang = Join-Path $root 'target/ChineseSimplified.isl' }
-    if (!(Test-Path -LiteralPath $lang)) { throw '缺少 Inno Setup 的 ChineseSimplified.isl，请按 README 准备。' }
+    # 三级取值：命令行参数 → 环境变量（KZ_*）→ local/machine.json 的 paths.<键>；全缺即报错并提示登记键名。
+    # 与 tools/data/subset_fonts.py、tools/data/webp_containerize.py、tools/git/manual_push.ps1 同一口径。
+    function Resolve-ConfigPath([string]$Cli, [string]$EnvName, [string]$Key, [string]$Desc) {
+        if ($Cli) { return [pscustomobject]@{ Value = $Cli; Source = '命令行参数' } }
+        $envVal = [Environment]::GetEnvironmentVariable($EnvName)
+        if ($envVal) { return [pscustomobject]@{ Value = $envVal; Source = "环境变量 $EnvName" } }
+        if ($script:MachinePaths -and $script:MachinePaths.$Key) {
+            return [pscustomobject]@{ Value = [string]$script:MachinePaths.$Key; Source = "machine.json paths.$Key" }
+        }
+        throw "[fail] $Desc 未配置：传对应参数、设环境变量 $EnvName，或在 local/machine.json 的 paths.$Key 登记（键目见 local/machine.md）。"
+    }
+    $compilerRes = Resolve-ConfigPath $Compiler 'KZ_INNO_COMPILER' 'inno_compiler' 'Inno Setup 6 编译器 ISCC.exe 位置'
+    if (!(Test-Path -LiteralPath $compilerRes.Value -PathType Leaf)) { throw "ISCC.exe 不存在：$($compilerRes.Value)（来源：$($compilerRes.Source)）" }
+    $Compiler = (Resolve-Path -LiteralPath $compilerRes.Value).Path
+    $langRes = Resolve-ConfigPath $ChineseIsl 'KZ_INNO_CHINESE_ISL' 'inno_chinese_isl' 'Inno Setup 中文语言包 ChineseSimplified.isl 位置'
+    if (!(Test-Path -LiteralPath $langRes.Value -PathType Leaf)) { throw "ChineseSimplified.isl 不存在：$($langRes.Value)（来源：$($langRes.Source)）" }
+    $lang = (Resolve-Path -LiteralPath $langRes.Value).Path
+    if ($PrintConfig) {
+        # 只解析并打印两项配置与来源，不构建不打包（自检用）。
+        Write-Output "compiler        = $Compiler"
+        Write-Output "compiler.src    = $($compilerRes.Source)"
+        Write-Output "chinese_isl     = $lang"
+        Write-Output "chinese_isl.src = $($langRes.Source)"
+        Write-Output 'OK PrintConfig（仅解析配置，未构建）'
+        return
+    }
     if (!(Get-Command cargo -ErrorAction Ignore)) { throw '未找到 Rust 构建工具。' }
     if ([IO.DriveInfo]::new([IO.Path]::GetPathRoot($root)).AvailableFreeSpace -lt 2GB) { throw '构建盘可用空间不足 2 GiB。' }
     $meta = cargo metadata --format-version 1 --no-deps --locked | ConvertFrom-Json

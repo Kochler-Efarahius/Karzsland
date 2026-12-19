@@ -11,7 +11,9 @@ tools/
 │               check_repo.py（预算 / 断链 / 锚点 / 占位符 / 命名 / 骨架）
 ├── release/    生成发行包（build-release.cmd / release.ps1 / karzsland.iss），产物落 ../local/dist/
 │               release.ps1 在 PowerShell 5.1 与 7 均可运行；build-release.cmd 双击入口自动选版本
-│               （有 pwsh.exe 用 7，否则回退 powershell.exe 5.1，均带 -ExecutionPolicy Bypass）
+│               （有 pwsh.exe 用 7，否则回退 powershell.exe 5.1，均带 -ExecutionPolicy Bypass）；
+│               安装包编译器与中文语言包三级取值 = 参数 → 环境变量 KZ_INNO_COMPILER / KZ_INNO_CHINESE_ISL →
+│               local/machine.json 的 paths（键目见本机 local/machine.md，不入库）；-PrintConfig 只打印解析结果不构建
 ├── data/       字体子集（subset_fonts.py）与卡图容器（webp_containerize.py）
 ├── perf/       Release 性能探针（perf_build.py / perf_run.py）
 └── git/        本机工作流三件：创建桌面快捷方式（「卡兹大陆」）/ 创建上传快捷方式（「卡兹大陆-上传」）/
