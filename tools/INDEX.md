@@ -10,6 +10,8 @@ tools/
 ├── check/      入库前检查：check_sync.ps1（禁用路径 / 个人数据 / 大文件 / 疑似密钥 / 本机路径）、
 │               check_repo.py（预算 / 断链 / 锚点 / 占位符 / 命名 / 骨架）
 ├── release/    生成发行包（build-release.cmd / release.ps1 / karzsland.iss），产物落 ../local/dist/
+│               release.ps1 在 PowerShell 5.1 与 7 均可运行；build-release.cmd 双击入口自动选版本
+│               （有 pwsh.exe 用 7，否则回退 powershell.exe 5.1，均带 -ExecutionPolicy Bypass）
 ├── data/       字体子集（subset_fonts.py）与卡图容器（webp_containerize.py）
 ├── perf/       Release 性能探针（perf_build.py / perf_run.py）
 └── git/        本机工作流三件：创建桌面快捷方式（「卡兹大陆」）/ 创建上传快捷方式（「卡兹大陆-上传」）/

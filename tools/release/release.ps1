@@ -1,6 +1,11 @@
-#requires -Version 7.2
+﻿# 发行打包入口：PowerShell 5.1 与 7 均可运行。
+# 5.1 兼容点：相对路径用自写 Get-RelativePathUnder（.NET Framework 4.8 无 [IO.Path]::GetRelativePath）；
+# 写文件仅两处 Set-Content，均显式 -Encoding ascii，不依赖任何版本的默认编码。
+#requires -Version 5.1
 param([switch]$NoOpen, [string]$Compiler)
 $ErrorActionPreference = 'Stop'
+# 5.1 不保证默认加载 ZipFile 所在程序集（7 默认加载），缺失时补挂。
+if (-not ('System.IO.Compression.ZipFile' -as [type])) { Add-Type -AssemblyName System.IO.Compression.FileSystem }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 Push-Location $root
 try {
@@ -25,6 +30,15 @@ try {
         $f = Get-Item -LiteralPath $Source -ErrorAction Ignore
         if (!$f -or !$f.Length -or ($f.LinkType -and !($Dest -eq 'Karzsland.exe' -and $f.LinkType -eq 'HardLink'))) { throw "资源缺失、为空或为链接 $Source" }
         $files.Add($Dest, $f.FullName)
+    }
+    # .NET Framework 4.8（5.1 运行时）没有 [IO.Path]::GetRelativePath：自写等价实现。
+    # 语义按本脚本用例（目标必在基准目录内）：返回以 '\' 分隔的相对路径，不在基准内则抛错。
+    function Get-RelativePathUnder([string]$Base, [string]$Path) {
+        $baseFull = [IO.Path]::GetFullPath($Base)
+        if (!$baseFull.EndsWith('\')) { $baseFull += '\' }
+        $pathFull = [IO.Path]::GetFullPath($Path)
+        if (!$pathFull.StartsWith($baseFull, [StringComparison]::OrdinalIgnoreCase)) { throw "路径不在基准目录内 $Path" }
+        $pathFull.Substring($baseFull.Length)
     }
     foreach ($name in 'cards.csv','cards.jsonl','relations.jsonl','metadata.json','kards.sqlite') { Add-Resource "data/official/$name" }
     foreach ($name in 'counts.json','hqs.json') { Add-Resource "data/ai-index/$name" }
@@ -72,7 +86,7 @@ try {
         $actual = Get-ChildItem $stage -Recurse -File -Force
         if ($actual.Count -ne $files.Count) { throw '发行目录中混入额外文件。' }
         foreach ($item in $actual) {
-            $name = [IO.Path]::GetRelativePath($stage,$item.FullName).Replace('\','/')
+            $name = (Get-RelativePathUnder $stage $item.FullName).Replace('\','/')
             if (!$files.Contains($name) -or $item.LinkType -or
                 (Get-FileHash -LiteralPath $item.FullName).Hash -ne (Get-FileHash -LiteralPath $files[$name]).Hash) {
                 throw "发行目录内文件异常 $name"

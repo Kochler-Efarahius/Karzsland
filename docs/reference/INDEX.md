@@ -20,4 +20,4 @@ docs/reference/
 - 查一个卡组样例：公开样例「宇 宙 苏」在 `cards-md/卡组/宇 宙 苏.txt`。
 - 依赖这里的测试：`kz-core/tests/deckcode.rs`、`kz-core/tests/deck_image_slots.rs`、`kz-api/tests/contract.rs`、`kz-app/tests/deck_image_export.rs` 都以「宇 宙 苏.txt」为实样文件。
 - 来源与口径：决策 #100 从 data/ 迁出的纯资料件；内容逐字保真（`tools/check/check_sync.ps1` 内容豁免区），改写即失真。
-- 定位：第三级参考材料，按需读，不要全库通读；运行时只读 AI 索引的两件在 `data/AI索引_ai-index/`（见 data/INDEX.md）。
+- 定位：第三级参考材料，按需读，不要全库通读；运行时只读 AI 索引的两件在 `data/ai-index/`（见 data/INDEX.md）。
