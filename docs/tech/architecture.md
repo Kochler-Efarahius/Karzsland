@@ -89,3 +89,4 @@ karzsland.exe（单进程，三态，决策 #21/#28）
 - API 字段变动：先改 `docs/tech/api-contract.md` 再动代码
 
 > 变更记录：2026-12-19 批 5b——接口层改经 `kz-render` 导出图片（原决策 #45 的依赖方向随之调整，待 ADR 落档）；`kz-media` 职责收窄为 egui 纹理池 / worker 池 / 缩略图缓存。
+> 2026-12-20 批 5c——`kz-store` 的 DIY 数据层由单文件 `diy.rs`（3,649 行）拆为目录模块 `src/diy/`（`crud` 五表读写 / `files` 图片落盘 / `zip` 导入导出，`mod.rs` 再导出）；对外 `kz_store::diy::…` 路径、依赖方向、表结构均不变。
