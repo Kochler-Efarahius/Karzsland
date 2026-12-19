@@ -23,7 +23,7 @@
 
 - 三区不入库（#121）：`plan/`（规划过程稿）、`archive/`（只读归档）、`local/`（本机数据与产物）不进 git；入库文档引用它们只写纯文本路径，不做链接。
 - 只读区与可写区：`data/` 整目录只读无例外（卡图文件名 = 卡 ID 禁改名）；程序唯一可写区 = 用户数据目录（开发机 = `local/userdata/`，便携版 = exe 旁 `userdata/`，安装版 = `%LOCALAPPDATA%\Karzsland\userdata/`；旧名 `用户数据_user` 存在则沿用，决策 #29）；user.db 结构变更必须走迁移。
-- 设计语言 = 方案 A 实物（黑白灰），tokens 唯一落点 `crates/kz-app/src/style.rs`（决策 #34/#49）；违规卡 = 置灰禁用，非弹窗。
+- 设计语言 = 方案 A 实物（黑白灰），tokens 唯一落点 `crates/kz-sw/src/style.rs`（决策 #34/#49；#136 起本体下沉 kz-sw，kz-app 侧为 re-export 垫片）；违规卡 = 置灰禁用，非弹窗。
 - 错误处理：库 thiserror / 应用 anyhow；生产路径禁 unwrap；crate 依赖方向见 `docs/tech/architecture.md` §2，禁止反向依赖与横向依赖。
 - 新 crate / 新依赖先说明理由——质量目标（决策 #25）体积小 / 运行快 / 方便改 / 易维护 + 优化原则（决策 #67，60 fps 硬目标），新依赖、新资源、新目录、性能实现都要过这一关。
 - HTTP 默认关（决策 #21）：默认不监听任何端口；serve 只显式开启。

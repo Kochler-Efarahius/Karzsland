@@ -16,7 +16,7 @@
 |---|---|---|
 | 体积小 | 安装包 = 单 exe + data/ 资产，无运行时依赖 | 字体子集 2–4MB/字重（#18）；release `lto=thin + codegen-units=1 + strip=true`；缩略图按需生成不入库；纹理 LRU 上限 30–50MB；运行时零第三方大件 |
 | 运行快 | 双击到首页 <0.5s；常驻内存 <100MB；筛选/搜索即时响应；界面静止时零重绘 | egui 原生窗口（无 WebView）；官方数据全内存 + 预建索引；immediate mode 只画可见项；HTTP 默认关（无监听开销）；动效只在进行中才请求重绘（#39） |
-| 方便改 | 加功能 = 单点改动 + 配方可循 | 架构手册任务配方（§4）；style.rs 设计 tokens 唯一落点；单一 serde 模型防字段漂移；crate 单向依赖 |
+| 方便改 | 加功能 = 单点改动 + 配方可循 | 架构手册任务配方（§4）；style.rs 设计 tokens 唯一落点（#136 起 `crates/kz-sw/src/style.rs`，kz-app 侧 re-export 垫片）；单一 serde 模型防字段漂移；crate 单向依赖 |
 | 易维护 | 新会话 <200 行进入状态；行为回归有 golden 兜底 | 文档体系（AGENTS ≤60 行 + current-state + plan/进度）；已知坑登记；决策必须带放弃方案；workspace 级 clippy |
 
 **红线**：为体积/速度牺牲可读性、或为功能引入大依赖（如嵌入式数据库、图像全家桶），必须先过需求方。
@@ -178,7 +178,7 @@ kz-store 定义 `trait OfficialSource`：v1 唯一实现 `LocalFiles`（读 data
 
 | 技术 | 它负责什么 | 你需要盯哪几个文件 |
 |---|---|---|
-| egui / eframe | 全部界面绘制与交互（immediate mode，每帧重绘） | `crates/kz-app/src/style.rs`（设计 tokens 唯一落点）、`kz-app/src/pages/` |
+| egui / eframe | 全部界面绘制与交互（immediate mode，每帧重绘） | `crates/kz-sw/src/style.rs`（设计 tokens 唯一落点，kz-app 经垫片引用）、`kz-app/src/pages/` |
 | glow | GPU 渲染后端（决策 #54） | 基本不用盯 |
 | uniffi | v2 时生成 Kotlin/Swift 绑定 | 尚无桥接 crate（v2 开工时再立）；平台无关纪律见 `clients/INDEX.md` |
 | utoipa | 从代码生成 API 契约页 | `crates/kz-api/src/routes/` 的宏注解 |
@@ -286,7 +286,7 @@ rfd 与 zip 已获批准（决策 #46）；T40 验证后记录体积数据，写
 
 | 项 | 落点 | 要点 |
 |---|---|---|
-| 动效 | kz-app：`style.rs` 放时长 / 缓动 tokens，`widgets/anim.rs` 放公共件 | 立即模式：动画进行中才请求重绘，结束即停；循环动效只有白板链接视图一处。T90 先读本地 egui 0.38 源码核对 API（已知坑 #16）。不引入动画依赖 |
+| 动效 | kz-sw：`style.rs` 放时长 / 缓动 tokens，kz-app 的 `widgets/anim.rs` 放公共件 | 立即模式：动画进行中才请求重绘，结束即停；循环动效只有白板链接视图一处。T90 先读本地 egui 0.38 源码核对 API（已知坑 #16）。不引入动画依赖 |
 | 全局搜索 | kz-core 复用 `filter.rs` 的搜索，另加一个搜卡组的纯函数；界面在 `widgets/top_bar.rs` | 下拉打开时全局快捷键不触发；跨页跳转走页面路由（T91） |
 | 键位表 | kz-core `settings.rs` 的设置键 `shortcuts`（动作 → 键位；默认表 + 不重复校验）；kz-app 的分发器每次按键读它 | 录制、冲突拒绝、恢复默认在 T92；界面上的键位提示都读这张表 |
 | 卡组图 | kz-render `deck_image.rs`：「排哪张、排第几格、小字在哪断行」做成纯函数 | 断行要字体度量（ab_glyph，DIY 渲染本来就要用）；布局规则用单元测试锁住，不靠看出图（T45） |
