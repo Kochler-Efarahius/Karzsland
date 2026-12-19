@@ -23,7 +23,8 @@ def inject(path, anchor, extra):
     file.write_text(text.replace(anchor, anchor + "\n" + extra), encoding="utf8")
 
 
-inject("main.rs", 'tracing::info!(cards = data.cards.len(), "启动");',
+# 558b557（M11）把启动日志 tracing::info! 改成多行，原单行锚点失配；锚点取其收尾片段。
+inject("main.rs", '"启动"\n            );',
        'println!("DB_READY {}", start.elapsed().as_micros());')
 inject("sw/mod.rs", "struct SwApp {", """
     bench_n: usize,
