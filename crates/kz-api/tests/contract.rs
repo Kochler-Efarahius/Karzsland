@@ -1747,29 +1747,19 @@ fn boards_trash_flow_restore_and_purge() {
 }
 
 #[test]
-fn boards_export_json_and_png_501() {
+fn boards_export_json_default_and_errors() {
     let (st, dir) = state_with_store("boards_export");
     let r = router(st);
     let board = create_board(&r);
     let id = board["id"].as_str().expect("id").to_owned();
 
-    // 缺省 = json（当前唯一可用格式）：content 可解析回 BoardData 形状。
+    // 缺省 = json：content 可解析回 BoardData 形状。
     let (status, body) = send(&r, "GET", &format!("/api/v1/boards/{id}/export"), None);
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["format"], "json");
     let content = body["content"].as_str().expect("content");
     let data: Value = serde_json::from_str(content).expect("content 应是 JSON");
     assert_eq!(data["version"], 1);
-
-    // png：端点形态保留、能力在无头装配不存在 → 501 not_implemented 统一错误体。
-    let (status, body) = get(&r, &format!("/api/v1/boards/{id}/export?format=png"));
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{body}");
-    expect_error(
-        StatusCode::NOT_IMPLEMENTED,
-        "not_implemented",
-        (status, body),
-        "png 导出",
-    );
 
     // 未知 format = 400；板不存在 = 404。
     let (status, _) = get(&r, &format!("/api/v1/boards/{id}/export?format=svg"));
@@ -1778,6 +1768,98 @@ fn boards_export_json_and_png_501() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// png 未接卡图资源 = 503 image_unavailable（决策 #136 放开后的能力分支；
+/// 旧形态恒 501 作废）。
+#[test]
+fn boards_export_png_unavailable_is_503() {
+    let (st, dir) = state_with_store("boards_export_png_na");
+    let r = router(st);
+    let board = create_board(&r);
+    let id = board["id"].as_str().expect("id").to_owned();
+    let (status, body) = get(&r, &format!("/api/v1/boards/{id}/export?format=png"));
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    expect_error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "image_unavailable",
+        (status, body),
+        "png 导出",
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// png 空白板 = 409 rule_rejected（资源接了但内容不可导出，旧版同文案）。
+#[test]
+fn boards_export_png_empty_board_409() {
+    let r = router(state_with_images("boards_export_png_empty"));
+    let board = create_board(&r);
+    let id = board["id"].as_str().expect("id").to_owned();
+    let (status, body) = get(&r, &format!("/api/v1/boards/{id}/export?format=png"));
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    expect_error(
+        StatusCode::CONFLICT,
+        "rule_rejected",
+        (status, body),
+        "png 导出（空白板）",
+    );
+}
+
+/// png 非空板 = 200 + image/png + PNG 魔数 + RFC 5987 文件名（决策 #136）：
+/// 渲染与实机同一份 kz-sw 白板离屏实现（加卡 → bbox 220×308 + 40×2 留白）。
+#[test]
+fn boards_export_png_renders_image() {
+    let r = router(state_with_images("boards_export_png_ok"));
+    let board = create_board(&r);
+    let id = board["id"].as_str().expect("id").to_owned();
+    let (status, body) = send(
+        &r,
+        "POST",
+        &format!("/api/v1/boards/{id}/cards"),
+        Some(r#"{"card_id":"war_production"}"#),
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["object_count"], 1);
+
+    let uri = format!("/api/v1/boards/{id}/export?format=png");
+    let res = rt().block_on(async {
+        r.clone()
+            .oneshot(
+                Request::builder()
+                    .uri(uri)
+                    .body(Body::empty())
+                    .expect("请求构造"),
+            )
+            .await
+            .expect("oneshot")
+    });
+    assert_eq!(res.status(), StatusCode::OK);
+    let ct = res
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    assert_eq!(ct, "image/png");
+    let cd = res
+        .headers()
+        .get("content-disposition")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    assert!(cd.contains("filename*=UTF-8''"), "{cd}");
+    assert!(cd.contains(".png"), "{cd}");
+    let bytes = rt()
+        .block_on(async { axum::body::to_bytes(res.into_body(), 64 * 1024 * 1024).await })
+        .expect("响应体读取");
+    assert!(
+        bytes.starts_with(&[0x89, b'P', b'N', b'G']),
+        "PNG 魔数，实测前 4 字节 {:?}",
+        &bytes[..4.min(bytes.len())]
+    );
+    // 尺寸 = 卡对象默认落板 220×308 + 40×2 留白 = 300×388（PNG IHDR 宽高）。
+    let img = image::load_from_memory(&bytes).expect("PNG 解码");
+    assert_eq!((img.width(), img.height()), (300, 388), "尺寸 = bbox + 40×2");
 }
 
 #[test]

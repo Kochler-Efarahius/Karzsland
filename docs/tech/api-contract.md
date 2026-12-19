@@ -441,7 +441,7 @@ zip 导出→导入还原 = 同一测试内闭环断言）。`karzsland serve` �
 | 回收站并排 | `GET /api/v1/trash` 条目新增 `kind` 字段（`deck` / `board`），两类并排、新→旧；恢复 / 彻底删除端点不变（按 kind 分流，第 4 册形状不变，多一个字段向后兼容） |
 | 白板对象 | `BoardDto.data` = kz-core `BoardData` 原样 JSON（`version` 必填 + `objects` 八类对象，内部 tag `kind`）；契约面不锁定内部字段（对象类型随 kz-core 演进，字段名打错在 `data` 内不报 400——与 settings 值同口径） |
 | 图片资产 | 请求体 = 图片**原始字节**（照第 4 册 packs raw bytes 先例；上限 6MB = T59 口径，超限 413）；格式 = 内容嗅探（png/jpg/webp，不认扩展名——坑 #70）；sha256 = kz-core 手写实现；板内同内容去重（`new_entry=false` = 已有） |
-| 新增错误 | `not_implemented`(501)：能力在无头装配不存在（现仅白板 `format=png` 导出，见下） |
+| 新增错误 | `not_implemented`(501)：保留错误码（能力在无头装配不存在时的通用形态；白板 `format=png` 已放开为 200——决策 #136，当前无端点使用） |
 
 ## 白板对象（BoardDto）
 
@@ -506,12 +506,14 @@ zip 导出→导入还原 = 同一测试内闭环断言）。`karzsland serve` �
 | format | 成功响应 |
 |---|---|
 | `json`（缺省） | `200` + `ExportDto{format:"json", content:"<BoardData JSON>"}`（第 3 册 ExportDto 形状复用） |
-| `png` | **恒 `501 not_implemented`**：PNG 导出依赖 GUI 进程的 sw 光栅化器（T60 落点 = kz-app `pages/board/export.rs` + `sw/export.rs`；架构手册 §2 依赖方向 kz-api 不能依赖 kz-app，kz-media 自建第二套渲染器已被否）——HTTP 无头装配暂不提供，端点形态保留，将来解耦后翻 200 |
+| `png` | `200` + `Content-Type: image/png` + `Content-Disposition: attachment; filename="board.png"; filename*=UTF-8''<百分号编码>`（第 3 册口径）。尺寸 = 内容包围盒 + 40px 四周留白（T60 / 产品 72 口径，与实机导出同一份 kz-sw 渲染实现，决策 #136）；文件名 = `{标题}-{YYYY-MM-DD}.png`，日期取 UTC（同第 3 册口径） |
 
 - `400 bad_request`：`format` 不认识（只收 `json` / `png`）；
-- `404 not_found`：白板不存在或已软删。
+- `404 not_found`：白板不存在或已软删；
+- `409 rule_rejected`：空白板 / 全空对象无可画内容（`message` = 「规则拒绝：白板为空，无法导出」，旧版同文案）；
+- `503 image_unavailable`：本装配没接卡图资源（卡图 / 图标 / 字体；与第 3 册卡组图 `format=image` 同口径——`501` 恒拒绝的旧形态随决策 #136 作废）。
 
-缺省给 `json`（缺省给可用格式——第 3 册「缺省 code」同精神；`format=png` 按任务卡端点形态保留）。
+缺省给 `json`（缺省给可用格式——第 3 册「缺省 code」同精神）。渲染在阻塞线程池里跑（`spawn_blocking`，第 3 册卡组图先例）；板内卡对象 / 图片对象的纹理装配走 kz-media 纹理池（后台解码等就绪，超时未就绪的对象按灰块口径渲染——与实机纹理未就绪时屏显同语义）。
 
 ## 契约测试
 
@@ -521,7 +523,7 @@ zip 导出→导入还原 = 同一测试内闭环断言）。`karzsland serve` �
 - 加卡：缺省落板 220×308、重复加卡 409「已在这块白板里」、卡 / 板不存在 404、未知字段 400；
 - 图片资产：1×1 PNG 上传 → sha256/ext/byte_len、文件落盘原样字节、同内容 `new_entry=false` 去重、非图片 400、板不存在 404；
 - 回收站：软删白板 + 卡组 → trash 两类 `kind` 并排、软删期图片文件保留、恢复回原处（title / sort_order 不变）、彻底删除 → 图片目录整删、不存在条目 404；
-- 导出：缺省 json（content 可解析回 BoardData）、png 恒 501 `not_implemented`、未知 format 400、板不存在 404；
+- 导出：缺省 json（content 可解析回 BoardData）、png 无资源 503 `image_unavailable`、png 空白板 409 `rule_rejected`、png 非空板 200（PNG 魔数 + Content-Type + `filename*=UTF-8''`）、未知 format 400、板不存在 404；
 - openapi 含第 5 册 5 路径 + 6 新 schema。
 
 ## curl 实证（2026-12-16，契约测试直连 Router 同口径）
@@ -799,7 +801,7 @@ T61 白板 / T81 DIY 三类同写一张 trash 表），恢复 / 彻底删除按 
 | 24 | GET+PUT+DELETE /api/v1/boards/{id} | 5 | 各端点节 | 同上 |
 | 25 | POST /api/v1/boards/{id}/cards | 5 | 加卡 | boards_add_card_enforces_no_duplicate |
 | 26 | POST /api/v1/boards/{id}/assets | 5 | 图片资产 | boards_assets_upload_and_dedup |
-| 27 | GET /api/v1/boards/{id}/export | 5 | 导出（PNG 501 挂账口径） | boards_export_json_and_png_501 |
+| 27 | GET /api/v1/boards/{id}/export | 5 | 导出（png 已放开，决策 #136） | boards_export_json_default_and_errors、boards_export_png_unavailable_is_503、boards_export_png_empty_board_409、boards_export_png_renders_image |
 | 28 | POST /api/v1/analysis/compute | 6 | compute | analysis_compute_task_lifecycle、analysis_compute_rejects_bad_input |
 | 29 | GET /api/v1/analysis/tasks/{task_id} | 6 | 轮询 | 同上（poll_task 辅助） |
 | 30 | POST /api/v1/analysis/cancel | 6 | cancel | analysis_cancel_discards_result |
