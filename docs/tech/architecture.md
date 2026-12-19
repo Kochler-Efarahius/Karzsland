@@ -34,9 +34,9 @@ karzsland.exe（单进程，三态，决策 #21/#28）
    └─ src/shell/  winit 事件循环 + App 构造 + 帧后处理（2026-12-20 批 5d-1 自 sw/mod.rs 迁入）
 ```
 
-**依赖方向（单向，不许反向）**：`kz-app → {kz-core, kz-store, kz-media, kz-render, kz-sw}`；`kz-api → {kz-core, kz-store, kz-media, kz-render}`（api 走 kz-render 导出图片，决策 #45 的方向随批 5b 调整，待 ADR 落档；CardSource 资产源装配仍走 kz-media）；`kz-sw → {egui, winit, egui-winit, softbuffer, rayon}`，不依赖任何 kz crate；kz-core/kz-store/kz-render/kz-media/kz-sw 之间零互相依赖（core 依赖谁都不依赖）。**`kz-render` 不依赖 egui 与任何 kz crate**（纯像素合成边界由编译器守住；kz-media 仅 dev-dependencies 借 `encode_png_rgba` 造测试夹具，不进生产依赖图）。
+**依赖方向（单向，不许反向）**：`kz-app → {kz-core, kz-store, kz-media, kz-render, kz-sw}`；`kz-api → {kz-core, kz-store, kz-media, kz-render}`（导出图与图片嗅探经 kz-render——决策 #131 修订 #45；CardSource 资产源装配仍走 kz-media）；`kz-sw → {egui, winit, egui-winit, softbuffer, rayon}`，不依赖任何 kz crate；kz-core/kz-store/kz-render/kz-media/kz-sw 之间零互相依赖（core 依赖谁都不依赖）。**`kz-render` 不依赖 egui 与任何 kz crate**（纯像素合成边界由编译器守住；kz-media 仅 dev-dependencies 借 `encode_png_rgba` 造测试夹具，不进生产依赖图）。
 
-**平台无关纪律**（移动端复用的前提）：core/store/media 不碰平台 API；路径/时钟/随机数注入；文件系统走 store 的 trait。
+**平台无关纪律**（移动端复用的前提）：core/store/render/media 不碰平台 API；路径/时钟/随机数注入；文件系统走 store 的 trait。
 
 全量范围（白板 / 数据分析 / DIY）的模块归属见 tech-design §9.1（2026-12-09 复审通过）；第二批改进的设计点（动效公共件、键位表、全局搜索、卡组图布局规则、两个外部资源目录）见 §9.6。
 
@@ -92,6 +92,7 @@ karzsland.exe（单进程，三态，决策 #21/#28）
 - 碰到新坑：追加 `docs/gotchas.md`
 - API 字段变动：先改 `docs/tech/api-contract.md` 再动代码
 
-> 变更记录：2026-12-19 批 5b——接口层改经 `kz-render` 导出图片（原决策 #45 的依赖方向随之调整，待 ADR 落档）；`kz-media` 职责收窄为 egui 纹理池 / worker 池 / 缩略图缓存。
+> 变更记录：2026-12-19 批 5b——接口层改经 `kz-render` 导出图片（原决策 #45 的依赖方向随之调整，后经决策 #131 落档）；`kz-media` 职责收窄为 egui 纹理池 / worker 池 / 缩略图缓存。
 > 2026-12-20 批 5c——`kz-store` 的 DIY 数据层由单文件 `diy.rs`（3,649 行）拆为目录模块 `src/diy/`（`crud` 五表读写 / `files` 图片落盘 / `zip` 导入导出，`mod.rs` 再导出）；对外 `kz_store::diy::…` 路径、依赖方向、表结构均不变。
 > 2026-12-20 批 5d-2——软渲染器自 `kz-app/src/sw` 整体搬为独立 crate `kz-sw`（建窗 / 帧驱动 / CPU 光栅化 / 内存光栅出口 / 诊断计数）；`kz-sw` 零 kz 依赖，依赖方向行与 §5 禁区行随本轮更新。
+> 2026-12-20 批 6——依赖方向括注与平台无关纪律改定稿表述（决策 #130–#133 落档后复核）；FFI 维持「现无桥接 crate」（#130）；新建 `docs/tech/debt.md`（#129）。

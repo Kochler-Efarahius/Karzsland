@@ -8,7 +8,7 @@
 tools/
 ├── INDEX.md    本文件
 ├── check/      入库前检查：check_sync.ps1（禁用路径 / 个人数据 / 大文件 / 疑似密钥 / 本机路径）、
-│               check_repo.py（预算 / 断链 / 锚点 / 占位符 / 命名 / 骨架）
+│               check_repo.py（预算 / 断链 / 锚点 / 占位符 / 命名 / 骨架 / 决策目录）
 ├── release/    生成发行包（build-release.cmd / release.ps1 / karzsland.iss），产物落 ../local/dist/
 │               release.ps1 在 PowerShell 5.1 与 7 均可运行；build-release.cmd 双击入口自动选版本
 │               （有 pwsh.exe 用 7，否则回退 powershell.exe 5.1，均带 -ExecutionPolicy Bypass）；
