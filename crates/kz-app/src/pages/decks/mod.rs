@@ -60,7 +60,7 @@ const COVER_CROP: (f32, f32, f32, f32) = (
 );
 /// 彩蛋金锤镰★图案（需求方成品图抠金 292×403 透明底，#69⑦；include_bytes 内嵌
 /// 零运行时 IO，#25 报备 ~4KB）。
-const EGG_IMG: &[u8] = include_bytes!("../../assets/hammer-sickle-gold.png");
+const EGG_IMG: &[u8] = include_bytes!("../../../assets/hammer-sickle-gold.png");
 const EGG_RATIO: f32 = 292.0 / 403.0;
 /// 筛选浮层 Frame 内边距与描边宽（内容宽 = 外宽 − 2×(内边距+描边)；曾散落写死）。
 const FILTER_PAD: f32 = 12.0;
