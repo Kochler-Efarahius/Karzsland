@@ -4,6 +4,7 @@
 #requires -Version 5.1
 param([switch]$NoOpen, [string]$Compiler, [string]$ChineseIsl, [switch]$PrintConfig)
 $ErrorActionPreference = 'Stop'
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }   # 调原生程序读其输出须先设 UTF-8：双击入口在 CP936 控制台下，cargo metadata 的 UTF-8 输出会被按 ANSI 解码，JSON 被吃字符（坑 #126）
 # 5.1 不保证默认加载 ZipFile 所在程序集（7 默认加载），缺失时补挂。
 if (-not ('System.IO.Compression.ZipFile' -as [type])) { Add-Type -AssemblyName System.IO.Compression.FileSystem }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
