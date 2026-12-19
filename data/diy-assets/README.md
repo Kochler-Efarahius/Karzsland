@@ -21,9 +21,9 @@
 | **CardMake 小计** | **165** | **33,621,259** | |
 | `fonts/` | 3 | 17,117,228 | SiYuanHeiTi-Normal.otf 8,344,108 + SourceHanSansCN-Bold.otf 8,608,184 + Roboto-Black.ttf 164,936 |
 | `placeholder.jpg` | 1 | 2,927 | 无缩略图占位(208×292 灰底,本仓生成) |
-| **入库合计** | **169** | **50,741,414** | ≈48.4 MiB |
-| `fonts-private/`(不入库) | 11 | 9,329,280 | 商业字体仅本地,见 §2/§3 |
-| 物理合计 | 180 | 60,070,694 | ≈57.3 MiB |
+| **入库合计** | **170** | **50,872,665** | ≈48.5 MiB |
+| `fonts-private/`(不入库) | 16 | 10,316,596 | 商业字体仅本地,见 §2/§3 |
+| 物理合计 | 186 | 61,189,261 | ≈58.4 MiB |
 
 ## 2. 许可标注(逐目录)
 
@@ -32,7 +32,7 @@
 | `CardMake/` 全部 165 张图片 | **1939 Games / KARDS 版权素材**(非自由许可) | 需求方 2026-12-16 拍板(决策 #46):本地使用与公开仓入仓自担;**非官方粉丝项目**,与 1939 Games 无隶属/背书关系 |
 | `fonts/SiYuanHeiTi-Normal.otf`、`fonts/SourceHanSansCN-Bold.otf` | **SIL Open Font License 1.1**(思源黑体/Source Han Sans) | 原版「SiYuanHeiTi」实为 Source Han Sans,OFL 允许入仓再分发;保留许可声明义务 |
 | `fonts/Roboto-Black.ttf` | **Apache License 2.0**(Google Roboto) | 可入仓 |
-| `fonts-private/`(全部 11 文件) | **商业字体(FangZhengKaiTi 方正楷简、D-DAY、FRADMCN/FRAMDCN/Franklin-Gothic-Demi、5 个总部 woff2)** | 决策 #46:公开仓不放原版商业字体,**本目录整体 gitignore,仅本地使用**;公开仓行为由 OFL/开源替代承担 |
+| `fonts-private/`(全部 16 文件) | **商业字体(FangZhengKaiTi 方正楷简、D-DAY、FRADMCN/FRAMDCN/Franklin-Gothic-Demi、5 个总部 woff2)** | 决策 #46:公开仓不放原版商业字体,**本目录整体 gitignore,仅本地使用**;公开仓行为由 OFL/开源替代承担 |
 
 ## 3. fonts-private/(仅本地,不入 git)
 
