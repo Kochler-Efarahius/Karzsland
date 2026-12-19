@@ -1583,6 +1583,7 @@ dependencies = [
  "kz-media",
  "kz-render",
  "kz-store",
+ "kz-sw",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -1665,6 +1666,10 @@ version = "1.0.0"
 dependencies = [
  "egui",
  "egui-winit",
+ "image",
+ "kz-core",
+ "kz-media",
+ "kz-render",
  "rayon",
  "softbuffer",
  "winit",

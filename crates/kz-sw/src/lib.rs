@@ -1,8 +1,11 @@
-//! kz-sw · 软渲染器（唯一渲染后端，决策 #66）：egui tessellation → CPU 扫描线光栅 →
+//! kz-sw · 软渲染层（唯一渲染后端，决策 #66）：egui tessellation → CPU 扫描线光栅 →
 //! softbuffer（GDI BitBlt）present。winit 事件循环与 App 构造在应用壳（kz-app
-//! `shell`，5d-1 解耦；5d-2 本目录整体搬为 kz-sw crate）——本 crate 零 app 符号，
-//! 不依赖任何 `kz-` crate，只依赖 std 与外部 crate（egui / egui-winit / softbuffer /
-//! winit / rayon）。
+//! `shell`，5d-1 解耦；5d-2 本目录整体搬为 kz-sw crate）——本 crate 零 app 符号。
+//!
+//! 职责（决策 #136 修订定位「零 kz 依赖」）：屏显帧渲染（建窗 / 帧驱动 / 光栅化 /
+//! 诊断计数，零 kz 依赖）+ 设计 tokens 与样式安装（[`style`]）+ 白板离屏渲染
+//! （[`board`]：画布内容层绘制与导出 PNG，依赖 kz-core / kz-media / kz-render——
+//! 实机页面与 HTTP 无头装配共用这一份实现）。
 //!
 //! 事件驱动节奏不变：egui `set_request_repaint_callback`（壳侧接线）→
 //! EventLoopProxy → request_redraw / WaitUntil——无输入无动画时事件循环睡眠。
@@ -12,6 +15,9 @@ mod frame;
 mod raster;
 mod stats;
 mod window;
+
+pub mod board;
+pub mod style;
 
 pub use export::{rasterize_prims_rgba, TexMap};
 pub use stats::drain_frame_stats;

@@ -1,11 +1,12 @@
 //! 白板导出 PNG（T60 / 产品 72）：全部内容包围盒 + 40px 留白 → 独立 egui pass
 //! 只画画布内容层（不含工具栏 / 选中框 / 框选框）→ sw 内存光栅化出口 → PNG。
 //!
-//! 落点说明（任务卡原写 kz-media/src/board_export.rs）：sw 光栅化器在 kz-app，
-//! kz-media 不能依赖 kz-app（架构手册 §2 依赖方向）→ 按 T60 口径实现落 kz-app
-//! 侧（`pages/board/export.rs` 编排 + `sw/export.rs` 内存光栅入口），PNG 编码
-//! 复用 kz-render 的 image 依赖（[`kz_render::encode_png_rgba`]）——零新依赖、
-//! 不把 sw 下沉 kz-media。
+//! 落点说明：T60 时编排落 kz-app（当时 sw 光栅化器还在 kz-app，kz-media 不能依赖
+//! 它）；决策 #136 渲染器独立成 kz-sw 后整链下沉本 crate——实机 GUI（kz-app 壳帧
+//! 后处理）与 HTTP 无头装配（kz-api）调同一份 [`render_board_png`]，双端出图必然
+//! 一致；PNG 编码复用 kz-render 的 image 依赖（[`kz_render::encode_png_rgba`]）。
+//! 字体与纹理来源由调用方注入（[`fonts_from_ttf`] / `TexMap`），本模块不读 kz-app
+//! 的内嵌字体与屏显纹理表。
 //!
 //! 旧版口径对照（boards.js `exportPng`）：bbox = 可见对象 `getBoundingRect(true,true)`
 //! （旋转 AABB）+ 链接线；margin = 40；空板 toast「白板为空，无法导出」不导；
@@ -14,6 +15,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use egui::{Pos2, Rect, Vec2};
 
@@ -23,10 +25,60 @@ use kz_media::CardMedia;
 
 use super::canvas::{self, PaintOpts, View};
 use crate::style;
-use kz_sw::{rasterize_prims_rgba, TexMap};
+use crate::{rasterize_prims_rgba, TexMap};
 
 /// 导出四周留白（产品 72 / 旧版 margin=40）。
 pub const EXPORT_MARGIN: f32 = 40.0;
+
+/// 无头装配的 egui 纹理池：绑一个进程内临时 `Context`（无窗口——纹理句柄只被
+/// 光栅化的 `TexMap` 按像素消费，不进任何 present 管线），后台解码 worker 与
+/// 屏显同款（kz-media 内部线程池）。HTTP 白板导出（kz-api）用；实机传页面
+/// 常驻的那份 `CardMedia`。
+#[must_use]
+pub fn headless_media(
+    source: Arc<kz_media::CardSource>,
+    cache_zip_path: Option<std::path::PathBuf>,
+) -> CardMedia {
+    CardMedia::new(egui::Context::default(), source, cache_zip_path)
+}
+
+/// ttf 字节 → 导出 pass 的字体表：kz-han / kz-han-medium 两族与屏显同构
+/// （`style::MEDIUM` 家族名对齐 [`style::install`] 的画布文字），正文首选
+/// regular、Medium 家族回落 regular。HTTP 装配从卡组图资源目录读
+/// `SourceHanSansSC-{Regular,Medium}.subset.ttf` 传入；实机传 `dev_fonts()`。
+/// 不含 kz-app 的说明书缺字回退（kz-guide 只服务说明书页，白板内容不画）。
+#[must_use]
+pub fn fonts_from_ttf(regular: &[u8], medium: &[u8]) -> egui::FontDefinitions {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "kz-han".to_owned(),
+        Arc::new(egui::FontData::from_owned(regular.to_vec())),
+    );
+    fonts.font_data.insert(
+        "kz-han-medium".to_owned(),
+        Arc::new(egui::FontData::from_owned(medium.to_vec())),
+    );
+    fonts
+        .families
+        .entry(egui::FontFamily::Proportional)
+        .or_default()
+        .insert(0, "kz-han".to_owned());
+    fonts.families.insert(
+        egui::FontFamily::Name(style::MEDIUM.into()),
+        vec!["kz-han-medium".to_owned(), "kz-han".to_owned()],
+    );
+    fonts
+}
+
+/// 图片字节 → `TexMap` 条目（RGBA8 预乘前字节、宽、高）：白板导出无头装配用
+/// （kz-api 按 canvas 的取纹键把像素手工注入表——跨 Context 的纹理像素 egui
+/// 不回读，本表是唯一来源）。失败 = None（坏图 / 不支持格式，坑 #70 嗅探同源）。
+#[must_use]
+pub fn rgba_from_bytes(bytes: &[u8]) -> Option<(Vec<u8>, usize, usize)> {
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    Some((img.into_raw(), w, h))
+}
 
 /// 外部图片路径解析上下文（透传给 [`PaintOpts`]；BoardPage 持有缓存）。
 pub struct ImagePaths<'a> {
@@ -37,7 +89,7 @@ pub struct ImagePaths<'a> {
 
 /// 导出包围盒（旧版 exportPng 口径）：全部对象的**旋转精确 AABB**（四角 min/max）
 /// + 链接曲线控制点（曲线出直线段 bbox 的弯出部分不截）。空板 / 全空对象 = None。
-pub(crate) fn export_bbox(objects: &[BoardObject]) -> Option<Rect> {
+pub fn export_bbox(objects: &[BoardObject]) -> Option<Rect> {
     let mut min = Pos2::new(f32::MAX, f32::MAX);
     let mut max = Pos2::new(f32::MIN, f32::MIN);
     let mut grow = |p: Pos2| {
@@ -67,13 +119,19 @@ pub(crate) fn export_bbox(objects: &[BoardObject]) -> Option<Rect> {
 /// 导出 PNG 字节（产品 72）。`media`/`images` = 纹理来源（None = 无库测试环境：
 /// 卡牌 / 图片对象按灰块口径渲染，快照确定性同屏显 no-media）。`tex_seed` = 实机
 /// 传 sw 的纹理表（卡图像素唯一来源），测试传空表（无卡图纹理引用即灰块 mesh）。
-/// 返回 PNG 文件字节；空板 = Err（调用方 toast，旧版同文案）。
+/// `fonts` = 本 pass 的字体表（实机传 `dev_fonts()`、HTTP 传 [`fonts_from_ttf`]——
+/// 字体来源由调用方注入，本模块不读 kz-app 状态）。
+/// 返回 PNG 文件字节；空板 = Err（调用方 toast / HTTP 409，旧版同文案）。
+///
+/// # Errors
+/// 空板 / 全空对象（无可画内容）或 PNG 编码失败。
 pub fn render_board_png(
     data: &BoardData,
     media: Option<&mut CardMedia>,
     official: &OfficialData,
     images: Option<ImagePaths<'_>>,
     tex_seed: &TexMap,
+    fonts: egui::FontDefinitions,
 ) -> Result<Vec<u8>, String> {
     let Some(bbox) = export_bbox(&data.objects) else {
         return Err("白板为空，无法导出".to_owned());
@@ -86,7 +144,7 @@ pub fn render_board_png(
     // 的 ppp 一致；同 ctx 二次 pass 会受实机 ppp 影响导致文字错采样）。
     let ctx = egui::Context::default();
     ctx.set_pixels_per_point(1.0);
-    style::install(&ctx, crate::app::dev_fonts());
+    style::install(&ctx, fonts);
     // 视图：内容 bbox 左上角平移到 (40, 40)，zoom = 1（导出恒 1:1 逻辑像素）。
     let view = View {
         pan: Vec2::new(EXPORT_MARGIN - bbox.left(), EXPORT_MARGIN - bbox.top()),
@@ -218,8 +276,15 @@ mod tests {
             version: 1,
             objects: vec![rect((50.0, 60.0), (120.0, 80.0))],
         };
-        let png = render_board_png(&data, None, &OfficialData::default(), None, &TexMap::new())
-            .expect("无媒体环境渲染（对象 = 描边矩形）");
+        let png = render_board_png(
+            &data,
+            None,
+            &OfficialData::default(),
+            None,
+            &TexMap::new(),
+            egui::FontDefinitions::default(),
+        )
+        .expect("无媒体环境渲染（对象 = 描边矩形）");
         let img = image::load_from_memory(&png).unwrap();
         assert_eq!(
             (img.width(), img.height()),

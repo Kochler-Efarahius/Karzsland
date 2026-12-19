@@ -12,8 +12,9 @@
 //! flush（tabs.rs）。对象身份 = 数组下标（T54 模型无对象级唯一 id，叠放序即身份）；
 //! 撤销 / 删除 / 橡皮擦除会令下标失效，此刻清空选中集（文字编辑同步收口）。
 
-pub mod canvas;
-pub mod export;
+// 画布绘制与导出编排自决策 #136 起下沉 kz-sw（HTTP 无头导出与屏显同一份实现）；
+// 此处 re-export 垫片：本页与子模块的 `canvas::…` / `export::…` 引用路径不变。
+pub use kz_sw::board::{canvas, export};
 pub mod interact;
 pub(crate) mod tabs;
 pub mod tools;

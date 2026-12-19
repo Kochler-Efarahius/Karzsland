@@ -17,6 +17,10 @@ kz-media = { path = "../kz-media" }
 # 批 5b（2026-12-19）：导出卡组图 / 图片嗅探改走 kz-render 的离屏合成（决策 #45
 # 「api 调 media 是为了导出图片」的依赖方向随之调整，待 ADR 落档）。
 kz-render = { path = "../kz-render" }
+# 决策 #136：白板 PNG 导出与实机同一份渲染实现（kz-sw 白板离屏渲染链）——渲染器
+# 下沉后 kz-api 借此获得 draw+光栅+PNG 全链；本 crate 不直接依赖 egui（无头装配
+# 的 Context / 字体表 / 像素解码封装在 kz-sw 的导出辅助函数里）。
+kz-sw = { path = "../kz-sw" }
 # HTTP 可选适配层（决策 #21：不是骨架；#58① 由 kz-app「serve」feature 门控引入，
 # 默认 GUI 构建不编译本 crate、零增量）。版本基线 #20：axum 0.8 / utoipa 6。
 axum = "0.8"

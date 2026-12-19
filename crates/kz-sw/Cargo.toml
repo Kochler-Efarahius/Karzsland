@@ -17,3 +17,15 @@ egui-winit = { workspace = true }
 softbuffer = "0.4"
 # 光栅化行带并行（帧率 60fps 硬目标：mesh 段按行带切分零同步——src-over 逐像素独立）。
 rayon = { workspace = true }
+# 白板离屏渲染链（决策 #136，自 kz-app pages/board 下沉）：画布数据类型与官方索引
+# （kz-core）、egui 纹理池（kz-media CardMedia）、PNG 编码（kz-render）。「不依赖任何
+# kz crate」的旧边界随决策 #136 修订——渲染器即软渲染层，白板画布绘制与导出归此，
+# kz-api 借本 crate 获得与实机同一份白板渲染实现。
+kz-core = { path = "../kz-core" }
+kz-media = { path = "../kz-media" }
+kz-render = { path = "../kz-render" }
+# 白板导出无头装配的像素解码（rgba_from_bytes：TextureId → RGBA8）；image 已在
+# 依赖树（kz-render 的编码同款），零新增 crate。
+image.workspace = true
+
+[dev-dependencies]

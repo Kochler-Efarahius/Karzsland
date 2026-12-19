@@ -2669,6 +2669,7 @@ fn render_app_board_png(h: &Harness<'static, HeldApp>, select_first: bool) -> Ve
         &a.data,
         None,
         &kz_sw::TexMap::new(),
+        kz_app::app::dev_fonts(),
     )
     .expect("导出渲染失败")
 }
@@ -2810,6 +2811,7 @@ fn t59_t60_shots() {
             &a.data,
             images,
             &tex,
+            kz_app::app::dev_fonts(),
         )
         .expect("导出渲染失败");
         // 断言样张里有真实图片像素（红块在图内 = 纹理走通 sw 光栅化器；探针点

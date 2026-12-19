@@ -1859,7 +1859,11 @@ fn boards_export_png_renders_image() {
     );
     // 尺寸 = 卡对象默认落板 220×308 + 40×2 留白 = 300×388（PNG IHDR 宽高）。
     let img = image::load_from_memory(&bytes).expect("PNG 解码");
-    assert_eq!((img.width(), img.height()), (300, 388), "尺寸 = bbox + 40×2");
+    assert_eq!(
+        (img.width(), img.height()),
+        (300, 388),
+        "尺寸 = bbox + 40×2"
+    );
 }
 
 #[test]

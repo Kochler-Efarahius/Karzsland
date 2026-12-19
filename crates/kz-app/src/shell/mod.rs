@@ -269,6 +269,7 @@ impl SwApp {
                 &self.app.data,
                 images,
                 self.renderer.textures(),
+                crate::app::dev_fonts(),
             );
             match result {
                 Ok(png) => match std::fs::write(&path, png) {

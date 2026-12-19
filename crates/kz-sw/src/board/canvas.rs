@@ -10,6 +10,9 @@
 //! 粗，B5 / 样机 09）+ 正文；链接 = 细虚线曲线（B6，端点实时派生），链接视图开 =
 //! 加粗虚线流动（M-15 全程序唯一循环动效）+ 箭头，关 = 淡色垫底（旧版 sendToBack
 //! 同效、淡色 0.25 同值）。
+//!
+//! 落点（决策 #136）：自 kz-app `pages/board/canvas.rs` 下沉本 crate——屏显页面与
+//! HTTP 无头导出共用这一份绘制实现（函数体逐字保留，仅 use 路径随 crate 调整）。
 
 use egui::emath::Rot2;
 use egui::{Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2};
@@ -22,11 +25,11 @@ use kz_media::CardMedia;
 use crate::style;
 
 /// 缩放下限（T53 探针口径 20%）。
-pub(crate) const ZOOM_MIN: f32 = 0.2;
+pub const ZOOM_MIN: f32 = 0.2;
 /// 缩放上限（400%）。
-pub(crate) const ZOOM_MAX: f32 = 4.0;
+pub const ZOOM_MAX: f32 = 4.0;
 /// 每个滚轮事件的缩放倍率（合成事件口径；实机感受随收口批实机补测可调）。
-pub(crate) const WHEEL_FACTOR: f32 = 1.1;
+pub const WHEEL_FACTOR: f32 = 1.1;
 /// 线 / 笔迹类命中的画布容差（px，随 zoom 换算到屏幕恒 ≈4px 手指容差）。
 const HIT_TOL: f32 = 4.0;
 
@@ -34,7 +37,7 @@ const HIT_TOL: f32 = 4.0;
 const LINK_COLOR: Color32 = Color32::from_rgb(0x8A, 0x6A, 0x34);
 /// 链接工具下便签高亮框色（旧版 setTool("link")：stroke #D8B45E 宽 3；T59 拖入
 /// 悬停预览同语言复用）。
-pub(crate) const LINK_NOTE_HIGHLIGHT: Color32 = Color32::from_rgb(0xD8, 0xB4, 0x5E);
+pub const LINK_NOTE_HIGHLIGHT: Color32 = Color32::from_rgb(0xD8, 0xB4, 0x5E);
 /// 链接视图关 = 淡色垫底：旧版 opacity 0.25 / 线宽 1.5（applyLinkView 同值）。
 const LINK_FADE: f32 = 0.25;
 /// 链接视图关时箭头透明度（旧版 0.2）。
@@ -52,22 +55,22 @@ const ARROW_OUT: f32 = 10.0;
 const ARROW_HALF_W: f32 = 7.0;
 /// 链接视图开 = 其它内容变淡的层数值（产品 68；旧版无此效果无参照值——取与链接
 /// 淡色同档的 0.35，链接满色浮顶层足够突出）。
-pub(crate) const LINK_VIEW_CONTENT_ALPHA: f32 = 0.35;
+pub const LINK_VIEW_CONTENT_ALPHA: f32 = 0.35;
 /// 旋转柄离选中对象顶边中点的屏幕距离（旧版 Fabric mtr 控件 ~24px 同量级）。
-pub(crate) const ROTATE_HANDLE_OFF: f32 = 24.0;
+pub const ROTATE_HANDLE_OFF: f32 = 24.0;
 /// 旋转柄命中半径（屏幕 px）。
-pub(crate) const ROTATE_HANDLE_HIT: f32 = 8.0;
+pub const ROTATE_HANDLE_HIT: f32 = 8.0;
 /// 角柄（四角缩放）命中半径（屏幕 px；角标方块 + 手指容差）。
-pub(crate) const CORNER_HANDLE_HIT: f32 = 9.0;
+pub const CORNER_HANDLE_HIT: f32 = 9.0;
 
 /// 外部图片路径解析上下文（T59；定义在 [`super::export`]，渲染 / 导出共用）：
 /// 图片目录根 + 当前板 id + sha256 → 扩展名缓存（BoardPage 载入板时扫目录建
 /// 缓存，导入时增量补——渲染不查库不读目录）。
-pub(crate) use super::export::ImagePaths;
+pub use super::export::ImagePaths;
 
 /// 渲染上下文（T57）：纹理池 / 官方数据（卡图 rel）/ 链接视图态 / 虚线相位 /
 /// 链接工具态（便签高亮 + 起点光晕）。命中不消费它——命中走纯几何。
-pub(crate) struct PaintOpts<'a> {
+pub struct PaintOpts<'a> {
     pub media: Option<&'a mut CardMedia>,
     pub data: &'a OfficialData,
     /// 链接视图开关（开 = 加粗虚线流动 + 箭头满色；关 = 淡色）。
@@ -83,7 +86,7 @@ pub(crate) struct PaintOpts<'a> {
 }
 
 impl<'a> PaintOpts<'a> {
-    pub(crate) fn new(media: Option<&'a mut CardMedia>, data: &'a OfficialData) -> PaintOpts<'a> {
+    pub fn new(media: Option<&'a mut CardMedia>, data: &'a OfficialData) -> PaintOpts<'a> {
         PaintOpts {
             media,
             data,
@@ -98,7 +101,7 @@ impl<'a> PaintOpts<'a> {
 
 /// M-15 虚线相位：纯时间函数（旧版 strokeDashOffset 每 90ms −1 画布 px）。
 /// 周期 = 虚线节长 12px；静止零状态、随钟推进，测试直接断言相位差。
-pub(crate) fn link_dash_phase(t: f64) -> f32 {
+pub fn link_dash_phase(t: f64) -> f32 {
     ((t * DASH_SPEED) % (DASH_LEN + DASH_GAP) as f64) as f32
 }
 
@@ -178,7 +181,7 @@ fn size2(s: Size) -> Vec2 {
 
 /// 对象的几何摘要（命中 / 选中框 / 适应内容共用）。`None` = 无画布几何（Link）。
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Geometry {
+pub struct Geometry {
     /// 中心（画布坐标）。
     pub center: Pos2,
     /// 半宽半高（axis-aligned 口径；旋转只进 [`Geometry::rot`]）。
@@ -223,8 +226,8 @@ impl Geometry {
     }
 
     /// 旋转外接的画布 AABB（橡皮命中口径 = 旧版 `getBoundingRect(true,true)`：
-    /// 含旋转的轴对齐包围盒，T58）。pub(crate) = 框选相交结算（R1-③）同用。
-    pub(crate) fn aabb_canvas(&self) -> Rect {
+    /// 含旋转的轴对齐包围盒，T58）。pub = 框选相交结算（R1-③）同用。
+    pub fn aabb_canvas(&self) -> Rect {
         let cs = self.corners_canvas();
         let (mut min, mut max) = (cs[0], cs[0]);
         for c in &cs[1..] {
@@ -250,7 +253,7 @@ fn seg_dist(p: Pos2, a: Pos2, b: Pos2) -> f32 {
 }
 
 /// 对象几何（旋转类 = 左上 + 尺寸 + 度；线类 = 段包围盒；笔迹 = 点列包围盒）。
-pub(crate) fn obj_geometry(obj: &BoardObject) -> Option<Geometry> {
+pub fn obj_geometry(obj: &BoardObject) -> Option<Geometry> {
     match obj {
         BoardObject::Card(o) => Some(Geometry::from_lt(o.pos, o.size, o.rotation)),
         BoardObject::Note(o) => Some(Geometry::from_lt(o.pos, o.size, o.rotation)),
@@ -298,7 +301,7 @@ pub(crate) fn obj_geometry(obj: &BoardObject) -> Option<Geometry> {
 
 /// 命中测试：顶层优先（叠放序后者在上）。线 / 笔迹按点到段距离 + 容差，
 /// 其余按（旋转）矩形内点。返回对象下标。
-pub(crate) fn hit_object(objects: &[BoardObject], p: Pos2, zoom: f32) -> Option<usize> {
+pub fn hit_object(objects: &[BoardObject], p: Pos2, zoom: f32) -> Option<usize> {
     let tol = HIT_TOL / zoom.max(1e-3);
     objects
         .iter()
@@ -326,7 +329,7 @@ pub(crate) fn hit_object(objects: &[BoardObject], p: Pos2, zoom: f32) -> Option<
 /// 橡皮命中（产品 69 / T58）：**只对四类可擦对象**（笔迹 / 文字 / 直线 / 图形；
 /// 便签、卡牌、图片、链接不受影响），命中口径 = 旧版 `eraseAt`——对象画布 AABB
 /// 的最近点距离 ≤ 半径（对象级删除，不截断笔迹）。返回升序下标。
-pub(crate) fn eraser_hits(objects: &[BoardObject], p: Pos2, radius: f32) -> Vec<usize> {
+pub fn eraser_hits(objects: &[BoardObject], p: Pos2, radius: f32) -> Vec<usize> {
     objects
         .iter()
         .enumerate()
@@ -354,7 +357,7 @@ pub(crate) fn eraser_hits(objects: &[BoardObject], p: Pos2, radius: f32) -> Vec<
 }
 
 /// 全部内容的画布包围盒（适应内容 / 导出留白同口径；空 = None）。
-pub(crate) fn content_bbox(objects: &[BoardObject]) -> Option<Rect> {
+pub fn content_bbox(objects: &[BoardObject]) -> Option<Rect> {
     let mut min = Pos2::new(f32::MAX, f32::MAX);
     let mut max = Pos2::new(f32::MIN, f32::MIN);
     for obj in objects {
@@ -372,7 +375,7 @@ pub(crate) fn content_bbox(objects: &[BoardObject]) -> Option<Rect> {
 }
 
 /// 拖动平移一个对象（命中 / 渲染同一几何口径；Link 由便签派生、自身不动）。
-pub(crate) fn translate_object(obj: &mut BoardObject, d: Vec2) {
+pub fn translate_object(obj: &mut BoardObject, d: Vec2) {
     let add = |p: &mut Pt| {
         p.x += d.x;
         p.y += d.y;
@@ -395,7 +398,7 @@ pub(crate) fn translate_object(obj: &mut BoardObject, d: Vec2) {
 // ===== 渲染 =====
 
 /// `#RRGGBB` → Color32；坏值回黑（决策 #105 唯一产出色）。
-pub(crate) fn parse_color(s: &str) -> Color32 {
+pub fn parse_color(s: &str) -> Color32 {
     if s.len() == 7 && s.starts_with('#') {
         if let (Some(r), Some(g), Some(b)) = (
             u8::from_str_radix(&s[1..3], 16).ok(),
@@ -411,7 +414,7 @@ pub(crate) fn parse_color(s: &str) -> Color32 {
 /// 全部对象（画布层，**不含链接**——链接的垫底 / 顶层由 [`paint_links`] 按
 /// 链接视图态单独一层画，旧版 sendToBack / bringToFront 同效）。`view` 为渲染
 /// 与命中共用的同一变换。
-pub(crate) fn paint_objects(
+pub fn paint_objects(
     painter: &egui::Painter,
     objects: &[BoardObject],
     view: View,
@@ -428,7 +431,7 @@ pub(crate) fn paint_objects(
 /// 单个图形对象（T58；已入板对象与拖出中的预览共用）：描边 2px + 填充 = 描边色
 /// 15% 透明度（模型口径 = 旧版 `hexToRgba(color, 0.15)`）。三角形 = 旧版 Fabric
 /// `Triangle` 等腰形态（顶边中点 + 底两角）；圆形 = 包围盒内切（旧版 radius×2）。
-pub(crate) fn paint_shape_obj(painter: &egui::Painter, o: &kz_core::board::ShapeObj, view: View) {
+pub fn paint_shape_obj(painter: &egui::Painter, o: &kz_core::board::ShapeObj, view: View) {
     let g = Geometry::from_lt(o.pos, o.size, o.rotation);
     if g.half.x <= 0.0 || g.half.y <= 0.0 {
         return;
@@ -671,7 +674,7 @@ fn paint_rotated_quad(
 /// 不存坐标）；链接视图开 = 宽 3 虚线流动满色 + 顶层（旧版 bringToFront），关 =
 /// 宽 1.5 淡色 0.25（旧版同值）+ 垫底。两端便签缺失的脏数据不出悬空线（旧版
 /// visible=false 同义）。
-pub(crate) fn paint_links(
+pub fn paint_links(
     painter: &egui::Painter,
     objects: &[BoardObject],
     view: View,
@@ -742,7 +745,7 @@ fn arrow(painter: &egui::Painter, end: Pos2, dir: Vec2, color: Color32) {
 
 /// 沿折线画虚线段（dash/gap/phase 单位 = 屏幕 px；M-15 流动 = phase 随时间推进，
 /// 相位前移 = 虚线沿路径前移）。每段虚线 = 独立 2 点线。T59 拖入悬停预览共用。
-pub(crate) fn dashed_polyline(
+pub fn dashed_polyline(
     painter: &egui::Painter,
     pts: &[Pos2],
     width: f32,
@@ -804,7 +807,7 @@ fn link_ends(objects: &[BoardObject], link: &LinkObj) -> Option<[Pos2; 2]> {
 /// 链接曲线控制点（画布坐标；[`paint_links`] 的贝塞尔同式：中点沿垂向偏移
 /// `len × LINK_BEND`）。导出包围盒用（旧版 bbox 含链接线——曲线控制点一并入盒
 /// 防截断）。两端便签缺失 = None。
-pub(crate) fn link_curve_ctrl(objects: &[BoardObject], link: &LinkObj) -> Option<Pos2> {
+pub fn link_curve_ctrl(objects: &[BoardObject], link: &LinkObj) -> Option<Pos2> {
     let [a, b] = link_ends(objects, link)?;
     let d = b - a;
     Some(Pos2::new(
@@ -815,7 +818,7 @@ pub(crate) fn link_curve_ctrl(objects: &[BoardObject], link: &LinkObj) -> Option
 
 /// 是否存在「两端便签都在」的可画链接（M-15 重绘请求的门：链接视图开着且真有
 /// 链接在画 = 才请求，无链接开着不开循环——省电三原则）。
-pub(crate) fn has_drawable_link(objects: &[BoardObject]) -> bool {
+pub fn has_drawable_link(objects: &[BoardObject]) -> bool {
     objects.iter().any(|obj| match obj {
         BoardObject::Link(l) => link_ends(objects, l).is_some(),
         _ => false,
@@ -824,7 +827,7 @@ pub(crate) fn has_drawable_link(objects: &[BoardObject]) -> bool {
 
 /// 命中便签（链接工具点选口径：旧版链接工具下只有便签可点 evented=true）。
 /// 顶层优先。返回 (下标, note_id)。
-pub(crate) fn hit_note(objects: &[BoardObject], p: Pos2) -> Option<(usize, String)> {
+pub fn hit_note(objects: &[BoardObject], p: Pos2) -> Option<(usize, String)> {
     objects
         .iter()
         .enumerate()
@@ -839,7 +842,7 @@ pub(crate) fn hit_note(objects: &[BoardObject], p: Pos2) -> Option<(usize, Strin
 
 /// 选中对象的旋转柄屏幕位置（顶边中点上方 [`ROTATE_HANDLE_OFF`] px，随旋转走）。
 /// 旧版 = Fabric mtr 旋转控件。
-pub(crate) fn rotate_handle_screen(g: &Geometry, view: View) -> Pos2 {
+pub fn rotate_handle_screen(g: &Geometry, view: View) -> Pos2 {
     let cs = g.corners_screen(view);
     let top_mid = Pos2::new((cs[0].x + cs[1].x) / 2.0, (cs[0].y + cs[1].y) / 2.0);
     Pos2::new(top_mid.x, top_mid.y - ROTATE_HANDLE_OFF)
@@ -847,12 +850,11 @@ pub(crate) fn rotate_handle_screen(g: &Geometry, view: View) -> Pos2 {
 
 /// 角标四角的符号（canvas 坐标系：0=TL 1=TR 2=BR 3=BL，与 [`Geometry::corners_canvas`]
 /// 同序）；对角 = (i+2)%4，符号取反。
-pub(crate) const CORNER_SIGNS: [(f32, f32); 4] =
-    [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+pub const CORNER_SIGNS: [(f32, f32); 4] = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
 
 /// 绕对象中心旋转的角柄缩放（旧版 Fabric 角柄口径：拖角 = 对角锚定、尺寸 = 指针
 /// 到锚点的局部轴分量；`rot` = 按下时刻的旋转角，缩放不改旋转）。返回新 (pos, size)。
-pub(crate) fn resized_pos_size(
+pub fn resized_pos_size(
     anchor: Pos2,
     anchor_sign: (f32, f32),
     rot_deg: f32,

@@ -168,7 +168,7 @@ pub(crate) async fn decks_export(
                 .map_err(|e| ApiError::Data(format!("卡组图渲染线程失败：{e}")))??;
             let date = kz_store::now_iso();
             let file = deck_img::image_file_name(&name, &date[..10.min(date.len())]);
-            Ok(png_response(png, &file))
+            Ok(png_response(png, &file, "deck.png"))
         }
         other => Err(ApiError::BadRequest(format!(
             "format 只支持 code / text / image（收到「{other}」）"
@@ -246,7 +246,9 @@ fn icon_path(assets: &ImageAssets, nation: Nation) -> Option<PathBuf> {
 }
 
 /// PNG 响应：`Content-Type: image/png` + RFC 6266 文件名（中文走 `filename*`）。
-fn png_response(bytes: Vec<u8>, file_name: &str) -> Response {
+/// 第 3 册卡组图与第 5 册白板 PNG（决策 #136）共用同一响应形状；`ascii_fallback`
+/// = 文件名非 ASCII 时的兜底名（卡组 deck.png / 白板 board.png）。
+pub(crate) fn png_response(bytes: Vec<u8>, file_name: &str, ascii_fallback: &str) -> Response {
     let mut res = Response::new(axum::body::Body::from(bytes));
     res.headers_mut()
         .insert(CONTENT_TYPE, "image/png".parse().expect("静态头"));
@@ -254,7 +256,7 @@ fn png_response(bytes: Vec<u8>, file_name: &str) -> Response {
     let ascii: String = if file_name.is_ascii() {
         file_name.to_owned()
     } else {
-        "deck.png".to_owned()
+        ascii_fallback.to_owned()
     };
     let encoded = percent_encode(file_name);
     let cd = format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}");
@@ -266,7 +268,7 @@ fn png_response(bytes: Vec<u8>, file_name: &str) -> Response {
 }
 
 /// RFC 5987 百分号编码（非 unreserved 字节一律 `%XX`）。
-fn percent_encode(s: &str) -> String {
+pub(crate) fn percent_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len() * 3);
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
