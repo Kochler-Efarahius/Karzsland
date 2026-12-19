@@ -80,6 +80,11 @@ inject("sw/frame.rs", "self.seg.present += seg_t0.elapsed().as_secs_f32() * 1000
         }
     }
 """)
+# M11 起资源检查要求非 dev 布局的 exe 旁有 assets/——构建成功后复制进探针目录。
+ASSETS = ROOT / "crates" / "kz-app" / "assets"
+if ASSETS.exists():
+    shutil.copytree(ASSETS, BUILD / "release" / "assets", dirs_exist_ok=True)
+
 # Cargo 有时会沿用上一次临时源码目录的指纹。只清理探针目录里的本地包，保留依赖。
 if BUILD.exists():
     subprocess.run(["cargo", "clean", "--frozen", "--release", "--target-dir", str(BUILD),
