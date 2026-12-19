@@ -40,7 +40,7 @@ KARDS 卡牌的本地全中文工作台与数据库：卡牌检索、卡组构�
 进度细节不进本 README（勾选清单曾与实际进度脱节，2026-12-14 起指针化）。唯一事实入口：
 
 - [docs/current-state.md](docs/current-state.md) — 现状一页：里程碑进度表、下一步、现行挂账
-- [docs/04-计划/plan.md](docs/04-计划/plan.md) — 11 个里程碑总览 + 「进行中」任务与优化轮次
+- 规划总览（`plan/INDEX.md`，本机不入库）— 11 个里程碑总览 + 「进行中」任务与优化轮次
 
 ## 结构
 
@@ -66,7 +66,7 @@ KARDS 卡牌的本地全中文工作台与数据库：卡牌检索、卡组构�
 
 ## 构建体积选择
 
-日常启动沿用默认 Release，优先保证交互速度。需要较小的 EXE 时，执行 `cargo build --frozen --profile compact -p kz-app`，产物为 `target/compact/karzsland.exe`。两种构建都需要本地数据和素材，紧凑版的卡牌库滚动帧率较低，详见 [P2 实测](docs/07-验收/M2-首页与外壳收口_home/P2-构建瘦身.md)。
+日常启动沿用默认 Release，优先保证交互速度。需要较小的 EXE 时，执行 `cargo build --frozen --profile compact -p kz-app`，产物为 `target/compact/karzsland.exe`。两种构建都需要本地数据和素材，紧凑版的卡牌库滚动帧率较低，详见 P2 实测（`archive/2026-12-19-restructure/acceptance/m02-home-shell/P2-构建瘦身.md`，本机不入库）。
 
 ## 上传到 GitHub
 
@@ -93,7 +93,7 @@ cargo run -p kz-app -- serve # 无头接口（可选，端口 KARZS_PORT）
 
 ## 给 agent / 贡献者
 
-- 开工三件套：`AGENTS.md` → `docs/current-state.md` → `docs/04-计划/plan.md`
+- 开工三件套：`AGENTS.md` → `docs/current-state.md` → `plan/INDEX.md`（不入库）
 - 产物落点：`docs/INDEX.md`「写入路由表」——验收截图等取证材料只存本地不入库（决策 #51）
 - 架构实操手册：[docs/tech/architecture.md](docs/tech/architecture.md)
 - 硬规矩：一次一项、验证贴输出、决策必须带放弃方案
