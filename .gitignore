@@ -62,3 +62,7 @@ desktop.ini
 # ---- 本机 Obsidian 库与代码索引缓存（不入库）----
 /.obsidian/
 /.codegraph/
+
+# 仓库重构（方案 v1，批 0 起）：个人数据区与归档区整目录不入库
+/local/
+/archive/
