@@ -56,8 +56,7 @@ function Find-ContentHits([string]$Line, [switch]$SkipPathRules) {
 # 豁免只作用于内容类「盘符路径 / 用户名」两规则；路径本身的拦截（个人数据、音视频、密钥等）不受影响。
 $script:ContentExempt = @(
     @('data/', '官方只读数据（INDEX.md 与脚本除外）：导出文件与素材原文一字不改'),
-    @('docs/reference/cards-md/', '卡牌知识库 md：卡牌内容逐字保真'),
-    @('docs/decisions/', 'ADR 正文：决定/理由/放弃方案/原文逐字保真，历史记下的本机路径留给主会话裁夺')
+    @('docs/reference/cards-md/', '卡牌知识库 md：卡牌内容逐字保真')
 )
 function Test-ContentExempt([string]$RelPath) {
     if ($RelPath -eq 'data/INDEX.md') { return $false }                         # 索引可改

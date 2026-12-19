@@ -1,15 +1,22 @@
 # tools/ · 工具脚本
 
-在役工具脚本，按类分子文件夹；每个脚本独立可跑：`powershell -NoProfile -ExecutionPolicy Bypass -File <脚本路径>`。
+> 一句话用途：入库的开发与校验脚本，按类分子文件夹；每个脚本独立可跑：`powershell -NoProfile -ExecutionPolicy Bypass -File <脚本路径>`。
 
-历史一次性脚本（F11 截图链 shot55–59v3、媒体比较 perf_assets.py / perf_fonts.py）已于 2026-12-19 重构批 3 移入 `../archive/2026-12-19-restructure/scripts/`，仅留档不维护；早期性能实验方法见 `../archive/2026-12-19-restructure/acceptance/m02-home-shell/`（P0-性能基线、P1-资源压缩实验，本机不入库）。
+## 结构图（本目录）
 
-| 目录 | 管什么 |
-|---|---|
-| `git/` | 本机工作流三件：创建桌面快捷方式（「卡兹大陆」）/ 创建上传快捷方式（「卡兹大陆-上传」）/ 手动上传（add + commit + push 到 GitHub，决策 #107） |
-| `release/` | 生成发行包（build-release.cmd / release.ps1 / karzsland.iss），产物落 `../local/dist/` |
-| `check/` | 入库前检查（check_sync.ps1：禁用路径 / 个人数据 / 大文件 / 疑似密钥；check_repo.py：骨架 / 命名 / 链接 / 锚点） |
-| `perf/` | Release 性能探针（perf_build.py / perf_run.py） |
-| `data/` | 字体子集（subset_fonts.py）与卡图容器（webp_containerize.py） |
+```
+tools/
+├── INDEX.md    本文件
+├── check/      入库前检查：check_sync.ps1（禁用路径 / 个人数据 / 大文件 / 疑似密钥 / 本机路径）、
+│               check_repo.py（预算 / 断链 / 锚点 / 占位符 / 命名 / 骨架）
+├── release/    生成发行包（build-release.cmd / release.ps1 / karzsland.iss），产物落 ../local/dist/
+├── data/       字体子集（subset_fonts.py）与卡图容器（webp_containerize.py）
+├── perf/       Release 性能探针（perf_build.py / perf_run.py）
+└── git/        本机工作流三件：创建桌面快捷方式（「卡兹大陆」）/ 创建上传快捷方式（「卡兹大陆-上传」）/
+                手动上传（add + commit + push 到 GitHub，决策 #107）
+```
 
-> 根目录的 `启动卡兹大陆.bat` / `上传卡兹大陆.bat` 是 `git/` 里两个创建快捷方式脚本的双击入口产物，属**本机文件不入库**（决策 #51，本地保留）。
+## 简要说明
+
+- 历史一次性脚本（F11 截图链 shot55–59v3、媒体比较 perf_assets.py / perf_fonts.py）已于 2026-12-19 重构批 3 移入 ../archive/2026-12-19-restructure/scripts/，仅留档不维护；早期性能实验方法见 ../archive/2026-12-19-restructure/acceptance/m02-home-shell/（P0-性能基线、P1-资源压缩实验，本机不入库）。
+- 根目录的 `启动卡兹大陆.bat` / `上传卡兹大陆.bat` 是 `git/` 里两个创建快捷方式脚本的双击入口产物，属**本机文件不入库**（决策 #51，本地保留）。

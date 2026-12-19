@@ -1,20 +1,20 @@
 ---
-最后核对：2026-12-10
+最后核对：2026-12-19
 状态：✅（agent 常驻手册，架构变更时同步）
 ---
 
 # 架构手册 · agent-guide
 
 > 给 agent 的实操手册：怎么开工、东西在哪、接入方式、常见任务怎么做、哪里不能碰。
-> 架构细节以本手册 + `技术设计_tech-design.md` 为准；行为规格以 `docs/spec/product-spec.md` 为准。
+> 架构细节以本手册 + `docs/tech/tech-design.md` 为准；行为规格以 `docs/spec/product-spec.md` 为准。
 
 ## 1. 开工流程（每个新会话）
 
-1. 读 `AGENTS.md`（根目录，≤60 行）
-2. 读 `docs/current-state.md`（现状一页）
-3. 读 `docs/04-计划/plan.md` 的「进行中」区领任务；没有就取下一个未收口的里程碑，打开 `04-计划/里程碑/` 里对应文件读任务卡 → 做完更新 plan + 写 `05-进度/` + 同步 current-state
+1. 读 `AGENTS.md`（根目录，≤120 行）
+2. 读 `docs/INDEX.md`（总索引）→ `docs/current-state.md`（现状一页）
+3. 读 `plan/INDEX.md` 的「进行中与待过目」区领任务（不入库）→ 做完更新任务分册状态 + 同步 current-state（按日进度流水已取消）
 
-读取预算：三文件合计 < 200 行，不要全库通读。任务卡只读当前里程碑那一份；界面任务收口按 `docs/design/ui-baseline.md` 逐行打勾，动效按 `docs/design/motion-spec.md` 的编号打勾。
+读取预算：docs/INDEX.md + current-state.md 合计 ≤200 行，不要全库通读。任务卡只读命中的那份分册；界面任务收口按 `docs/design/ui-baseline.md` 逐行打勾，动效按 `docs/design/motion-spec.md` 的编号打勾。
 
 ## 2. 架构一页
 
@@ -43,7 +43,7 @@ karzsland.exe（单进程，三态，决策 #21/#28）
 | 优先级 | 方式 | 说明 |
 |---|---|---|
 | 首选 | **进程内库调用** | 写测试 / 小工具直接 `use kz_core::…`——领域层是纯函数，不需要起任何服务 |
-| 次选 | `karzsland serve` 显式无头模式 | 需要跨进程（脚本/外部工具）时才起 HTTP；端口 `KARZS_PORT`；契约见 `接口契约_api-contract.md` |
+| 次选 | `karzsland serve` 显式无头模式 | 需要跨进程（脚本/外部工具）时才起 HTTP；端口 `KARZS_PORT`；契约见 `docs/tech/api-contract.md` |
 | 未来 | FFI（kz-ffi/uniffi） | 移动端壳用，v2 启用 |
 
 **8787 是旧库遗留**：新项目默认不监听任何端口；GUI 模式永远无网络。任何新代码不得引入「启动即监听」的行为。
@@ -52,7 +52,7 @@ karzsland.exe（单进程，三态，决策 #21/#28）
 
 | 任务 | 步骤 |
 |---|---|
-| 加一个 API 路由 | kz-api routes 加 handler（utoipa 宏注解）→ 更新 `接口契约_api-contract.md` → 加契约测试 → `cargo nextest run` |
+| 加一个 API 路由 | kz-api routes 加 handler（utoipa 宏注解）→ 更新 `docs/tech/api-contract.md` → 加契约测试 → `cargo nextest run` |
 | 加一个 UI 页面 | kz-app/pages 新页面 → 样式只进 `style.rs`（设计 tokens 唯一落点，动效时长也在这里）→ 动效只用 `widgets/anim.rs` 的公共件，别处不写动画 → 对照 `docs/design/ui-baseline.md` 逐行打勾、动效规范对应编号打勾 → 产品文档验收标准的对应条目点验 |
 | 加一个数据字段 | **只改 kz-core 的 Card serde 模型**（单点）→ 快照测试更新 → data/INDEX 记字段来源 → 不许在 API/UI 层各自造字段名 |
 | 改卡组规则 | kz-core rules → golden 测试同步 → **decisions/ 目录记一条**（带放弃方案）→ 产品文档验收对应条目改 |
@@ -60,11 +60,11 @@ karzsland.exe（单进程，三态，决策 #21/#28）
 
 ## 5. 硬性禁区
 
-- `data/` 官方数据**只读**（改数据走旧库流水线 + 拷贝，见 data/INDEX）；`data/卡牌图片_images/` 文件名 = 卡牌 ID，**永不改名**
+- `data/` 官方数据**只读**（改数据走旧库流水线 + 拷贝，见 data/INDEX）；卡图容器 `data/cards.zip` 条目文件名 = 卡牌 ID，**永不改名**
 - `data/` 整个目录**只读无例外**（纯官方数据，决策 #29）；程序唯一可写区是平级 `用户数据_user/`（user.db/备份/缓存/日志）——user.db 结构变更必须走 store 迁移机制，测试用临时目录，不许碰真实库
 - 旧库（根见本机路径表 `paths.legacy_db_dir`）是只读参照，不许改动
 - 两个外部资源目录也是只读参照，不拷贝、不改动：公式原件（根见本机路径表 `paths.formulas_dir`）、diykard 原件（根见本机路径表 `paths.kards_diy_dir`）
-- `AGENTS.md` 保持 ≤60 行（知识进 docs/，不往里堆）
+- `AGENTS.md` 保持 ≤120 行（知识进 docs/，不往里堆）
 - crate 依赖方向见 §2，禁止反向依赖与 crate 间横向依赖（core/store/media 互不依赖）
 
 ## 6. 常用命令
@@ -83,7 +83,7 @@ karzsland.exe（单进程，三态，决策 #21/#28）
 
 ## 7. 文档维护责任
 
-- 每轮收尾：plan.md 状态 + `05-进度/YYYY-MM-DD.md` + `current-state.md` 三处同步
+- 每轮收尾：任务分册状态 + `current-state.md` 同步（按日进度流水已取消），两道校验后按文件精确 add、commit、push（决策 #107）
 - 架构级决策（不可逆/影响多处）：追加 `docs/decisions/`（一条一个文件，见 INDEX），**必须带放弃的方案**
 - 碰到新坑：追加 `docs/gotchas.md`
-- API 字段变动：先改 `接口契约_api-contract.md` 再动代码
+- API 字段变动：先改 `docs/tech/api-contract.md` 再动代码

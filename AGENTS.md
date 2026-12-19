@@ -1,44 +1,63 @@
-# Karzsland 卡兹大陆（Rust 版）
+# AGENTS.md · 卡兹大陆（Karzsland）
 
-KARDS 卡牌的本地全中文工作台：Rust 全量复刻旧版 9 个页面（查卡、组卡、测评白板、数据分析、DIY 制卡、设置，决策 #35）；egui 桌面应用，运行时零外网。非官方粉丝项目。
+> 卡兹大陆 = KARDS 卡牌的本地全中文工作台：Rust 全量复刻旧版 9 个页面（决策 #35），egui 桌面应用，运行时零外网。非官方粉丝项目，与 1939 Games 无关。
+> 本文件结构：Commands（精确命令）/ Conventions（红线与约定）/ Gotchas（高频坑前 10 条）/ 文档路由表 / 多智能体分工。目录树见 `docs/INDEX.md`，架构见 `docs/tech/architecture.md`，本文不重复。
 
-## 技术栈
-- Rust 1.100（MSVC）；GUI = egui/eframe 0.38；HTTP 仅可选适配层（axum，默认关）
-- 存储：官方数据内存加载（`data/` 只读）+ 用户库 SQLite；版本基线见 decisions #20
+## Commands
 
-## 常用命令
 | 目的 | 命令 |
 |---|---|
 | 编译检查 | `cargo check` |
-| 测试 | `cargo nextest run` |
+| 测试 | `cargo nextest run`（快照一律走 nextest；`cargo test` 并行快照会 wgpu 崩，坑 #57） |
+| 快照重生成 | `UPDATE_SNAPSHOTS=1 cargo nextest run -p kz-app --test snapshots`（新黄金图入库前必须人眼看图，坑 #78） |
 | 跑界面 | `cargo run -p kz-app` |
-| 无头接口（可选） | `cargo run -p kz-app -- serve` |
+| 无头接口（可选） | `cargo run -p kz-app -- serve`（默认关，决策 #21） |
 | lint / 格式 | `cargo clippy --workspace` / `cargo fmt` |
-| 产物清理 | `cargo clean`（D 盘 <30G 必清） |
+| 提交前校验 ① | `python tools/check/check_repo.py`（预算 / 断链 / 锚点 / 占位符 / 命名 / 骨架；失败退出码 1。只看不拦用 `--report`） |
+| 提交前校验 ② | `powershell -NoProfile -ExecutionPolicy Bypass -File tools/check/check_sync.ps1`（隐私 / 体积 / 密钥 / 本机路径） |
+| 生成发行包 | 双击 `tools/release/build-release.cmd`（或 `pwsh -NoProfile -File tools/release/release.ps1 -NoOpen`） |
 
-## 目录地图
-- `crates/kz-core` 领域规则/编解码（纯函数零 IO）｜`kz-store` 打开数据源+user.db+迁移｜`kz-media` 缩略图纹理
-- `crates/kz-api` 可选 HTTP 适配器（默认不启动）｜`kz-app` egui GUI（bin: karzsland）｜`kz-ffi` 移动桥（占位）
-- `data/` 纯官方只读（运行必需：jsonl 五件套 + cards.zip 卡图容器）｜`docs/reference/` 非运行时资料（卡牌 md / AI 索引，决策 #100）｜`用户数据_user/` 程序唯一可写区｜`docs/` 文档体系｜`clients/` 移动壳｜`tools/` 工具脚本
+本机内存紧张时：设 `CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0`，同一时间只跑一个 cargo，输出重定向不接管道（坑 #133）；D 盘剩余 <30G 跑 `cargo clean`。
 
-## 硬性约定
-- `data/` 整目录只读无例外；可写区仅 `用户数据_user/`（决策 #29）；卡图文件名=卡 ID 禁改名；user.db 结构变更必须走迁移
-- 设计语言 = 旧库「方案 A」实物（黑白灰，唯一落点 kz-app/src/style.rs，决策 #34）；违规卡=置灰禁用（非弹窗）
-- 错误处理：库 thiserror / 应用 anyhow；生产路径禁 unwrap；crate 依赖方向见架构手册 §2
-- HTTP 不是骨架：默认不监听任何端口（决策 #21）；新增依赖先说明理由
-- 质量目标：体积小 / 运行快 / 方便改 / 易维护（决策 #25）；程序优化原则：磁盘占用小、内存占用小、响应快、极高帧率（决策 #67，60fps 硬目标）——新依赖、新资源、新目录与性能实现都要过这一关
+## Conventions
 
-## 上下文入口（新会话必读，按序）
-1. `docs/current-state.md`（现状一页）
-2. `docs/INDEX.md`（总索引 + 写入路由表）
-3. `plan/INDEX.md`「进行中」区（领任务；任务分册在 `plan/tasks/active/`，不入库）
+- 只读区与可写区：`data/` 整目录只读无例外（卡图文件名 = 卡 ID 禁改名）；程序唯一可写区 = `用户数据_user/`（决策 #29）；user.db 结构变更必须走迁移。
+- 设计语言 = 方案 A 实物（黑白灰），tokens 唯一落点 `crates/kz-app/src/style.rs`（决策 #34/#49）；违规卡 = 置灰禁用，非弹窗。
+- 错误处理：库 thiserror / 应用 anyhow；生产路径禁 unwrap；crate 依赖方向见 `docs/tech/architecture.md` §2，禁止反向依赖与横向依赖。
+- HTTP 默认关（决策 #21）：默认不监听任何端口；serve 只显式开启。
+- 新依赖先说明理由——质量目标（决策 #25）体积小 / 运行快 / 方便改 / 易维护 + 优化原则（决策 #67，60 fps 硬目标），新依赖、新资源、新目录、性能实现都要过这一关。
+- 提交与上传：agent 任务收尾自动 commit + `git push origin main`（决策 #107）；按文件精确 add（禁 `git add -A`），先过两道校验；不入库红线 = `用户数据_user/`、截图取证、本机 bat、`data/cards.zip`（决策 #51/#52/#29）。
+- 入库文档不出现本机绝对路径，需要时写「（路径见本机路径表 `paths.<键>`）」；引用不入库区（plan/、archive/、local/）只写纯文本路径，不做 Markdown 链接。
+- 架构级决策追加 `docs/decisions/`（一条一文件，必须带放弃方案）；新坑追加 `docs/gotchas.md` 对应主题节。
 
-## GitHub
-远端 = [科赫勒-埃法拉希乌斯/卡兹斯兰 --- Kochler-Efarahius/Karzsland](https://github.com/Kochler-Efarahius/Karzsland)（旧 Karzsland 仓不动）。**上传已放开（决策 #107）**：agent 任务收尾自行 commit + `git push origin main`，不再等手动存档；不入库红线不变（`用户数据_user/`、截图取证、本机 bat，#51/#52/#29）。需求方手动入口 = 桌面「卡兹大陆-上传」/ 根目录 `上传卡兹大陆.bat`（同 add + commit + push，本地文件不入库 #51）。
+## Gotchas（纠正过两次以上的事，前 10 条；全文按主题分节见 `docs/gotchas.md`）
 
-## 行为纪律
-- 一次只做一项；没实测通过不标完成；验证贴实际输出，不用「应该可以」；界面任务按 `docs/design/ui-baseline.md` 逐行打勾
-- 每轮收尾：更新 `plan/tasks/active/` 任务分册 + 同步 current-state（按日进度流水已取消，方案 v1），然后自动 commit + push 上传（决策 #107，不再等手动存档）
-- 产物落点一律查 `docs/INDEX.md`「写入路由表」；截图/取证材料只存本地不入库（决策 #51）
-- 架构级决策追加 `docs/decisions/`（一条决策一个文件，入口 INDEX.md；必须带放弃的方案）；新坑追加 known-pitfalls
-- 不顺手重构、不升级依赖；文档与代码不一致先报告；扩大范围先停下确认
+1. `cargo check` ≠ `cargo build`——实机验证先 build，杀掉全部旧实例再启动（坑 #20）。
+2. 快照测试一律 nextest；显示出来的时间戳注入固定值，防 UTC 跨午夜 diff（坑 #48/#74）。
+3. UI 新字符先核字体子集 cmap，落码后必跑 `tools/data/subset_fonts.py`（坑 #73/#103）；1px 线一律走 `pixel::` 入口（坑 #47）。
+4. `.bat` 纯 ASCII；入库 `.ps1` 含中文必须带 UTF-8 BOM；PS 脚本开头设 UTF8 输出编码（坑 #17/#125/#126）。
+5. 界面对照以样机交互源 `redesign/src` 实值为准，PNG 目测只作旁证（坑 #30）。
+6. 等纹理就绪用只读 `icon_loaded` / `icon_len`，`icon_keys_with_prefix` 含 pending 会假阳性（坑 #53/#72）。
+7. 注释 / 验收文档里写的行为不一定是实现——先报告再动，不顺手改（坑 #41）。
+8. `git add -A` 会卷入别的会话的在写文件——按文件精确 add，提交前 `git diff --cached --name-only` 过一遍（坑 #129）。
+9. 取证别信重定向日志的「最后一条」（块缓冲）；release 下取证钩子不自退（坑 #25/#32）。
+10. 不顺手重构、不升级依赖；文档与代码不一致先报告；扩大范围先停下确认（坑 #41）。
+
+## 文档路由表（详表在 `docs/INDEX.md`）
+
+| 任务 | 读 |
+|---|---|
+| 新会话开工 | docs/INDEX.md → docs/current-state.md → plan/INDEX.md「进行中与待过目」（不入库） |
+| 改界面 | docs/design/ui-baseline.md（逐行打勾）+ docs/design/motion-spec.md（按编号） |
+| 加 / 改规则或数据字段 | docs/spec/product-spec.md 对应节 + docs/gotchas.md「数据与存储」 |
+| 动用户库 / 改接口 | docs/tech/tech-design.md §9.2 / docs/tech/api-contract.md（先改契约） |
+| 发布打包 | tools/INDEX.md「release/」+ 决策 #119 |
+| 查决策 / 排错 | docs/decisions/INDEX.md 通览表 / docs/gotchas.md 主题节 |
+| 加文档、建文件 | docs/extending.md（落点 / 命名 / 预算 / 收尾清单） |
+
+## 多智能体分工
+
+- 主会话只做规划、汇总、文档同步与 git 操作；执行类工作派子智能体。
+- 派发任务书必须点名可读文件白名单；明令跳过 `archive/` 与 `local/`（只读归档与个人数据）。
+- 子智能体不直接向需求方请求或拍板——需要拍板的事项回主会话汇总。
+- 竞争构建与测试的任务串行（并行 cargo 争 target 锁与内存，坑 #116/#133）。

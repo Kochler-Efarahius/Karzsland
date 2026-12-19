@@ -1,5 +1,20 @@
 # data/ · 官方只读数据（运行必需收敛形态，决策 #100）
 
+> 一句话用途：程序运行必需的官方数据全在本目录——导出五件套 + 卡图容器 + 运行时 AI 索引两件；只读，更新走文末流程。
+
+## 结构图（本目录）
+
+```
+data/
+├── 官方导出_official/   cards.jsonl、cards.csv、relations.jsonl、kards.sqlite（存档备查）、metadata.json
+├── cards.zip            卡图容器：WebP q80 内容、条目 = imageRel（仅本地不入库 #52）
+├── AI索引_ai-index/     运行时两件：hqs.json（启动装配）+ counts.json（数据条版本号）
+├── diy-assets/          DIY 制卡素材（fonts-private/ 不入库，clone 后按其 README §3 本地补齐）
+└── INDEX.md             本文件
+```
+
+## 简要说明
+
 本目录只留**运行必需**：官方导出五件套（jsonl 是唯一事实源 #7）+ 卡图容器 `cards.zip`
 （WebP 内容、条目 = imageRel，仅本地不入库 #52）+ 本 README。**程序与人都不要修改这些文件**；
 卡牌 md 数据库与 AI 索引纯资料件已迁项目根 `docs/reference/`（决策 #100）；AI索引仅运行时两件留在本目录（`hqs.json` / `counts.json`——kz-app 启动装配与 serve 数据加载在读）。
