@@ -44,9 +44,9 @@ data/
 DIY 页专用素材子目录（程序消费路径保持英文，T75 渲染层消费），**例外于「双语命名」约定**——前端
 `diy.js` 以 `ASSET = "/diy-assets/CardMake/"` 硬编码引用，不得改名。来源 = 原版 diy-kard APK 解包
 （`Kards-DIY/_extract/`），CardMake 图片 165 张 + OFL 字体 3（思源黑体 Bold/Normal、Roboto-Black）
-+ 占位图 placeholder.jpg，入库合计 169 文件 / 50,741,414 B。逐目录许可、未迁清单、哈希校验
++ 占位图 placeholder.jpg，入库合计 170 文件 / 50,741,414 B。逐目录许可、未迁清单、哈希校验
 （179/179 一致）与字体回退链详见 **`diy-assets/README.md`**。注意：
-`diy-assets/fonts-private/`（商业字体 11 件）**不入库**（决策 #46：公开仓用 OFL 替代），
+`diy-assets/fonts-private/`（商业字体 16 件）**不入库**（决策 #46：公开仓用 OFL 替代），
 已由根 `.gitignore` 排除，clone 后需按其 README §3 本地补齐。
 
 ## 更新流程（官方出新卡时）
