@@ -1627,10 +1627,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kz-ffi"
-version = "1.0.0"
-
-[[package]]
 name = "kz-media"
 version = "1.0.0"
 dependencies = [
