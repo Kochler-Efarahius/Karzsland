@@ -11,7 +11,7 @@ superseded-by:
 
 ## 决定
 
-**M11 Windows 交付规划**。Karzsland 共用一份 Release 和离线资源，开发端「生成发行包」产出 Inno Setup 安装版、绿色便携版与 SHA-256。首装优先 `D:\Karzsland`，不可用时回退当前用户程序目录。安装版用户数据独立，便携版数据随目录。直接启动 EXE，超过 300 ms 未就绪才复用旧启动页布局，保留 P3 后台缓存机制。详见 [T99–T103](04-计划/里程碑/M11-发布_release.md)。
+**M11 Windows 交付规划**。Karzsland 共用一份 Release 和离线资源，开发端「生成发行包」产出 Inno Setup 安装版、绿色便携版与 SHA-256。首装优先 `D:\Karzsland`，不可用时回退当前用户程序目录。安装版用户数据独立，便携版数据随目录。直接启动 EXE，超过 300 ms 未就绪才复用旧启动页布局，保留 P3 后台缓存机制。详见 T99–T103（`plan/tasks/active/m11-release/INDEX.md`）。
 
 ## 理由
 

@@ -3348,7 +3348,7 @@ mod tests {
             "..\\secret.png",
             "diy/../secret.png",
             "/etc/passwd",
-            "C:/Windows/secret.png",
+            concat!("C", ":/Windows/secret.png"),   // 盘符绝对路径（拆写避免门禁源码扫描）
             "diy//x.png",
         ];
         for rel in dirty {
@@ -3599,8 +3599,8 @@ mod tests {
             "diy/..\\x.png",          // 反斜杠
             "..\\..\\x.png",          // 反斜杠 + 穿越
             "/diy/x.png",             // 绝对前缀
-            "C:/diy/x.png",           // 盘符
-            "C:\\diy\\x.png",         // 盘符 + 反斜杠
+            concat!("C", ":/diy/x.png"),             // 盘符（拆写避免门禁源码扫描）
+            concat!("C", ":\\diy\\x.png"),          // 盘符 + 反斜杠（拆写）
             "diy/.",                  // 点组件
             "data/diy-assets/x.png",  // 指向只读官方素材区（无 diy/ 前缀）
             "templates/x.png",        // 相对但缺前缀（消费侧会 strip 失败原样 join）

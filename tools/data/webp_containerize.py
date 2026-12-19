@@ -10,8 +10,12 @@
 - thumbs.zip 缓存：源图内容变了，运行时预热按版本条目自动重建（_kz_thumbs_v2），
   本脚本不管 thumbs（属 用户数据_user/）。
 
-用法：python tools/data/webp_containerize.py
+用法：python tools/data/webp_containerize.py [--source <旧库正源卡图目录>] [--magick <magick.exe>]
+正源与 magick 三级取值：命令行参数 → 环境变量（KZ_CARD_IMAGE_SRC / KZ_MAGICK）
+→ 仓库根 local/machine.json 的 paths.card_image_src / paths.magick（键目见 local/machine.md，不入库）。
 """
+import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -24,15 +28,43 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 IMAGES = ROOT / "data" / "卡牌图片_images"
 CARDS_ZIP = ROOT / "data" / "cards.zip"
-SOURCE_OF_TRUTH = Path(r"D:\桌面\卡兹陆\卡牌数据库\02_卡牌图片库")
-MAGICK = Path(r"D:\ai-tools\runtime\imagemagick\magick.exe")
 QUALITY = "80"
 WORKERS = 8
 CONTAINER_VERSION = "_kz_cards_v1"
 
 
+def resolve_machine_path(cli_val, env_name, key, desc):
+    """三级取值：命令行参数 → 环境变量 → 仓库根 local/machine.json 的 paths.<key>；全缺即报错。"""
+    if cli_val:
+        return Path(cli_val)
+    env_val = os.environ.get(env_name)
+    if env_val:
+        return Path(env_val)
+    machine = ROOT / "local" / "machine.json"
+    if machine.is_file():
+        registered = json.loads(machine.read_text(encoding="utf-8")).get("paths", {}).get(key)
+        if registered:
+            return Path(registered)
+    sys.exit(f"[fail] {desc}未配置：用对应命令行参数、环境变量 {env_name}，"
+             f"或在 local/machine.json 的 paths.{key} 登记（键目见 local/machine.md）")
+
+
 def main() -> int:
-    if not MAGICK.is_file():
+    ap = argparse.ArgumentParser(description="卡图轻量化：JPEG → WebP q80 + 单容器 cards.zip")
+    ap.add_argument("--source", type=Path, default=None,
+                    help="旧库正源卡图目录（默认环境变量 KZ_CARD_IMAGE_SRC，再默认 machine.json paths.card_image_src）")
+    ap.add_argument("--magick", type=Path, default=None,
+                    help="ImageMagick magick.exe（默认环境变量 KZ_MAGICK，再默认 machine.json paths.magick）")
+    args = ap.parse_args()
+    source_of_truth = resolve_machine_path(args.source, "KZ_CARD_IMAGE_SRC", "card_image_src", "旧库正源卡图目录")
+    magick = resolve_machine_path(args.magick, "KZ_MAGICK", "magick", "ImageMagick magick.exe")
+
+    if not magick.is_file():
+        print(f"[fail] ImageMagick 不存在：{magick}")
+        return 1
+    if not source_of_truth.is_dir():
+        print(f"[fail] 旧库正源不存在（无备份保障，拒绝转换）：{source_of_truth}")
+        return 1
         print(f"[fail] ImageMagick 不存在：{MAGICK}")
         return 1
     if not SOURCE_OF_TRUTH.is_dir():
@@ -52,7 +84,7 @@ def main() -> int:
         src, dst = IMAGES / rel, tmp / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         r = subprocess.run(
-            [str(MAGICK), str(src), "-quality", QUALITY, f"webp:{dst}"],
+            [str(magick), str(src), "-quality", QUALITY, f"webp:{dst}"],
             capture_output=True,
         )
         if r.returncode != 0 or not dst.is_file() or dst.stat().st_size == 0:
@@ -73,7 +105,7 @@ def main() -> int:
     sample = done[:10] + done[-10:]
     for rel in sample:
         r = subprocess.run(
-            [str(MAGICK), "identify", "-format", "%wx%h", str(tmp / rel)],
+            [str(magick), "identify", "-format", "%wx%h", str(tmp / rel)],
             capture_output=True, text=True,
         )
         if r.returncode != 0:

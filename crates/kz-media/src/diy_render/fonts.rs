@@ -311,7 +311,7 @@ mod tests {
 
     #[test]
     fn missing_root_means_no_fonts() {
-        let f = DiyFonts::load(&[Path::new("Z:/不存在的目录")]);
+        let f = DiyFonts::load(&[Path::new("不存在的字体目录占位")]);
         assert!(f.cjk_bold.is_none());
         assert!(f.fallback.is_none());
         assert!(f.digits().is_none(), "一份字体都没有 → None（文字层跳过）");

@@ -183,7 +183,7 @@ $ curl -s :8799/swagger-ui/                        → 200（HTML）；/api/v1/o
 
 ```
 [serve] 数据就绪：1745 卡 / 403 关系（官方库版本 2026-12）
-[serve] 用户库 = C:\Users\Ktu67\AppData\Local\Temp\kz-t32-serve\user.db（KARZS_USER_DIR 可改根）
+[serve] 用户库 = %TEMP%\kz-t32-serve\user.db（KARZS_USER_DIR 可改根）
 [serve] 监听 http://127.0.0.1:8799/（接口 = /api/v1/*，文档 = /swagger-ui）
 
 $ GET  /api/v1/decks                                   → 200 {"total":0,"items":[]}
@@ -402,7 +402,7 @@ official——#91 分类是视图层概念）；`by_main_nation` = 主国中文�
 ```json
 {"imported":2,"decks":[{"id","name","card_count"}…],
  "skipped":[{"name","reason"}…],"errors":[{"name","reason"}…],
- "backup":"C:\\…\\before-pack-….db"}
+ "backup":"%LOCALAPPDATA%\\…\\before-pack-….db"}
 ```
 
 规则：逐条分流（单条失败不中断）——缺码/非对象/`|DIY|` 段/非官方 mode → `skipped`；
@@ -639,7 +639,7 @@ zip 导出→导入还原 = 同一测试内闭环断言）。`karzsland serve` �
 
 ## curl 实证(2026-12-17,临时 KARZS_USER_DIR + 8791 端口)
 
-16 步全过:发号→建卡→列表/详情→PUT→版本→回滚→404→模板→zip 导出→base64 导入(占用改号七字段)→软删→回收站恢复→purge 清文件→模板删;结束杀进程 + 临时根整删,真档 `用户数据_user/` 零触碰(取证 16 步记录在 [T81 验收](../07-验收/M9-DIY编辑器_diy/T81-接口与首页.md))。
+16 步全过:发号→建卡→列表/详情→PUT→版本→回滚→404→模板→zip 导出→base64 导入(占用改号七字段)→软删→回收站恢复→purge 清文件→模板删;结束杀进程 + 临时根整删,真档 `用户数据_user/` 零触碰(取证 16 步记录在 T81 验收（`plan/tasks/active/m09-diy-editor/t81-api-and-home.md`）)。
 
 ---
 

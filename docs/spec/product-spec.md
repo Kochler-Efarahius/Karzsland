@@ -37,7 +37,7 @@
 
 - **界面与布局**：方案 A 样机截图（旧库 `05_KARDS 工作台/design/app-shots/redesign/shots/A/`，01-home 到 14-decks-filter）。逐项清单见 `docs/design/ui-baseline.md`。
 - **功能与交互**：旧版实际行为——`07_开发/docs/01_需求/卡兹大陆_程序方案.md` §6、`05_KARDS 工作台/README.md`、`frontend/common/live.js`。
-- **公式与 DIY 原件**（需求方指定的两个外部资源，只读参照）：卡组数据分析 = `D:\桌面\卡兹陆\卡牌的概率与期望`（`计算公式\` 里 4 份 docx + `变量说明.md`）；DIY = `D:\桌面\破解实验室\Kards-DIY`（diykard 的事实档案、逆向分析、施工说明书、原版导出样张）。
+- **公式与 DIY 原件**（需求方指定的两个外部资源，只读参照）：卡组数据分析 = 公式原件（根见本机路径表 `paths.formulas_dir`；`计算公式\` 里 4 份 docx + `变量说明.md`）；DIY = Kards-DIY 原件（根见本机路径表 `paths.kards_diy_dir`；diykard 的事实档案、逆向分析、施工说明书、原版导出样张）。
 - **动效**：`docs/design/motion-spec.md`。
 - **两边冲突时**：先改本文档，再改实现。
 - **样机没画到的状态**（弹窗、展开态、空态、错误态）：按方案 A 的浮层样式补设计，开工前先出图给需求方确认，不边做边定。

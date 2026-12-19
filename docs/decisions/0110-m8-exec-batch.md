@@ -25,4 +25,4 @@ superseded-by:
 
 原表该行另有第 6 列附注，原样保留：
 
-落码 = [M8-收口验收.md](07-验收/M8-数据分析_analysis/M8-收口验收.md)（T63–T71 八张验收文档同目录）；金样 17/17（4018 断言）；workspace **431/431** + clippy 0（--all-targets）+ fmt 0；契约第 6 册 kz-api **49/49** + serve curl 四路由取证；快照分析页 9 张 + decks 2 张重建走 #105④
+落码 = M8-收口验收.md（`plan/tasks/active/m08-analysis/m08-closeout.md`）（T63–T71 八张验收文档同目录）；金样 17/17（4018 断言）；workspace **431/431** + clippy 0（--all-targets）+ fmt 0；契约第 6 册 kz-api **49/49** + serve curl 四路由取证；快照分析页 9 张 + decks 2 张重建走 #105④

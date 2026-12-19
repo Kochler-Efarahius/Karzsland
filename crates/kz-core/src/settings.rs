@@ -446,7 +446,7 @@ mod tests {
         assert!(validate_value(keys::DIY_CAP, "3").is_ok());
         assert!(validate_value(keys::DIY_CAP, "99999").is_err());
         assert!(validate_value(keys::FONT_PATH, "null").is_ok());
-        assert!(validate_value(keys::FONT_PATH, "C:/字体.ttf").is_err()); // 裸串非法
+        assert!(validate_value(keys::FONT_PATH, "/字体.ttf").is_err()); // 裸串非法
         assert!(validate_value(keys::WINDOW_SIZE, "[1280,824]").is_ok());
         assert!(validate_value(keys::WINDOW_SIZE, "[1280]").is_err());
         assert!(validate_value(keys::SHORTCUTS, "{}").is_ok()); // 空表=合法形状（动作为空由 UI 把关）

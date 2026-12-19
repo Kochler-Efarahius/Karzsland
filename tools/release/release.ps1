@@ -61,7 +61,7 @@ try {
     $id = "v$version-$(Get-Date -Format yyyyMMdd-HHmmss)-$([guid]::NewGuid().ToString('N').Substring(0,6))"
     $stage = Join-Path $root "target/$id/stage"
     $out = Join-Path $root "target/$id/output"
-    $final = Join-Path $root "发行产物/$id"
+    $final = Join-Path $root "local/dist/$id"
     $null = New-Item -ItemType Directory -Path $out
     foreach ($item in $files.GetEnumerator()) {
         $dest = Join-Path $stage $item.Key

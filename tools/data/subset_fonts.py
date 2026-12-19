@@ -6,20 +6,39 @@
 附 OFL 许可;并断言「输入字符 100% 被子集 cmap 覆盖」(无豆腐的机械化验收)。
 
 用法(仓库根):
-    python tools/data/subset_fonts.py
+    python tools/data/subset_fonts.py [--font-dir <思源黑体TTF源目录>]
+字体源目录三级取值：--font-dir → 环境变量 KZ_SOURCE_HAN_DIR → 仓库根
+local/machine.json 的 paths.source_han_dir（键目见 local/machine.md，不入库）。
 依赖:fonttools(pip install fonttools)
 """
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 DATA_DIR = REPO / "data"
 SRC_DIR = REPO / "crates" / "kz-app" / "src"
-FONT_DIR = Path("D:/ai-tools/runtime/fonts/source-han-sans-ttf")
 OUT_DIR = REPO / "crates" / "kz-app" / "assets" / "fonts"
+
+
+def resolve_machine_path(cli_val, env_name, key):
+    """三级取值：命令行参数 → 环境变量 → 仓库根 local/machine.json 的 paths.<key>；全缺即报错。"""
+    if cli_val:
+        return Path(cli_val)
+    env_val = os.environ.get(env_name)
+    if env_val:
+        return Path(env_val)
+    machine = Path(__file__).resolve().parents[2] / "local" / "machine.json"
+    if machine.is_file():
+        registered = json.loads(machine.read_text(encoding="utf-8")).get("paths", {}).get(key)
+        if registered:
+            return Path(registered)
+    sys.exit(f"[fail] 思源黑体源目录未配置：用 --font-dir、环境变量 {env_name}，"
+             f"或在 local/machine.json 的 paths.{key} 登记（键目见 local/machine.md）")
 
 WEIGHTS = {
     "Regular": "SourceHanSansSC-Regular.ttf",
@@ -49,9 +68,11 @@ def collect_chars() -> set[str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--font-dir", type=Path, default=FONT_DIR)
+    ap.add_argument("--font-dir", type=Path, default=None,
+                    help="思源黑体 TTF 源目录（默认环境变量 KZ_SOURCE_HAN_DIR，再默认 machine.json paths.source_han_dir）")
     ap.add_argument("--out-dir", type=Path, default=OUT_DIR)
     args = ap.parse_args()
+    font_dir = resolve_machine_path(args.font_dir, "KZ_SOURCE_HAN_DIR", "source_han_dir")
 
     from fontTools.subset import Subsetter, Options
     from fontTools.ttLib import TTFont
@@ -64,7 +85,7 @@ def main() -> int:
 
     ok = True
     for weight, src_name in WEIGHTS.items():
-        src = args.font_dir / src_name
+        src = font_dir / src_name
         out = args.out_dir / f"SourceHanSansSC-{weight}.subset.ttf"
         font = TTFont(str(src))
         src_cmap = font.getBestCmap()
@@ -97,9 +118,9 @@ def main() -> int:
 
     # OFL 许可随库提交(查找顺序:字体目录 → 思源 OTF 版兄弟目录)
     lic_candidates = [
-        args.font_dir / "LICENSE-OFL.txt",
-        args.font_dir / "LICENSE.txt",
-        args.font_dir.parent / "source-han-sans-sc" / "LICENSE.txt",
+        font_dir / "LICENSE-OFL.txt",
+        font_dir / "LICENSE.txt",
+        font_dir.parent / "source-han-sans-sc" / "LICENSE.txt",
     ]
     lic_src = next((p for p in lic_candidates if p.exists()), None)
     if lic_src:

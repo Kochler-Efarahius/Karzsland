@@ -16,8 +16,8 @@ use std::path::{Path, PathBuf};
 use image::{Rgba, RgbaImage};
 use kz_media::diy_render;
 
-/// 官方导出样张（需求方指定基准；SHA-256 fa302634…3812）。可用 env `KARZS_DIY_REF` 覆盖。
-const REF_DEFAULT: &str = "D:\\桌面\\破解实验室\\Kards-DIY\\_shots\\exported_card.png";
+/// 官方导出样张（需求方指定基准；SHA-256 fa302634…3812）。绝对路径经 env `KARZS_DIY_REF`
+/// 传入；本机登记见 local/machine.md 的 paths.diy_ref_card（不入库），不再写死在本仓源码。
 
 /// 素材目录（仓库内：`data/diy-assets/CardMake/`，相对本 crate 两级向上）。
 fn card_make_dir() -> PathBuf {
@@ -912,8 +912,11 @@ fn probe_default_unit_matches_reference() {
     rendered.save(&out_png).expect("写渲染 PNG 失败");
     println!("渲染图 → {}", out_png.display());
 
-    // 样张：env KARZS_DIY_REF 参数化，缺省指参照库绝对路径
-    let ref_path = std::env::var("KARZS_DIY_REF").unwrap_or_else(|_| REF_DEFAULT.to_string());
+    // 样张：env KARZS_DIY_REF 指定（本机登记见 local/machine.md 的 paths.diy_ref_card）
+    let Ok(ref_path) = std::env::var("KARZS_DIY_REF") else {
+        eprintln!("跳过：未设 KARZS_DIY_REF（原版导出样张绝对路径，登记见 local/machine.md paths.diy_ref_card）");
+        return;
+    };
     let reference = image::open(&ref_path)
         .unwrap_or_else(|e| panic!("读样张 {} 失败: {e}", ref_path))
         .to_rgba8();

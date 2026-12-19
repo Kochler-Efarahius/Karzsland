@@ -15,7 +15,7 @@ superseded-by:
 
 ## 理由
 
-T24 任务卡验收条款即要求安卓 check 通过（规划 #45 复审通过）；本机无 NDK 实测（[T24 验收](07-验收/M3-卡组基础_decks/T24-用户库骨架.md)）
+T24 任务卡验收条款即要求安卓 check 通过（规划 #45 复审通过）；本机无 NDK 实测（T24 验收（`archive/2026-12-19-restructure/acceptance/m03-deck-basics/T24-用户库骨架.md`））
 
 ## 放弃的方案
 

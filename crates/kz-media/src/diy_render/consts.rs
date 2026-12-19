@@ -1,8 +1,8 @@
 //! DIY 卡面坐标常量（T74 样张实测版，T75 渲染器直接复用）。
 //!
-//! 出处：§6.1 = `D:\桌面\破解实验室\Kards-DIY\docs\diykard-apk-analysis.md`
+//! 出处：§6.1 = Kards-DIY 原件下 `docs\diykard-apk-analysis.md`（根见本机路径表 `paths.kards_diy_dir`）
 //! §6.1「图层顺序（单位 / 指令卡）」12 层表；「样张实测」=
-//! 官方导出样张 `D:\桌面\破解实验室\Kards-DIY\_shots\exported_card.png`
+//! 官方导出样张 = Kards-DIY 原件下 `_shots\exported_card.png`（根见本机路径表 `paths.kards_diy_dir`）
 //! （SHA-256 fa302634…3812）逐像素反推。
 //! **改任何一项都必须先对样张实测，并把修正写进
 //! `plan/tasks/active/m09-diy-editor/t74-feasibility.md` ③的修正表。**

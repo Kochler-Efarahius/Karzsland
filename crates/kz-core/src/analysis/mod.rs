@@ -8,11 +8,11 @@
 //!
 //! # 公式事实源（仓库外只读资料，不入库）
 //!
-//! - `D:\桌面\卡兹陆\卡牌的概率与期望\计算公式\计算公式_ai使用版.docx`
+//! - 公式原件（根见本机路径表 `paths.formulas_dir`）下 `计算公式\计算公式_ai使用版.docx`
 //!   （公式正文 + 定义域 + 口径说明，给 AI 读的版本）
 //! - 同目录 `计算公式_纯公式.docx`（F1–F36 纯公式清单）、`计算公式_详细说明版.docx`、
 //!   `计算公式.docx`；`变量说明.md`（记号与易混淆变量的权威）
-//! - 旧实现：`D:\桌面\卡兹陆\卡牌数据库\05_KARDS 工作台\backend\analysis.py`
+//! - 旧实现：旧库（根见本机路径表 `paths.legacy_db_dir`）下 `05_KARDS 工作台\backend\analysis.py`
 //! - 金样：同仓 `backend` 的 `tests/fixtures/analysis_golden.json`（17 例，已字节级
 //!   复制到 `crates/kz-core/tests/fixtures/`）；断言容差 1e-9 相对误差
 //!

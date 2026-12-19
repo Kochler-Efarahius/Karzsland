@@ -15,7 +15,7 @@
 | 4 | 卡图文件名即卡牌稳定 ID，**改名等于换卡**（旧库铁律） | 永不改 `data/卡牌图片_images/` 文件名；卡名修正走数据更新流程 |
 | 5 | `data/` 官方数据禁手改——改了下次迁移会被覆盖且无对账 | 官方数据变更只走旧库流水线 + 拷贝（data/INDEX 更新流程） |
 | 6 | 长脚本接 `\| head` 在 Windows 缓冲下可能 OSError EINVAL 崩掉后半段（旧库 T37 实际事故） | 长脚本不接管道 head；要抽查用输出重定向再单独读文件 |
-| 7 | 中文路径下个别工具（ImageMagick freetype）读不到文件 | IM 类工具走 `D:/ai-tools` ASCII 短链；cargo/rustc 实测无碍 |
+| 7 | 中文路径下个别工具（ImageMagick freetype）读不到文件 | IM 类工具走 ASCII 短链（见本机路径表 `paths.ai_tools_dir`）；cargo/rustc 实测无碍 |
 | 8 | CRLF/LF 混用会让 diff 噪声爆炸 | 仓库已设 `core.autocrlf=false`；新文件统一 LF |
 | 9 | 回收站落地之前（M6 的 T50），删除仍是**永久**的（回收站的软删语义见决策 #36） | 落地前所有删除路径必须二次确认；测试一律用临时数据 |
 | 10 | 旧库 SQLite 表名是 `card_relations` 不是 `relations` | 读旧库存档 `data/官方导出_official/kards.sqlite` 时注意（新程序不依赖它） |

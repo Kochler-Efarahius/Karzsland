@@ -11,7 +11,7 @@ superseded-by:
 
 ## 决定
 
-**T66 图表选型 = 自绘（egui painter 直画），egui_plot 否决**——M8 十二张分析图全部自绘，零新增依赖。探针双路实测（仓库外独立 crate，egui_kittest 无头渲染，几何/配色实值取交互源 `base.js` MZ.line/MZ.bars + `A.css`）：自绘侧折线图与柱状图与样机 10 并排逐项一致；逐项对比、三处实测坑与 T69 直接可用的实现要点见 [T66-图表可行性验证](07-验收/M8-数据分析_analysis/T66-图表可行性验证.md)。
+**T66 图表选型 = 自绘（egui painter 直画），egui_plot 否决**——M8 十二张分析图全部自绘，零新增依赖。探针双路实测（仓库外独立 crate，egui_kittest 无头渲染，几何/配色实值取交互源 `base.js` MZ.line/MZ.bars + `A.css`）：自绘侧折线图与柱状图与样机 10 并排逐项一致；逐项对比、三处实测坑与 T69 直接可用的实现要点见 T66-图表可行性验证（`plan/tasks/active/m08-analysis/t66-chart-feasibility.md`）。
 
 ## 理由
 

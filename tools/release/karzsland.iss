@@ -90,10 +90,22 @@ begin
 end;
 
 function DefaultPath(Param: String): String;
+var
+  C: Char; Root: String;
 begin
-  Result := 'D:\Karzsland';
-  if (GetDriveTypeW('D:\') <> 3) or not CanUse(Result) then
-    Result := ExpandConstant('{localappdata}\Programs\Karzsland');
+  { 默认目录不硬编码盘符：跳过系统盘，取第一个「固定磁盘且目标目录可用」的盘根 }
+  Result := ExpandConstant('{localappdata}\Programs\Karzsland');
+  for C := 'C' to 'Z' do
+  begin
+    Root := Format('%s', [C]) + ':\';
+    { {sd} 展开后是不带反斜杠的盘符（如 C:），所以比较时不给本侧补反斜杠，否则系统盘永远比不相等、不会被跳过 }
+    if (CompareText(Format('%s', [C]) + ':', ExpandConstant('{sd}')) <> 0) and (GetDriveTypeW(Root) = 3)
+       and CanUse(Format('%s', [C]) + ':\Karzsland') then
+    begin
+      Result := Format('%s', [C]) + ':\Karzsland';
+      Break;
+    end;
+  end;
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;

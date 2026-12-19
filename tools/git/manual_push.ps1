@@ -5,11 +5,17 @@ param([string]$Message = '')
 
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }   # 输出统一 UTF-8（bat 已 chcp 65001）
 
-# git 解析：先 PATH，再工具库固定位置（D:\AI\git junction）
+# git 解析：先 PATH；没有则读本机路径表 local/machine.json 的 paths.git（键目见 local/machine.md，不入库）
 $git = (Get-Command git -ErrorAction SilentlyContinue).Source
-if (-not $git -and (Test-Path 'D:\AI\git\cmd\git.exe')) { $git = 'D:\AI\git\cmd\git.exe' }
 if (-not $git) {
-    Write-Output '[错误] git 不在 PATH，也没有 D:\AI\git\cmd\git.exe；请安装 Git 或修复 PATH。'
+    $machineJson = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'local/machine.json'
+    if (Test-Path $machineJson) {
+        try { $registered = (Get-Content -LiteralPath $machineJson -Raw -Encoding UTF8 | ConvertFrom-Json).paths.git } catch { }
+        if ($registered -and (Test-Path -LiteralPath $registered -PathType Leaf)) { $git = $registered }
+    }
+}
+if (-not $git) {
+    Write-Output '[错误] git 不在 PATH，且 local/machine.json 没有可用的 paths.git；把 git 加入 PATH，或在 local/machine.json 的 paths.git 登记。'
     exit 1
 }
 

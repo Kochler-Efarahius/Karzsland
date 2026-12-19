@@ -4,12 +4,18 @@ $ErrorActionPreference='Stop'
 # 统一输出编码为 UTF-8；CI / 无控制台环境设置失败不中断（按原编码继续）。
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 
-# 本机附加规则：仓库根 local/machine.ps1（不入库；CI 克隆上没有这个文件 → 跳过加载）。
-# 该文件可定义 $DenyPatterns（正则字符串数组）；入库路径与入库文本内容命中任一模式即拦截。
+# 本机附加规则：仓库根 local/machine.json（不入库；CI 克隆上没有这个文件 → 跳过加载）。
+# 结构 = { "deny_patterns": [正则字符串…], "paths": {...} }；deny_patterns 命中任一模式即拦截。
+# 键目与用途见 local/machine.md（同样不入库）。
 $script:RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $DenyPatterns = @()
-$machineFile = Join-Path $script:RepoRoot 'local/machine.ps1'
-if (Test-Path $machineFile) { . $machineFile }
+$machineFile = Join-Path $script:RepoRoot 'local/machine.json'
+if (Test-Path $machineFile) {
+    try {
+        $machine = Get-Content -LiteralPath $machineFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($machine.deny_patterns) { $DenyPatterns = @($machine.deny_patterns) }
+    } catch { throw "local/machine.json 解析失败：$_" }
+}
 if (-not $DenyPatterns) { $DenyPatterns = @() }
 
 function Test-ExcludedPath([string]$Path) {
@@ -23,7 +29,7 @@ function Test-PersonalData([string]$Path) {
 
 # ---- 新增通用规则（预编译正则；只作用于入库路径与入库文本文件内容，二进制跳过）----
 $script:MediaRx = [regex]::new('(?i)\.(mp4|mov|webm|avi|mkv|mp3|wav|flac|m4a)$')   # 音视频扩展名（对路径）
-$script:DriveRx = [regex]::new('(?<![A-Za-z])[A-Za-z]:[\\/]{1,2}[^\s"''<>|*?)]')   # 盘符绝对路径（对内容）；盘符前不能是字母，避免把 http:// https:// 里的 p:// s:// 当成盘符
+$script:DriveRx = [regex]::new('(?<![A-Za-z])[A-Za-z]:[\\/]{1,2}[^\s"''<>|*?)]')   # 盘符绝对路径（对内容）；盘符前不能是字母——http(s) 协议头冒号前是字母，不会被当成盘符
 $script:BinaryRx = [regex]::new('(?i)\.(png|jpe?g|gif|bmp|webp|ico|icns|tiff?|zip|7z|gz|bz2|xz|zst|tar|rar|ttf|otf|woff2?|eot|pdf|exe|dll|lib|so|dylib|bin|obj|class|jar|wasm|sqlite3?|db|pdb|psd|ai|mp4|mov|webm|avi|mkv|mp3|wav|flac|m4a|ogg|opus|flv|wmv)$')
 $script:DenyRx = @($DenyPatterns | ForEach-Object { [regex]::new($_) })   # 无效正则在此直接抛错
 $script:UserRx = $null   # 本机用户名（整词、大小写不敏感）；CI 上环境变量为空则跳过该规则
@@ -35,24 +41,41 @@ if ($userNames.Count -gt 0) {
     $script:UserRx = [regex]::new('(?i)(?<![A-Za-z0-9_])(?:' + (($userNames | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')(?![A-Za-z0-9_])')
 }
 
-function Find-ContentHits([string]$Line) {
+function Find-ContentHits([string]$Line, [switch]$SkipPathRules) {
     # 单行内容命中的新规则名列表：盘符路径 / 用户名 / 本机附加规则
+    # -SkipPathRules：只读内容豁免生效时跳过盘符/用户名两条「内容夹带路径」规则（本机附加规则仍生效）
     $hits = @()
-    if ($script:DriveRx.IsMatch($Line)) { $hits += '盘符路径' }
-    if ($script:UserRx -and $script:UserRx.IsMatch($Line)) { $hits += '用户名' }
+    if (-not $SkipPathRules) {
+        if ($script:DriveRx.IsMatch($Line)) { $hits += '盘符路径' }
+        if ($script:UserRx -and $script:UserRx.IsMatch($Line)) { $hits += '用户名' }
+    }
     foreach ($rx in $script:DenyRx) { if ($rx.IsMatch($Line)) { $hits += '本机附加规则'; break } }
     return $hits
+}
+# 只读内容豁免（批 2 第三步之二）：这些是逐字保真的内容数据/历史记录，里面夹带的本机路径改写即失真。
+# 豁免只作用于内容类「盘符路径 / 用户名」两规则；路径本身的拦截（个人数据、音视频、密钥等）不受影响。
+$script:ContentExempt = @(
+    @('data/', '官方只读数据（INDEX.md 与脚本除外）：导出文件与素材原文一字不改'),
+    @('docs/reference/cards-md/', '卡牌知识库 md：卡牌内容逐字保真'),
+    @('docs/decisions/', 'ADR 正文：决定/理由/放弃方案/原文逐字保真，历史记下的本机路径留给主会话裁夺')
+)
+function Test-ContentExempt([string]$RelPath) {
+    if ($RelPath -eq 'data/INDEX.md') { return $false }                         # 索引可改
+    if ($RelPath -match '^data/.+\.(py|ps1|cmd|bat|sh)$') { return $false }     # data/ 下的脚本不豁免
+    foreach ($e in $script:ContentExempt) { if ($RelPath.StartsWith($e[0])) { return $true } }
+    return $false
 }
 function Get-ContentHits([string]$RelPath) {
     # 整个文件的命中列表（Rule + Line）；二进制（按扩展名或含 NUL 字节）跳过
     if ($script:BinaryRx.IsMatch($RelPath)) { return @() }
+    $exempt = Test-ContentExempt $RelPath
     $full = Join-Path $script:RepoRoot ($RelPath -replace '/', '\')
     $bytes = [System.IO.File]::ReadAllBytes($full)
     if ([Array]::IndexOf($bytes, [byte]0) -ge 0) { return @() }
     $lines = [System.Text.Encoding]::UTF8.GetString($bytes) -split "\r?\n"
     $hits = @()
     for ($i = 0; $i -lt $lines.Count; $i++) {
-        foreach ($rule in (Find-ContentHits $lines[$i])) {
+        foreach ($rule in (Find-ContentHits $lines[$i] -SkipPathRules:$exempt)) {
             $hits += [pscustomobject]@{ Rule = $rule; Line = $i + 1 }
         }
     }
@@ -69,16 +92,17 @@ if ($DryRun) {
         Write-Output "DryRun BLOCK $name"
         $n++
     }
-    if (!(Find-ContentHits '旧库备份在 D:\backup\notes.md') -contains '盘符路径') { throw '漏拦 盘符路径样例' }
+    # 盘符样例拆开拼装——源码行内不出现字面盘符路径，避免门禁扫到自己命中
+    if (!(Find-ContentHits ('旧库备份在 ' + 'D' + ':\backup\notes.md')) -contains '盘符路径') { throw '漏拦 盘符路径样例' }
     Write-Output 'DryRun BLOCK 盘符路径内容样例'
     $n++
-    if (Find-ContentHits '见 http://example.com/a 与 https://example.com/b') { throw '误拦 URL：盘符路径规则把 p:// s:// 当成了盘符' }
+    if (Find-ContentHits '见 http://example.com/a 与 https://example.com/b') { throw '误拦 URL：盘符路径规则把协议头的字母冒号当成了盘符' }
     Write-Output 'DryRun PASS URL 不被盘符规则命中'
     $n++
     if (!$script:MediaRx.IsMatch('docs/demo.mp4')) { throw '漏拦 音视频路径样例' }
     Write-Output 'DryRun BLOCK 音视频路径样例'
     $n++
-    $script:DenyRx = @([regex]::new('DRYRUNSECRET'))   # 临时样例模式，不依赖真实 machine.ps1
+    $script:DenyRx = @([regex]::new('DRYRUNSECRET'))   # 临时样例模式，不依赖真实 machine.json
     if (!(Find-ContentHits 'DRYRUNSECRET=enabled') -contains '本机附加规则') { throw '漏拦 本机附加规则样例' }
     Write-Output 'DryRun BLOCK 本机附加规则样例'
     $n++

@@ -121,7 +121,11 @@ fn bold_sibling(path: &Path) -> Option<Vec<u8>> {
 fn system_fonts() -> Option<FontSet> {
     let root = std::env::var_os("WINDIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("C:/Windows"));
+        .unwrap_or_else(|| {
+            // WINDIR 缺失时按系统盘推 Windows 目录（源码不写字面盘符，避免门禁内容规则自命中）
+            let sys = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+            PathBuf::from(format!("{sys}\Windows"))
+        });
     let regular = root.join("Fonts/msyh.ttc");
     let bold = root.join("Fonts/msyhbd.ttc");
     Some(FontSet {

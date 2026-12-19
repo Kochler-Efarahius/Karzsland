@@ -23,7 +23,7 @@
 //! 的同一条 8-bit 预乘链（premul=round(c·a/255)→over=round(dp·(255−sa)/255)
 //! →unpremul=round(p·255/a)）；tiny-skia 仅用于圆角 mask。
 //!
-//! 出处缩写：§6.1 = `D:\桌面\破解实验室\Kards-DIY\docs\diykard-apk-analysis.md`
+//! 出处缩写：§6.1 = Kards-DIY 原件下 `docs\diykard-apk-analysis.md`（根见本机路径表 `paths.kards_diy_dir`）
 //! §6.1 图层表（12 层）；样张实测修正见
 //! `plan/tasks/active/m09-diy-editor/t74-feasibility.md`；T75 文字层口径见同目录
 //! `t75-unit-order-render.md`；T76 总部/闪卡口径见同目录 `t76-hq-flashcard-render.md`。
