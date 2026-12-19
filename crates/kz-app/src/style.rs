@@ -97,7 +97,7 @@ pub const PILL_PAD: egui::Vec2 = egui::Vec2::new(6.0, 1.0);
 /// 组内行距 4px（A.css `.fgroup { gap: 4px }`）。
 pub const ROW_GAP: f32 = 4.0;
 
-// ===== 动效 tokens（docs/90-参考/动效规范_motion.md §2；决策 #45 初版值，T90 实装，微调回写规范） =====
+// ===== 动效 tokens（docs/design/motion-spec.md §2；决策 #45 初版值，T90 实装，微调回写规范） =====
 // T90 只落基建，部分档位 T15 起才被页面使用——逐常量豁免 dead_code。
 /// 缓动函数签名（emath::easing 系列全部匹配）。
 pub type Easing = fn(f32) -> f32;

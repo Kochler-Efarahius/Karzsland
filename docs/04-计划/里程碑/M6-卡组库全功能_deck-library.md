@@ -66,7 +66,7 @@
 ### T52 · 接口补全：卡组库管理
 - 前置：T47–T51。
 - 步骤：clone、cover、highlight、trash（列表 / 恢复 / 彻底删除）、packs（zip 导入导出）、stats；契约第 4 册 + 契约测试。
-- 涉及：`crates/kz-api/src/`、`docs/03-技术/接口契约_api-contract.md`
+- 涉及：`crates/kz-api/src/`、`docs/tech/api-contract.md`
 - 验收：契约测试全绿。
 - 规模：中
 

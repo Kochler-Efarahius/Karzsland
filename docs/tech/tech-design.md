@@ -160,8 +160,8 @@ kz-store 定义 `trait OfficialSource`：v1 唯一实现 `LocalFiles`（读 data
 ## 5. 关键取舍与三大返工风险（加固版，2026-12-09）
 
 1. **数据契约三处漂移**（jsonl 字段 ↔ 内存模型 ↔ API/UI 字段名）——旧版「字段名靠人肉对齐」的翻车点。
-   防线四层：①全链路同一份 serde 模型；②insta 快照测试；③基线断言（1745/403/1612）进 CI；④**OpenAPI schema 直接从同一模型派生**（utoipa 复用 serde 类型）——契约页与代码同源，改字段必然露馅。字段变更走 agent-guide 配方固定顺序（模型→快照→契约页→data/README）。
-2. **界面与方案 A 实物的偏差**（原「YSL 设计语言在 egui 的还原偏差」，决策 #34 换轨后改写）——T07 验收整体打了 ✓，对照样机 02 仍有 7 处可见差异（`90-参考/设计对照_方案A.md` 的 D1–D7），说明粗粒度验收挡不住。
+   防线四层：①全链路同一份 serde 模型；②insta 快照测试；③基线断言（1745/403/1612）进 CI；④**OpenAPI schema 直接从同一模型派生**（utoipa 复用 serde 类型）——契约页与代码同源，改字段必然露馅。字段变更走 agent-guide 配方固定顺序（模型→快照→契约页→data/INDEX）。
+2. **界面与方案 A 实物的偏差**（原「YSL 设计语言在 egui 的还原偏差」，决策 #34 换轨后改写）——T07 验收整体打了 ✓，对照样机 02 仍有 7 处可见差异（`docs/design/ui-baseline.md` 的 D1–D7），说明粗粒度验收挡不住。
    防线三层：①`设计对照_方案A.md` 把 14 张样机拆成逐项清单，界面任务收口时逐行打勾；②每个里程碑以「与样机逐项对照」收口，截图入 `07-验收/`；③启用 eframe `__screenshot` 特性做**像素级回归**（M11 前），样式改动可视化对比，不靠肉眼。
 3. **平台无关纪律泄漏**——kz-core 一旦顺手用了 Windows 路径拼接/系统时间，移动端就要返工。
    防线三层：①core/store/media 禁平台 API（路径/时钟/随机注入）；②FFI 只经 uniffi 不手写 unsafe；③**CI 与本地都跑 `cargo check --target aarch64-linux-android`**（仅 core/store/media 三 crate；check 不需要 NDK，本机 target 已装）——泄漏当天就红，不用等移动端开工。

@@ -167,7 +167,7 @@ const DECK_IMG_FONT_BOLD: &[u8] =
     include_bytes!("../assets/fonts/SourceHanSansSC-Medium.subset.ttf");
 
 /// T08 字体子集（决策 #18）：构建期 pyftsubset 按 data 字符集裁剪
-/// （`脚本_scripts/subset-fonts.py`——1688 字符 0.79MB/字重 + cmap 覆盖断言 +
+/// （`tools/data/subset_fonts.py`——1688 字符 0.79MB/字重 + cmap 覆盖断言 +
 /// OFL 随库），include_bytes! 内嵌进 exe，运行时零外部字体依赖。
 /// KARZS_FONT_DIR 仍可覆盖为全量 TTF（调试新字形用）。
 /// 缺字回退 = egui 内置字体链（default_fonts feature 保留）：微软雅黑为 .ttc、

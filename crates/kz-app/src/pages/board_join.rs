@@ -8,7 +8,7 @@
 //!
 //! 结构与「加入卡组」浮层（deck_join.rs）同构：只回传目标（`SendTarget`），
 //! 写库由 app.rs 执行（store 出口唯一）。新文案的字形要进字体子集
-//! （`脚本_scripts/subset-fonts.py` 按源码收集，改完重跑），否则 kittest 缺字 panic。
+//! （`tools/data/subset_fonts.py` 按源码收集，改完重跑），否则 kittest 缺字 panic。
 
 use egui::{Align2, FontId, Id, Pos2, Rect, ScrollArea, Sense, Stroke, StrokeKind, Vec2};
 

@@ -6,7 +6,7 @@
 附 OFL 许可;并断言「输入字符 100% 被子集 cmap 覆盖」(无豆腐的机械化验收)。
 
 用法(仓库根):
-    python 脚本_scripts/subset-fonts.py
+    python tools/data/subset_fonts.py
 依赖:fonttools(pip install fonttools)
 """
 from __future__ import annotations

@@ -25,12 +25,12 @@
 - 目标：界面字体换成按数据字符集裁过的子集。
 - 前置：无。
 - 步骤：
-  1. 写 `脚本_scripts/subset-fonts.py`（pyftsubset）：字符集 = cards.jsonl 全字符 + ASCII + 常用标点 + 界面用到的字。
+  1. 写 `tools/data/subset_fonts.py`（pyftsubset）：字符集 = cards.jsonl 全字符 + ASCII + 常用标点 + 界面用到的字。
   2. 生成 Regular / Medium 两个子集，放 `crates/kz-app/assets/fonts/`，附 OFL 许可文件。
   3. 字体加载改成优先加载子集，系统微软雅黑兜底。
   4. 抽查全部卡名渲染无豆腐块。
-- 涉及：`脚本_scripts/`、`crates/kz-app/assets/fonts/`、`crates/kz-app/src/style.rs`
-- 验收：子集 ≤ 4MB / 字重；界面无豆腐块；`data/README.md` 的更新流程第 3 步指向这个脚本。
+- 涉及：`tools/`、`crates/kz-app/assets/fonts/`、`crates/kz-app/src/style.rs`
+- 验收：子集 ≤ 4MB / 字重；界面无豆腐块；`data/INDEX.md` 的更新流程第 3 步指向这个脚本。
 - 规模：中
 
 ### T22 · 首页 = 三屏游戏宣传画面（决策 #56，2026-12-11 草图 v4 定稿）✅ 2026-12-11（[验收](../../07-验收/M2-首页与外壳收口_home/T22-首页三屏.md)：草图三图对照 + product-spec 6–11 + M-19～23 全过；伴随修复 = 子集脚本收非 ASCII 绝根缺字形类 bug〔✕→×〕、快照串行化〔.config/nextest.toml〕、counts.json 版本字段 2026-12；59/59 两遍 + clippy 0）
@@ -64,9 +64,9 @@
   2. health / meta / stats。
   3. cards 列表（模式、搜索、各组筛选、排序）、详情（含关联卡）、随机 N 张。总部占位名直接来自 kz-core 的映射，不做 HQ 接口（决策 #30）。
   4. utoipa 派生 OpenAPI + 本地 swagger 页。
-  5. 写 `docs/03-技术/接口契约_api-contract.md` 第一册；加契约测试（axum 测试客户端）。
+  5. 写 `docs/tech/api-contract.md` 第一册；加契约测试（axum 测试客户端）。
   6. 核对默认启动不监听任何端口。
-- 涉及：`crates/kz-api/src/`、`crates/kz-app/src/main.rs`（serve 子命令）、新文件 `docs/03-技术/接口契约_api-contract.md`
+- 涉及：`crates/kz-api/src/`、`crates/kz-app/src/main.rs`（serve 子命令）、新文件 `docs/tech/api-contract.md`
 - 验收：按契约文档 curl health / cards 返回 200 与正确计数；默认 GUI 模式下 `netstat` 看不到监听端口；`cargo nextest run --workspace` 全绿。
 - 规模：大
 

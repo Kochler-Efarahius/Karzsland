@@ -7,7 +7,7 @@
 //! - 点一套可加入的 → 只回传卡组 id，写库由 app.rs 执行（`Store::deck_add_card`——
 //!   置灰与落库是同一个判定出口）。
 //!
-//! 新文案的字形要进字体子集（`脚本_scripts/subset-fonts.py`），否则 kittest 缺字 panic。
+//! 新文案的字形要进字体子集（`tools/data/subset_fonts.py`），否则 kittest 缺字 panic。
 
 use crate::widgets::pixel;
 use egui::{Align2, FontId, Id, Pos2, Rect, Sense, Stroke, Vec2};

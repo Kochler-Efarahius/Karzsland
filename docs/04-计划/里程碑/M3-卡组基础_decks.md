@@ -110,7 +110,7 @@
 ### T32 · 卡组接口 + 契约第二册 ✅ 2026-12-13（[验收](../../07-验收/M3-卡组基础_decks/T32-卡组接口与契约第二册.md)：契约测试 kz-api 21/21 + workspace 123/123 + clippy 0；隔离用户目录上真实 HTTP 取证；接口建卡组不限制主国已拍板〔决策 #74：DIY 会带来新主国〕；软删名号维持复用〔决策 #76〕）
 - 前置：T25、T26、T06。
 - 步骤：decks 增删改查、高亮、软删；settings 读写；契约第 2 册 + 契约测试。
-- 涉及：`crates/kz-api/src/`、`docs/03-技术/接口契约_api-contract.md`
+- 涉及：`crates/kz-api/src/`、`docs/tech/api-contract.md`
 - 验收：契约测试全绿。
 - 规模：中
 

@@ -18,8 +18,8 @@
   2. 和原件对上：`Kards-DIY\docs\APK-事实档案.md` §6 有资产清单和逐项大小，§12 是更正表（**冲突时以它为准**）；`_extract\_APK_MANIFEST.tsv` 是 1133 条逐文件哈希。拿旧库素材和原件做一次哈希比对，旧库改过名的先对上，走形的记下来。
   3. 逐项标许可。来源清楚、可以随程序分发的，入 `data/diy-assets/`（data/ 是只读资产区；新增子目录和 59MB 的体积要先过决策 #25，报需求方）。来源不清的（D-DAY、方正楷体、Franklin Gothic）已定：公开仓用 OFL 字体替代、本地使用不替代（决策 #46；旧版已有 NotoSerifSC 的先例）。判断证据：`Kards-DIY\docs\diykard-apk-analysis.md` §15（卡框、国徽、角标属 1939 Games / KARDS，公开分发有法律风险）。
   4. 写 `data/diy-assets/README.md`：每个文件的来源和许可。
-- 涉及：`data/diy-assets/`（新）、`data/README.md`、`docs/01-需求/决策记录_decisions.md`
-- 验收：README 里每个文件都有来源和许可；`data/README.md` 补上这个子目录。
+- 涉及：`data/diy-assets/`（新）、`data/INDEX.md`、`docs/decisions.md`
+- 验收：README 里每个文件都有来源和许可；`data/INDEX.md` 补上这个子目录。
 - 规模：中
 
 ### T73 · DIY 数据层

@@ -6,7 +6,7 @@
 # 架构手册 · agent-guide
 
 > 给 agent 的实操手册：怎么开工、东西在哪、接入方式、常见任务怎么做、哪里不能碰。
-> 架构细节以本手册 + `技术设计_tech-design.md` 为准；行为规格以 `01-需求/产品文档_product-spec.md` 为准。
+> 架构细节以本手册 + `技术设计_tech-design.md` 为准；行为规格以 `docs/spec/product-spec.md` 为准。
 
 ## 1. 开工流程（每个新会话）
 
@@ -14,7 +14,7 @@
 2. 读 `docs/current-state.md`（现状一页）
 3. 读 `docs/04-计划/plan.md` 的「进行中」区领任务；没有就取下一个未收口的里程碑，打开 `04-计划/里程碑/` 里对应文件读任务卡 → 做完更新 plan + 写 `05-进度/` + 同步 current-state
 
-读取预算：三文件合计 < 200 行，不要全库通读。任务卡只读当前里程碑那一份；界面任务收口按 `90-参考/设计对照_方案A.md` 逐行打勾，动效按 `90-参考/动效规范_motion.md` 的编号打勾。
+读取预算：三文件合计 < 200 行，不要全库通读。任务卡只读当前里程碑那一份；界面任务收口按 `docs/design/ui-baseline.md` 逐行打勾，动效按 `docs/design/motion-spec.md` 的编号打勾。
 
 ## 2. 架构一页
 
@@ -53,14 +53,14 @@ karzsland.exe（单进程，三态，决策 #21/#28）
 | 任务 | 步骤 |
 |---|---|
 | 加一个 API 路由 | kz-api routes 加 handler（utoipa 宏注解）→ 更新 `接口契约_api-contract.md` → 加契约测试 → `cargo nextest run` |
-| 加一个 UI 页面 | kz-app/pages 新页面 → 样式只进 `style.rs`（设计 tokens 唯一落点，动效时长也在这里）→ 动效只用 `widgets/anim.rs` 的公共件，别处不写动画 → 对照 `90-参考/设计对照_方案A.md` 逐行打勾、动效规范对应编号打勾 → 产品文档验收标准的对应条目点验 |
-| 加一个数据字段 | **只改 kz-core 的 Card serde 模型**（单点）→ 快照测试更新 → data/README 记字段来源 → 不许在 API/UI 层各自造字段名 |
+| 加一个 UI 页面 | kz-app/pages 新页面 → 样式只进 `style.rs`（设计 tokens 唯一落点，动效时长也在这里）→ 动效只用 `widgets/anim.rs` 的公共件，别处不写动画 → 对照 `docs/design/ui-baseline.md` 逐行打勾、动效规范对应编号打勾 → 产品文档验收标准的对应条目点验 |
+| 加一个数据字段 | **只改 kz-core 的 Card serde 模型**（单点）→ 快照测试更新 → data/INDEX 记字段来源 → 不许在 API/UI 层各自造字段名 |
 | 改卡组规则 | kz-core rules → golden 测试同步 → **decisions.md 记一条**（带放弃方案）→ 产品文档验收对应条目改 |
 | 加筛选/排序 | 内存索引在 kz-core loader 建；UI 状态在 kz-app 页面内；不进 store |
 
 ## 5. 硬性禁区
 
-- `data/` 官方数据**只读**（改数据走旧库流水线 + 拷贝，见 data/README）；`data/卡牌图片_images/` 文件名 = 卡牌 ID，**永不改名**
+- `data/` 官方数据**只读**（改数据走旧库流水线 + 拷贝，见 data/INDEX）；`data/卡牌图片_images/` 文件名 = 卡牌 ID，**永不改名**
 - `data/` 整个目录**只读无例外**（纯官方数据，决策 #29）；程序唯一可写区是平级 `用户数据_user/`（user.db/备份/缓存/日志）——user.db 结构变更必须走 store 迁移机制，测试用临时目录，不许碰真实库
 - 旧库 `D:\桌面\卡兹陆\卡牌数据库` 是只读参照，不许改动
 - 两个外部资源目录也是只读参照，不拷贝、不改动：`D:\桌面\卡兹陆\卡牌的概率与期望`（公式原件）、`D:\桌面\破解实验室\Kards-DIY`（diykard 原件）
@@ -79,11 +79,11 @@ karzsland.exe（单进程，三态，决策 #21/#28）
 | 跑界面 | `cargo run -p kz-app` |
 | 无头接口 | `cargo run -p kz-app -- serve`（或 `karzsland serve`；默认关，端口 KARZS_PORT） |
 | 编译产物清理 | `cargo clean`（全清）；轻清删 `target/debug/incremental`；D 盘 <30G 必清 |
-| 数据更新 | 见 `data/README.md`（旧库流水线 → 拷贝 → 重跑字体子集 → 重启） |
+| 数据更新 | 见 `data/INDEX.md`（旧库流水线 → 拷贝 → 重跑字体子集 → 重启） |
 
 ## 7. 文档维护责任
 
 - 每轮收尾：plan.md 状态 + `05-进度/YYYY-MM-DD.md` + `current-state.md` 三处同步
-- 架构级决策（不可逆/影响多处）：追加 `01-需求/决策记录_decisions.md`，**必须带放弃的方案**
-- 碰到新坑：追加 `90-参考/已知坑_known-pitfalls.md`
+- 架构级决策（不可逆/影响多处）：追加 `docs/decisions.md`，**必须带放弃的方案**
+- 碰到新坑：追加 `docs/gotchas.md`
 - API 字段变动：先改 `接口契约_api-contract.md` 再动代码

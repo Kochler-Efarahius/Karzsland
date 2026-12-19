@@ -10,7 +10,7 @@
 - thumbs.zip 缓存：源图内容变了，运行时预热按版本条目自动重建（_kz_thumbs_v2），
   本脚本不管 thumbs（属 用户数据_user/）。
 
-用法：python 脚本_scripts/媒体_media/卡图轻量化_webp-containerize.py
+用法：python tools/data/webp_containerize.py
 """
 import os
 import shutil

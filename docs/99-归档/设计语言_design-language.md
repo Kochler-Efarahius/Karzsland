@@ -11,7 +11,7 @@
 > 与 `design/app-shots/redesign/shots/A/`（方案 A 渲染截图，布局/组件对照基准）；
 > 数值层事实源 = 样机交互源 `redesign/src`（T96/坑 #30）。
 > kz-app 落点仍是 `crates/kz-app/src/style.rs`。以下 YSL 内容仅供历史参考；
-> YSL 四关键词作为语言层经决策 #49 恢复（黑白灰 · 全直角 · 下划线输入 · 灰底卡池），载体 = `docs/90-参考/设计对照_方案A.md` 头注。
+> YSL 四关键词作为语言层经决策 #49 恢复（黑白灰 · 全直角 · 下划线输入 · 灰底卡池），载体 = `docs/design/ui-baseline.md` 头注。
 
 > 方案 A 的设计思路源头。**这是全应用唯一视觉事实源**；egui 侧唯一落点是
 > `crates/kz-app/src/style.rs`——任何 UI 代码不许散落写样式。

@@ -46,7 +46,7 @@ fn load_all() -> OfficialData {
 /// 实样「宇 宙 苏」→ Deck。
 fn sample_deck(data: &OfficialData) -> Deck {
     let text = std::fs::read_to_string(
-        data_dir().join("../资料_reference/卡牌数据库_cards-md/卡组/宇 宙 苏.txt"),
+        data_dir().join("../docs/reference/cards-md/卡组/宇 宙 苏.txt"),
     )
     .expect("实样文本");
     let parsed = parse_text(&text, data);

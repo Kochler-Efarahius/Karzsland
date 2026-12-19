@@ -20,7 +20,7 @@
   2. rfd：做打开文件 / 保存文件的试验，记录加进依赖后 release exe 增大多少；对话框只在 app 层用，`cargo check --target aarch64-linux-android -p kz-core -p kz-store -p kz-media` 不受影响。
   3. zip crate：压一个含中文文件名的包再解开，核对内容；记录体积增量。
   4. 依赖 rfd、zip 已获批准（决策 #46）：把三组体积数据记录进验收，写进 Cargo.toml 和 decisions.md。
-- 涉及：`crates/kz-app/Cargo.toml`（批准后）、`docs/01-需求/决策记录_decisions.md`
+- 涉及：`crates/kz-app/Cargo.toml`（批准后）、`docs/decisions.md`
 - 验收：`07-验收/` 里有记录——每项可用 / 不可用、体积增量、最小示例的输出。
 - 规模：中
 
@@ -85,10 +85,10 @@
 - 验收：产品文档 61、100、101（含 DIY 卡的分支 100 在 T80 用真卡组复测一次）；同一卡组的新旧两张卡组图并排——底色、格子、线框、标题完全一样，只有这四处不同；代码长到换行的样例一张。
 - 规模：中
 
-### T46 · 接口补全：导入导出 ✅（2026-12-14，[契约第三册](../../03-技术/接口契约_api-contract.md)）
+### T46 · 接口补全：导入导出 ✅（2026-12-14，[契约第三册](../../tech/api-contract.md)）
 - 前置：T43–T45。
 - 步骤：decks 导入（码 / 文本）、导出（码 / 文本 / 图片）；契约第 3 册 + 契约测试。
-- 涉及：`crates/kz-api/src/`、`docs/03-技术/接口契约_api-contract.md`
+- 涉及：`crates/kz-api/src/`、`docs/tech/api-contract.md`
 - 验收：curl 导出图片返回 `image/png`；契约测试全绿。
 - 规模：中
 

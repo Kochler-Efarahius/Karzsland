@@ -160,7 +160,7 @@
 | 启动滚动安全副本 ×3 + 损坏自愈 | T26 | ⬜ | 决策 #22 |
 | 统一回收站 | T50 | ⬜ | G8 |
 | 数据信息 | T84 | ⬜ | G7 |
-| 关于 / 许可 | T89 | ⬜ | README、docs/90-参考/版权声明_copyright.md |
+| 关于 / 许可 | T89 | ⬜ | README、crates/kz-app/assets/legal/copyright.md |
 
 ## 二、技术层（不复刻的部分）
 

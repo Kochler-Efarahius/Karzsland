@@ -19,7 +19,7 @@ KARDS 卡牌的本地全中文工作台：Rust 全量复刻旧版 9 个页面（
 ## 目录地图
 - `crates/kz-core` 领域规则/编解码（纯函数零 IO）｜`kz-store` 打开数据源+user.db+迁移｜`kz-media` 缩略图纹理
 - `crates/kz-api` 可选 HTTP 适配器（默认不启动）｜`kz-app` egui GUI（bin: karzsland）｜`kz-ffi` 移动桥（占位）
-- `data/` 纯官方只读（运行必需：jsonl 五件套 + cards.zip 卡图容器）｜`资料_reference/` 非运行时资料（卡牌 md / AI 索引，决策 #100）｜`用户数据_user/` 程序唯一可写区｜`docs/` 文档体系｜`客户端_clients/` 移动壳｜`脚本_scripts/` 工具脚本
+- `data/` 纯官方只读（运行必需：jsonl 五件套 + cards.zip 卡图容器）｜`docs/reference/` 非运行时资料（卡牌 md / AI 索引，决策 #100）｜`用户数据_user/` 程序唯一可写区｜`docs/` 文档体系｜`clients/` 移动壳｜`tools/` 工具脚本
 
 ## 硬性约定
 - `data/` 整目录只读无例外；可写区仅 `用户数据_user/`（决策 #29）；卡图文件名=卡 ID 禁改名；user.db 结构变更必须走迁移
@@ -30,15 +30,15 @@ KARDS 卡牌的本地全中文工作台：Rust 全量复刻旧版 9 个页面（
 
 ## 上下文入口（新会话必读，按序）
 1. `docs/current-state.md`（现状一页）
-2. `docs/README.md`（总索引 + 写入路由表）
+2. `docs/INDEX.md`（总索引 + 写入路由表）
 3. `docs/04-计划/plan.md`「进行中」区（领任务；任务卡在 `docs/04-计划/里程碑/`）
 
 ## GitHub
 远端 = [科赫勒-埃法拉希乌斯/卡兹斯兰 --- Kochler-Efarahius/Karzsland](https://github.com/Kochler-Efarahius/Karzsland)（旧 Karzsland 仓不动）。**上传已放开（决策 #107）**：agent 任务收尾自行 commit + `git push origin main`，不再等手动存档；不入库红线不变（`用户数据_user/`、截图取证、本机 bat，#51/#52/#29）。需求方手动入口 = 桌面「卡兹大陆-上传」/ 根目录 `上传卡兹大陆.bat`（同 add + commit + push，本地文件不入库 #51）。
 
 ## 行为纪律
-- 一次只做一项；没实测通过不标完成；验证贴实际输出，不用「应该可以」；界面任务按 `docs/90-参考/设计对照_方案A.md` 逐行打勾
+- 一次只做一项；没实测通过不标完成；验证贴实际输出，不用「应该可以」；界面任务按 `docs/design/ui-baseline.md` 逐行打勾
 - 每轮收尾：更新 plan + 写 `docs/05-进度/YYYY-MM/` + 同步 current-state，然后自动 commit + push 上传（决策 #107，不再等手动存档）
-- 产物落点一律查 `docs/README.md`「写入路由表」；截图/取证材料只存本地不入库（决策 #51）
+- 产物落点一律查 `docs/INDEX.md`「写入路由表」；截图/取证材料只存本地不入库（决策 #51）
 - 架构级决策追加 decisions.md（必须带放弃的方案）；新坑追加 known-pitfalls
 - 不顺手重构、不升级依赖；文档与代码不一致先报告；扩大范围先停下确认

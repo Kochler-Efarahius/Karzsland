@@ -62,7 +62,7 @@
 ### T85 · 接口收口
 - 前置：T82–T84。
 - 步骤：backups、restore、trash 补全、data info、settings 补全；契约第 8 册 + 契约测试；八册做一次交叉核对——每条路由都有契约条目和测试。
-- 涉及：`crates/kz-api/src/`、`docs/03-技术/接口契约_api-contract.md`
+- 涉及：`crates/kz-api/src/`、`docs/tech/api-contract.md`
 - 验收：契约测试全绿；`karzsland serve` 下把每条路由 curl 一遍。
 - 规模：中
 

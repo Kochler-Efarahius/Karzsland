@@ -52,7 +52,7 @@ try {
     if ($images.Count -ne 198) { throw '素材清单发生变化，请先核对 165 张 DIY 素材及 33 张国家图标。' }
     foreach ($path in $images) { Add-Resource $path ($path -replace '^crates/kz-app/','') }
     Add-Resource 'LICENSE'
-    Add-Resource 'docs/90-参考/版权声明_copyright.md' '版权声明.md'
+    Add-Resource 'crates/kz-app/assets/legal/copyright.md' '版权声明.md'
     cargo build --locked -p kz-app --release -j 2
     if ($LASTEXITCODE) { throw 'Release 构建失败。' }
     Add-Resource (Join-Path $meta.target_directory 'release/karzsland.exe') 'Karzsland.exe'

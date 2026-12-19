@@ -1,6 +1,6 @@
 //! 用户库打开 / 迁移 / 事务（T24）
 //!
-//! 表结构依据 `docs/03-技术/技术设计_tech-design.md` §9.2（M3 三表全量列）：
+//! 表结构依据 `docs/tech/tech-design.md` §9.2（M3 三表全量列）：
 //! - `meta(key, value)` —— schema_version 等内部键值
 //! - `settings(key, value_json)` —— 用户设置，整键覆盖
 //! - `decks(...)` —— 卡组行；内容 cards_json 整存整取（决策 #19），ally_nation 非空（决策 #30）
