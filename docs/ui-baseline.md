@@ -18,7 +18,7 @@
 2. **布局层**：方案 A 样机 02 / 03 / 04 左右侧边（排列区免对照，决策 #47）。
 3. **数值层**：**样机交互源 `redesign/src` 实值**——界面对照一律以 `旧库/design/app-shots/redesign/src/` 交互源为准（可 grep CSS/JS 实值、组顺序、数据），PNG 目测只作旁证（坑 #30）；`frontend/schemes/A.css` 为旁证参照；live 版 `.pill` 9.5px/17px 规格作废。
 
-**当前落地值**（唯一落点 `crates/kz-app/src/style.rs`，不写死散落，#25）：左右栏同宽 `SIDE_FILTER_W = SIDE_DETAIL_W = 253`；控件高 `CHIP_H = 22`；侧栏字 `side_font()` 11px；组块留白 `GROUP_PAD_V = 10` + 组题距 `GROUP_TITLE_GAP = 8` + 组底 1px hair 线（`group_rule`）；hair = 黑 16%（HAIR）、dim = 黑 55%（DIM）；国家格 `CELL_H = 50`、图标 22×22 contain；右栏图框 = 面板内容宽 × IMG_RATIO 撑满（≈229×322）；属性表行高 28、列距 20；费用柱标注费用上（选中加粗）、张数下（10px dim）。
+**当前落地值**（唯一落点 `crates/kz-sw/src/style.rs`，不写死散落，#25/#136）：左右栏同宽 `SIDE_FILTER_W = SIDE_DETAIL_W = 253`；控件高 `CHIP_H = 22`；侧栏字 `side_font()` 11px；组块留白 `GROUP_PAD_V = 10` + 组题距 `GROUP_TITLE_GAP = 8` + 组底 1px hair 线（`group_rule`）；hair = 黑 16%（HAIR）、dim = 黑 55%（DIM）；国家格 `CELL_H = 50`、图标 22×22 contain；右栏图框 = 面板内容宽 × IMG_RATIO 撑满（≈229×322）；属性表行高 28、列距 20；费用柱标注费用上（选中加粗）、张数下（10px dim）。
 
 **功能等价子集对照（决策 #49）**：样机没有的新增按键 / 组（页面行数、页面列数、列表形式、反选、左栏搜索框）**不是缺陷、不砍**——只对「当前项目与样机同功能」的部分逐条打勾，新增组按同一密度基准排版验收。
 
