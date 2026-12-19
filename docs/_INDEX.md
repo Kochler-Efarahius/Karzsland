@@ -43,6 +43,7 @@
 | 发布打包 | tools/INDEX.md「release/」一节 | 决策 #119；data/INDEX.md 更新流程 |
 | 查某条决策 | decisions.md 按编号 | archive/2026-12-20-docs-unify/decisions/ 正文（只读，纯文本路径） |
 | 排错 | gotchas.md 对应主题节 | tech.md |
+| 调研 | plan/research/INDEX.md（调研登记表，不入库） | extending.md（调研底稿落点 / 归档判定） |
 | 新增文档 / 建文件 | extending.md | tools/check/ 两道校验 |
 | 开发流程 / 新建项目规范 | spec/new-project-workflow.md | —— |
 
