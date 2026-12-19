@@ -1,23 +1,11 @@
 ---
-最后核对：2026-12-17（第一册 = T06；第二册 = T32；第三册 = T46；第 4 册 = T52；第 5 册 = T61；第 6 册 = T71；第 7 册 = T81；**第 8 册 = T85**——八册交叉核对见第 8 册尾）
-状态：✅ 唯一事实来源（接口演进先改本文档再改代码；契约测试 = crates/kz-api/tests/contract.rs）
+最后核对：2026-12-20
+状态：✅ 参考件（八册端点全文与 curl 实证，自原契约文件一字未改拆出；通用约定在正文）
 ---
 
 # 接口契约 · 第一册（基础与卡牌，T06）
 
-## 通用约定
-
-| 项 | 约定 |
-|---|---|
-| 启动 | `karzsland serve`（需 `cargo build -p kz-app --features serve`，决策 #58①）；**默认 GUI 构建零监听**（决策 #21，netstat 实证 2026-12-11） |
-| 端口 | `KARZS_PORT`（默认 8787，与旧库一致）；**只绑 127.0.0.1** |
-| Host 校验 | Host 头必须 127.0.0.1 / localhost，否则 403（防 DNS rebinding） |
-| 请求体上限 | 8MB |
-| 请求日志 | stdout `[serve] GET /path → 200（耗时）` |
-| 机器可读文档 | `GET /api/v1/openapi.json`（utoipa 派生，OpenAPI 3.1）；人读 = `GET /swagger-ui/`（离线资产，零外网） |
-| 错误体 | 统一 `{"error":{"code","message"}}`；code ∈ `bad_request` / `not_found` / `data_error` / `forbidden`；第二册增 `rule_rejected` / `unsupported_media_type` / `store_unavailable` / `store_error`（见第二册通用约定） |
-| 字段词表 | 与卡牌库 UI 同源中文标签（国家「苏联」、稀有度「金卡」、类别「官方」）；字段名 snake_case，`card_type` 显式命名（不走 jsonl 的 `type`） |
-| 数据源 | 只读 `data/`（`official/cards.jsonl` + `relations.jsonl`、`ai-index/hqs.json` + `counts.json`）；`KARZS_DATA_DIR` 可指 |
+> 「通用约定」一节移正文 `docs/api-contract.md`（单处事实源）；本册其余与第 2–8 册全文照旧。
 
 ## GET /api/v1/health
 
@@ -841,3 +829,4 @@ T61 白板 / T81 DIY 三类同写一张 trash 表），恢复 / 彻底删除按 
 
 核对结论：注册路由 46 组 / 契约章节全覆盖 / 契约测试 59 例全覆盖，无缺漏（测试名
 取代表行，同一流的多个断言并作一格）。
+
