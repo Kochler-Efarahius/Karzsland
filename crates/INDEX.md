@@ -19,5 +19,5 @@ crates/
 
 ## 简要说明
 
-- crate 依赖方向见 `docs/tech/architecture.md` §2；依赖版本基线见 `docs/decisions/` #20。
+- crate 依赖方向见 `docs/tech.md` §2；依赖版本基线见 `docs/decisions.md` #20。
 - 新增依赖先说明理由——质量目标（决策 #25）：体积小 / 运行快 / 方便改 / 易维护。

@@ -36,7 +36,7 @@ data/
 ## 迁移时排除的（个人数据 / 旧库会话入口，不进本仓）
 
 - `04_导出/thumbs/`（可再生缩略图）、`cards_diy.jsonl`（个人 DIY 导出）
-- `00_AI速读/cards.diy*.jsonl`（个人 DIY 索引）、`AI_START_HERE.md`、`DO_NOT_EDIT.md`（旧库会话入口，本项目入口见 `docs/current-state.md`）
+- `00_AI速读/cards.diy*.jsonl`（个人 DIY 索引）、`AI_START_HERE.md`、`DO_NOT_EDIT.md`（旧库会话入口，本项目入口见 `docs/process.md`）
 - `01_卡牌数据库/DIY/`（个人 DIY 内容）、`卡组/*.txt` 仅保留公开样例「宇 宙 苏.txt」
 
 ## `diy-assets/` · DIY 制卡素材（M9/T72，2026-12-16 迁入）

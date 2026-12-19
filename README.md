@@ -36,8 +36,9 @@ cargo run -p kz-app -- serve # 无头接口（可选）
 
 ## 文档入口
 
-- [docs/INDEX.md](docs/INDEX.md) — 文档总索引与任务分流表
-- [docs/current-state.md](docs/current-state.md) — 现状一页（做到哪、下一步、关键数字）
+- [docs/_INDEX.md](docs/_INDEX.md) — 文档总索引与任务分流表
+- [docs/process.md](docs/process.md) — 项目心跳：当前任务 / 下一步 / 阻塞
+- [docs/roadmap.md](docs/roadmap.md) — 里程碑路线图（定义、完成定义与状态）
 - [docs/decisions.md](docs/decisions.md) — 决策记录通览表（一行一条，正文在只读归档）
 
 ## 许可

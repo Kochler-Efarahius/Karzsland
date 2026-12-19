@@ -158,4 +158,4 @@
 
 其余一切你自己做决定——这正是这份指南存在的意义。
 
-> 来源：外部规范原文照录——出自工具库《前沿开发实战是什么样》系列 09 号《起步指南（给 agent）· 新建项目标准流程》（2026-12-20 版），未改写正文。**与本项目 AGENTS.md 冲突时以 AGENTS.md 为准**；已知差异：本仓决策记录 = `docs/decisions/` 一条一文件（决策 #125）而非 `docs/decisions.md` 单文件；文档索引 = `docs/INDEX.md` 而非 `_INDEX.md`；`docs/tech.md` 对应本仓 `docs/tech/` 目录；roadmap 在不入库的 `plan/`（决策 #121）而非 `docs/roadmap.md`；本仓无 `process.md` / `changelog.md`（提交信息即流水，决策 #124）；任务分册落 `plan/tasks/active/<里程碑>/tNN-<slug>.md` 而非 `plan/tasks/M1.md`。
+> 来源：外部规范原文照录——出自工具库《前沿开发实战是什么样》系列 09 号《起步指南（给 agent）· 新建项目标准流程》（2026-12-20 版），未改写正文。本仓已于 2026-12-20 按本规范统一（决策 #137：决策单文件、`_INDEX`、`tech.md`、roadmap 入库、`process.md`/`changelog.md`、<200 行红线）；执行形态差异（参考文件机制、任务分册目录结构）见 `docs/extending.md`。
