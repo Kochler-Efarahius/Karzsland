@@ -155,7 +155,7 @@ kz-store 定义 `trait OfficialSource`：v1 唯一实现 `LocalFiles`（读 data
 | 卡组码编解码 | kz-core 自研 + golden 测试 | 找现成库（KARDS 私有格式，无现成品）；外部契约样例「宇 宙 苏」锁往返 |
 | 移动端 FFI | uniffi（v2 启用） | 手写 unsafe extern（rust-skills unsafe 纪律成本高，uniffi 生成绑定免手写） |
 
-> 全量范围新增的选型：rfd 与 zip 已获批准（决策 #46）；拖拽、无限画布、1000×1404 渲染、图表、剪贴板、后台计算的候选、倾向、验证任务见 §9.3。验证通过后补进本表并记 decisions.md。
+> 全量范围新增的选型：rfd 与 zip 已获批准（决策 #46）；拖拽、无限画布、1000×1404 渲染、图表、剪贴板、后台计算的候选、倾向、验证任务见 §9.3。验证通过后补进本表并记 docs/decisions/。
 
 ## 5. 关键取舍与三大返工风险（加固版，2026-12-09）
 

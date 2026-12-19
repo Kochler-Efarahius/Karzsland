@@ -55,7 +55,7 @@ karzsland.exe（单进程，三态，决策 #21/#28）
 | 加一个 API 路由 | kz-api routes 加 handler（utoipa 宏注解）→ 更新 `接口契约_api-contract.md` → 加契约测试 → `cargo nextest run` |
 | 加一个 UI 页面 | kz-app/pages 新页面 → 样式只进 `style.rs`（设计 tokens 唯一落点，动效时长也在这里）→ 动效只用 `widgets/anim.rs` 的公共件，别处不写动画 → 对照 `docs/design/ui-baseline.md` 逐行打勾、动效规范对应编号打勾 → 产品文档验收标准的对应条目点验 |
 | 加一个数据字段 | **只改 kz-core 的 Card serde 模型**（单点）→ 快照测试更新 → data/INDEX 记字段来源 → 不许在 API/UI 层各自造字段名 |
-| 改卡组规则 | kz-core rules → golden 测试同步 → **decisions.md 记一条**（带放弃方案）→ 产品文档验收对应条目改 |
+| 改卡组规则 | kz-core rules → golden 测试同步 → **decisions/ 目录记一条**（带放弃方案）→ 产品文档验收对应条目改 |
 | 加筛选/排序 | 内存索引在 kz-core loader 建；UI 状态在 kz-app 页面内；不进 store |
 
 ## 5. 硬性禁区
@@ -84,6 +84,6 @@ karzsland.exe（单进程，三态，决策 #21/#28）
 ## 7. 文档维护责任
 
 - 每轮收尾：plan.md 状态 + `05-进度/YYYY-MM-DD.md` + `current-state.md` 三处同步
-- 架构级决策（不可逆/影响多处）：追加 `docs/decisions.md`，**必须带放弃的方案**
+- 架构级决策（不可逆/影响多处）：追加 `docs/decisions/`（一条一个文件，见 INDEX），**必须带放弃的方案**
 - 碰到新坑：追加 `docs/gotchas.md`
 - API 字段变动：先改 `接口契约_api-contract.md` 再动代码

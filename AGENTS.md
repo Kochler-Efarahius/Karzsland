@@ -40,5 +40,5 @@ KARDS 卡牌的本地全中文工作台：Rust 全量复刻旧版 9 个页面（
 - 一次只做一项；没实测通过不标完成；验证贴实际输出，不用「应该可以」；界面任务按 `docs/design/ui-baseline.md` 逐行打勾
 - 每轮收尾：更新 plan + 写 `docs/05-进度/YYYY-MM/` + 同步 current-state，然后自动 commit + push 上传（决策 #107，不再等手动存档）
 - 产物落点一律查 `docs/INDEX.md`「写入路由表」；截图/取证材料只存本地不入库（决策 #51）
-- 架构级决策追加 decisions.md（必须带放弃的方案）；新坑追加 known-pitfalls
+- 架构级决策追加 `docs/decisions/`（一条决策一个文件，入口 INDEX.md；必须带放弃的方案）；新坑追加 known-pitfalls
 - 不顺手重构、不升级依赖；文档与代码不一致先报告；扩大范围先停下确认

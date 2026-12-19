@@ -76,7 +76,7 @@ pub fn show(ui: &mut egui::Ui) {
         );
 
         ui.separator();
-        ui.label("对照：90-参考/动效规范_motion.md §2（进 cubic_out / 出 cubic_in / 微线性）");
+        ui.label("对照：docs/design/motion-spec.md §2（进 cubic_out / 出 cubic_in / 微线性）");
     });
 }
 
