@@ -14,7 +14,7 @@
 use std::path::{Path, PathBuf};
 
 use image::{Rgba, RgbaImage};
-use kz_media::diy_render;
+use kz_render::diy_render;
 
 // 官方导出样张（需求方指定基准；SHA-256 fa302634…3812）经 env `KARZS_DIY_REF`
 // 传入；本机登记见 local/machine.md 的 paths.diy_ref_card（不入库），不再写死在本仓源码

@@ -221,8 +221,8 @@ pub(crate) async fn boards_put_asset(
             .ok_or_else(|| ApiError::NotFound(format!("白板 {id}")))?;
         // 格式校验 = 解码头 + 内容嗅探双关（界面导入同管线；gif 解码器不在构建里）。
         let (Some(_dim), Some(ext)) = (
-            kz_media::image_dimensions(&body),
-            kz_media::image_ext(&body),
+            kz_render::image_dimensions(&body),
+            kz_render::image_ext(&body),
         ) else {
             return Err(ApiError::BadRequest(
                 "图片格式不支持或内容损坏（仅收 png/jpg/webp，按内容嗅探）".into(),

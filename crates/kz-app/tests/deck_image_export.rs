@@ -11,7 +11,7 @@ use kz_core::{
     load_hq_placeholders_from_reader, load_official_from_reader, load_relations_from_reader,
     parse_text, Deck, Nation, OfficialData,
 };
-use kz_media::deck_image::{
+use kz_render::deck_image::{
     image_file_name, image_width, render_png, resolve_fonts, DeckImageSpec, FontBytes, ImageSlot,
     CELL_H, CELL_W, COLS, MARGIN, ROWS,
 };

@@ -31,7 +31,7 @@ fn diy_import_decodes_supported_formats() {
             .unwrap();
         let bytes = bytes.into_inner();
         if format == Gif {
-            assert_eq!(kz_media::image_ext(&bytes), None, "白板不收 GIF");
+            assert_eq!(kz_render::image_ext(&bytes), None, "白板不收 GIF");
         }
         page.set_art(bytes, format!("{format:?}"), 0.0).unwrap();
         assert_eq!(page.st.art.as_ref().unwrap().dimensions(), (3, 2));

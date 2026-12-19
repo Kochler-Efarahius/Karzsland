@@ -356,7 +356,8 @@ fn draw_slot(canvas: &mut Canvas, bold: &FontRef<'_>, x: u32, y: u32, slot: &Ima
 }
 
 fn load_card_image(bytes: &[u8]) -> Option<RgbImage> {
-    let img = super::CardSource::decode(bytes)?;
+    // 批 5b 拆出：原经 kz-media `CardSource::decode`（= 同一行表达式），本 crate 不依赖 kz-。
+    let img = image::load_from_memory(bytes).ok()?;
     Some(
         img.resize_exact(CELL_W, CELL_H, image::imageops::FilterType::Lanczos3)
             .to_rgb8(),

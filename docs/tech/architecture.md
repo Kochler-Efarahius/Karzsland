@@ -26,12 +26,13 @@ karzsland.exe（单进程，三态，决策 #21/#28）
 │
 ├─ kz-core    领域层（纯函数零 IO）：模型/规则/%%编解码 + load_official_from_reader（决策 #27）
 ├─ kz-store   存储层：打开数据源交给 core 解析 + 用户库(userdata/user.db) + 迁移 + 副本
-├─ kz-media   图像层：缩略图 LRU 纹理管线（依赖方向：被 app/api 调用）
+├─ kz-render  离屏合成层：卡组图 PNG / DIY 卡面渲染 / PNG 编码（纯像素零 GUI；2026-12-19 批 5b 自 kz-media 拆出）
+├─ kz-media   图像层：egui 缩略图 LRU 纹理管线（依赖方向：被 app/api 调用）
 ├─ kz-api     可选 HTTP 适配器（axum /api/v1 + utoipa）——默认不启动
 └─ kz-app     egui GUI（bin: karzsland）
 ```
 
-**依赖方向（单向，不许反向）**：`kz-app → {kz-core, kz-store, kz-media}`；`kz-api → {kz-core, kz-store, kz-media}`（api 调 media 是为了导出图片，决策 #45）；kz-core/kz-store/kz-media 之间零互相依赖（core 依赖谁都不依赖）。
+**依赖方向（单向，不许反向）**：`kz-app → {kz-core, kz-store, kz-media, kz-render}`；`kz-api → {kz-core, kz-store, kz-media, kz-render}`（api 走 kz-render 导出图片，决策 #45 的方向随批 5b 调整，待 ADR 落档；CardSource 资产源装配仍走 kz-media）；kz-core/kz-store/kz-render/kz-media 之间零互相依赖（core 依赖谁都不依赖）。**`kz-render` 不依赖 egui 与任何 kz crate**（纯像素合成边界由编译器守住；kz-media 仅 dev-dependencies 借 `encode_png_rgba` 造测试夹具，不进生产依赖图）。
 
 **平台无关纪律**（移动端复用的前提）：core/store/media 不碰平台 API；路径/时钟/随机数注入；文件系统走 store 的 trait。
 
@@ -64,7 +65,7 @@ karzsland.exe（单进程，三态，决策 #21/#28）
 - 旧库（根见本机路径表 `paths.legacy_db_dir`）是只读参照，不许改动
 - 两个外部资源目录也是只读参照，不拷贝、不改动：公式原件（根见本机路径表 `paths.formulas_dir`）、diykard 原件（根见本机路径表 `paths.kards_diy_dir`）
 - `AGENTS.md` 保持 ≤120 行（知识进 docs/，不往里堆）
-- crate 依赖方向见 §2，禁止反向依赖与 crate 间横向依赖（core/store/media 互不依赖）
+- crate 依赖方向见 §2，禁止反向依赖与 crate 间横向依赖（core/store/render/media 互不依赖；render 另有不依赖 egui 的硬边界）
 
 ## 6. 常用命令
 
@@ -86,3 +87,5 @@ karzsland.exe（单进程，三态，决策 #21/#28）
 - 架构级决策（不可逆/影响多处）：追加 `docs/decisions/`（一条一个文件，见 INDEX），**必须带放弃的方案**
 - 碰到新坑：追加 `docs/gotchas.md`
 - API 字段变动：先改 `docs/tech/api-contract.md` 再动代码
+
+> 变更记录：2026-12-19 批 5b——接口层改经 `kz-render` 导出图片（原决策 #45 的依赖方向随之调整，待 ADR 落档）；`kz-media` 职责收窄为 egui 纹理池 / worker 池 / 缩略图缓存。

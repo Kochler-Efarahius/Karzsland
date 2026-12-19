@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/kz-core",
     "crates/kz-store",
+    "crates/kz-render",
     "crates/kz-media",
     "crates/kz-api",
     "crates/kz-app",
@@ -26,6 +27,9 @@ thiserror = "2"
 tracing = "0.1"
 zip = { version = "9.9.0", default-features = false }
 egui = "0.38"
+# 批 5b 拆 kz-render 后两个 crate 声明 → 按「≥2 crate 上提」规则入 workspace（版本逐字同批 5a-4 记录）。
+ab_glyph = "0.2"
+tiny-skia = "0.11"
 
 [workspace.lints.clippy]
 all = "warn"

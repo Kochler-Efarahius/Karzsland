@@ -11,7 +11,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use kz_core::index::OfficialData;
-use kz_media::deck_image as deck_img;
+use kz_render::deck_image as deck_img;
 
 use crate::error::ApiError;
 

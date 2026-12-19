@@ -12,11 +12,8 @@ egui = { workspace = true }
 image.workspace = true
 # 缓存条目恒为 Stored（无压缩），全部压缩后端（deflate/zstd/bzip2）砍掉
 zip = { workspace = true }
-# T45 卡组图文字（标题/小字/总部标签）：ab_glyph 已在依赖树里（epaint 同版本 0.2.33，
-# 决策 #45 口径的「构建图零新增」）——显式引用它做离屏字形光栅化，不再另引入 text 栈。
-ab_glyph = "0.2"
-# T74 DIY 卡面圆角裁剪：官方样张出自 canvas quadraticCurveTo 圆角路径，其解析 AA
-# 与手写超采样在弧上差 ~10-100 个 alpha（实测 49 像素差值>2、最大 139）。
-# tiny-skia = skia 同源扫描转换；0.11.4 已在依赖树（sctk-adwaita 传递依赖，同版本
-# 锁定）——直连零新增 crate。
-tiny-skia = "0.11"
+# 卡组图合成 / DIY 卡面渲染已拆 kz-render（批 5b，2026-12-19）；生产路径本 crate
+# 不调合成函数，唯一反向边 = 测试夹具借 encode_png_rgba 造 PNG 文件（仅 dev 构建）。
+
+[dev-dependencies]
+kz-render = { path = "../kz-render" }

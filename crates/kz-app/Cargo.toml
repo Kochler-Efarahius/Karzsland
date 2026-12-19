@@ -33,6 +33,8 @@ serde = { workspace = true, features = ["derive", "std"] } # 默认特性 std �
 serde_json = { workspace = true }
 kz-core = { path = "../kz-core" }
 kz-api = { path = "../kz-api", optional = true }
+# 批 5b（2026-12-19）：卡组图/DIY 离屏合成走 kz-render；kz-media 只留 egui 纹理池。
+kz-render = { path = "../kz-render" }
 kz-media = { path = "../kz-media" }
 # T26 用户库与数据安全基线（决策 #22）：user.db 打开/自愈装配 + Store 进 App（T27 起用）
 kz-store = { path = "../kz-store" }

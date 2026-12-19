@@ -348,7 +348,7 @@ impl DiyPage {
             let path = self.png_export_path.take().expect("刚判过 Some");
             match (&self.last_rgba, self.last_size) {
                 (Some(rgba), (w, h)) if w == state::CANVAS_W && h == state::CANVAS_H => {
-                    match kz_media::encode_png_rgba(rgba.as_raw(), w, h) {
+                    match kz_render::encode_png_rgba(rgba.as_raw(), w, h) {
                         Some(png) => match std::fs::write(&path, &png) {
                             Ok(()) => {
                                 self.notice =

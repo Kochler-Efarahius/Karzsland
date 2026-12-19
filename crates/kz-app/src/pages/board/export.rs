@@ -4,7 +4,7 @@
 //! 落点说明（任务卡原写 kz-media/src/board_export.rs）：sw 光栅化器在 kz-app，
 //! kz-media 不能依赖 kz-app（架构手册 §2 依赖方向）→ 按 T60 口径实现落 kz-app
 //! 侧（`pages/board/export.rs` 编排 + `sw/export.rs` 内存光栅入口），PNG 编码
-//! 复用 kz-media 的 image 依赖（[`kz_media::encode_png_rgba`]）——零新依赖、
+//! 复用 kz-render 的 image 依赖（[`kz_render::encode_png_rgba`]）——零新依赖、
 //! 不把 sw 下沉 kz-media。
 //!
 //! 旧版口径对照（boards.js `exportPng`）：bbox = 可见对象 `getBoundingRect(true,true)`
@@ -111,7 +111,7 @@ pub fn render_board_png(
     });
     let prims = ctx.tessellate(out.shapes, 1.0);
     let rgba = rasterize_prims_rgba(tex_seed, out.textures_delta, prims, w, h, 1.0);
-    kz_media::encode_png_rgba(&rgba, w, h).ok_or_else(|| "PNG 编码失败".to_owned())
+    kz_render::encode_png_rgba(&rgba, w, h).ok_or_else(|| "PNG 编码失败".to_owned())
 }
 
 #[cfg(test)]

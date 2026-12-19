@@ -10,11 +10,13 @@ workspace = true
 [dependencies]
 kz-core = { path = "../kz-core" }
 # 第二册（T32）：decks / settings 端点读写用户库——只经 kz-store 的出口（规则与界面同一份）。
-# 方向见架构手册 §2：kz-api → {kz-core, kz-store, kz-media}。
+# 方向见架构手册 §2：kz-api → {kz-core, kz-store, kz-media, kz-render}。
 kz-store = { path = "../kz-store" }
-# 第三册（T46）：导出卡组图走 kz-media 的像素合成（架构手册 §2 明确 api → media，
-# 决策 #45「api 调 media 是为了导出图片」）。
+# 第三册（T46）：卡图资产源（state.rs 的 CardSource 装配）仍走 kz-media。
 kz-media = { path = "../kz-media" }
+# 批 5b（2026-12-19）：导出卡组图 / 图片嗅探改走 kz-render 的离屏合成（决策 #45
+# 「api 调 media 是为了导出图片」的依赖方向随之调整，待 ADR 落档）。
+kz-render = { path = "../kz-render" }
 # HTTP 可选适配层（决策 #21：不是骨架；#58① 由 kz-app「serve」feature 门控引入，
 # 默认 GUI 构建不编译本 crate、零增量）。版本基线 #20：axum 0.8 / utoipa 6。
 axum = "0.8"

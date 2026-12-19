@@ -16,7 +16,7 @@ use kz_core::{
     index::OfficialData,
     model::Nation,
 };
-use kz_media::deck_image::{self as deck_img, DeckImageSpec, FontBytes, ImageSlot};
+use kz_render::deck_image::{self as deck_img, DeckImageSpec, FontBytes, ImageSlot};
 
 use crate::dto::*;
 use crate::error::{ApiError, ApiStatusResult, ErrorBody};

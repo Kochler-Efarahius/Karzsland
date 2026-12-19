@@ -1366,8 +1366,8 @@ impl App {
             return;
         }
         let (Some((w, h)), Some(ext)) = (
-            kz_media::image_dimensions(&bytes),
-            kz_media::image_ext(&bytes),
+            kz_render::image_dimensions(&bytes),
+            kz_render::image_ext(&bytes),
         ) else {
             self.toast.show(
                 ctx,
@@ -1429,7 +1429,7 @@ impl App {
         let date = &date[..10.min(date.len())];
         let title = self.board.title.trim();
         let title = if title.is_empty() { "白板" } else { title };
-        let file = kz_media::deck_image::image_file_name(title, date);
+        let file = kz_render::deck_image::image_file_name(title, date);
         let Some(path) = rfd::FileDialog::new()
             .add_filter("PNG 图片", &["png"])
             .set_file_name(&file)
@@ -3145,7 +3145,7 @@ impl App {
             return;
         };
         let date = kz_store::now_iso();
-        let file = kz_media::deck_image::image_file_name(&d.name, &date[..10.min(date.len())]);
+        let file = kz_render::deck_image::image_file_name(&d.name, &date[..10.min(date.len())]);
         let Some(path) = rfd::FileDialog::new()
             .add_filter("PNG 图片", &["png"])
             .set_file_name(&file)
@@ -3708,21 +3708,21 @@ impl App {
                 }
             })
             .collect();
-        let slots: Vec<kz_media::deck_image::ImageSlot<'_>> = core_slots
+        let slots: Vec<kz_render::deck_image::ImageSlot<'_>> = core_slots
             .iter()
             .zip(&owned)
             .map(|(s, (image, icon))| match s {
-                kz_core::DeckImageSlot::Card(_) => kz_media::deck_image::ImageSlot::Card {
+                kz_core::DeckImageSlot::Card(_) => kz_render::deck_image::ImageSlot::Card {
                     image: image.as_deref(),
                     icon: icon.as_deref(),
                 },
                 kz_core::DeckImageSlot::Hq { label, .. } => {
-                    kz_media::deck_image::ImageSlot::Frame {
+                    kz_render::deck_image::ImageSlot::Frame {
                         icon: icon.as_deref(),
                         label,
                     }
                 }
-                kz_core::DeckImageSlot::Blank { .. } => kz_media::deck_image::ImageSlot::Frame {
+                kz_core::DeckImageSlot::Blank { .. } => kz_render::deck_image::ImageSlot::Frame {
                     icon: icon.as_deref(),
                     label: "",
                 },
@@ -3740,16 +3740,16 @@ impl App {
         .unwrap_or_default();
         let subtitle = kz_core::deck::nation_line(deck.main_nation, deck.ally_nation, false);
         let fonts =
-            kz_media::deck_image::resolve_fonts(None, DECK_IMG_FONT_REGULAR, DECK_IMG_FONT_BOLD);
-        let spec = kz_media::deck_image::DeckImageSpec {
+            kz_render::deck_image::resolve_fonts(None, DECK_IMG_FONT_REGULAR, DECK_IMG_FONT_BOLD);
+        let spec = kz_render::deck_image::DeckImageSpec {
             title: &deck.name,
             subtitle: &subtitle,
             code: &code,
             slots: &slots,
         };
-        kz_media::deck_image::render_png(
+        kz_render::deck_image::render_png(
             &spec,
-            &kz_media::deck_image::FontBytes {
+            &kz_render::deck_image::FontBytes {
                 regular: &fonts.regular,
                 bold: &fonts.bold,
             },

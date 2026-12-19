@@ -2,7 +2,7 @@
 //!
 //! 管线（T70 mpsc + 任务 id 丢弃模式同构）：
 //! `改输入 → mark_dirty（35ms 防抖）→ 发 [`RenderJob`]（自增 id）→ 常驻工作线程
-//! latest-wins 排干 → [`kz_media::diy_render::render_card`] 出 1000×1404 RGBA →
+//! latest-wins 排干 → [`kz_render::diy_render::render_card`] 出 1000×1404 RGBA →
 //! mpsc 回主线程 → 帧首 [`super::DiyPage::poll`] 按 id 匹配采纳（过期丢弃）→
 //! 上传纹理`。计算在途界面照常响应；取消 = id 失配丢弃，在途跑完自然消亡。
 //!
@@ -11,17 +11,17 @@
 //! 仅 `fonts`——公开仓不含私字体，路径由 App 装配注入，本层不写死）。
 //!
 //! 插画传递：位图以 `Arc<RgbaImage>` 进任务（工作副本常驻，任务侧零解码）。
-//! [`ArtLayer`] 收 owned 位图（kz-media 公开面如此），每任务一次像素 memcpy——
-//! 与卡面合成同量级，挂账实机：若明显偏慢再给 kz-media 加 Arc 入口。
+//! [`ArtLayer`] 收 owned 位图（kz-render 公开面如此），每任务一次像素 memcpy——
+//! 与卡面合成同量级，挂账实机：若明显偏慢再给 kz-render 加 Arc 入口。
 //!
 //! 国家 / 兵种 → 素材名映射（T75 偏差 D8 的调用方职责，[`build_style`] 收口）：
 //! 旧版 renderCanvas L196-219 + frameAsset L112-124 口径——
 //! - 国标条：单位 = `{素材名}陆军`（中立 = `中立单位`）；指令 = 素材名；
-//! - 右上徽记 = 素材名（澳新映射英国由 [`kz_media::diy_render::nation`] 承担）；
+//! - 右上徽记 = 素材名（澳新映射英国由 [`kz_render::diy_render::nation`] 承担）；
 //! - 种类 = 兵种短名（反制 → `反制指令`）。
 //!
 //! 成品缩略（保存时）：416×585 = 官方卡图尺寸（旧版 thumbCanvas L500-508 口径），
-//! [`downscale_rgba`] 面积均值重采样 + [`kz_media::encode_png_rgba`]。
+//! [`downscale_rgba`] 面积均值重采样 + [`kz_render::encode_png_rgba`]。
 
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -29,7 +29,7 @@ use std::sync::Arc;
 
 use image::RgbaImage;
 use kz_core::diy::{diy_nation_code, DiyCardFull, DiyTemplateKind};
-use kz_media::diy_render::{self, nation, ArtLayer, CardStyle, DiyFonts, Template};
+use kz_render::diy_render::{self, nation, ArtLayer, CardStyle, DiyFonts, Template};
 
 use super::state::Mode;
 
@@ -326,7 +326,7 @@ pub fn base64_encode(bytes: &[u8]) -> String {
 
 /// 组 PNG data URL（保存缩略 / 插画落库共用格式）。
 pub fn png_data_url(rgba: &[u8], w: u32, h: u32) -> Option<String> {
-    let png = kz_media::encode_png_rgba(rgba, w, h)?;
+    let png = kz_render::encode_png_rgba(rgba, w, h)?;
     Some(format!("data:image/png;base64,{}", base64_encode(&png)))
 }
 
