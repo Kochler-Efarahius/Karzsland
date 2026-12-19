@@ -6,7 +6,7 @@ use crate::harness::*;
 #[test]
 #[ignore = "首页与卡组网格局部取证，仅写入本地 shots"]
 fn home_grid_evidence() {
-    let dir = Path::new("../../docs/07-验收/shots");
+    let dir = Path::new("../../local/shots/misc");
     std::fs::create_dir_all(dir).expect("截图目录");
     for (width, height, scale) in [(1440, 794, 100), (1440, 794, 125), (1024, 576, 125)] {
         let mut decks = deck_sample();

@@ -81,7 +81,7 @@ try {
     }
     Test-Payload
     $bytes = (Get-ChildItem $stage -File -Recurse | Measure-Object Length -Sum).Sum + 32MB
-    & $Compiler /Qp "/DSourceRoot=$root" "/DStage=$stage" "/DVersion=$version" "/DDest=$out" "/DChinese=$lang" "/DRequiredBytes=$bytes" "$PSScriptRoot/Karzsland.iss"
+    & $Compiler /Qp "/DSourceRoot=$root" "/DStage=$stage" "/DVersion=$version" "/DDest=$out" "/DChinese=$lang" "/DRequiredBytes=$bytes" "$PSScriptRoot/karzsland.iss"
     if ($LASTEXITCODE) { throw 'Inno Setup 编译失败。' }
     $setup = Join-Path $out "Karzsland-v$version-Setup.exe"
     if ([Diagnostics.FileVersionInfo]::GetVersionInfo($setup).ProductVersion.Trim() -notin $version,"$version.0") { throw '安装包版本不一致。' }

@@ -25,8 +25,8 @@
 //!
 //! 出处缩写：§6.1 = `D:\桌面\破解实验室\Kards-DIY\docs\diykard-apk-analysis.md`
 //! §6.1 图层表（12 层）；样张实测修正见
-//! `docs/07-验收/M9-DIY编辑器_diy/T74-可行性.md`；T75 文字层口径见同目录
-//! `T75-单位指令渲染.md`；T76 总部/闪卡口径见同目录 `T76-总部闪卡渲染.md`。
+//! `plan/tasks/active/m09-diy-editor/t74-feasibility.md`；T75 文字层口径见同目录
+//! `t75-unit-order-render.md`；T76 总部/闪卡口径见同目录 `t76-hq-flashcard-render.md`。
 
 pub mod card;
 pub mod composite;

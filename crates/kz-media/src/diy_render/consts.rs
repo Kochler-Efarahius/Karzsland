@@ -5,7 +5,7 @@
 //! 官方导出样张 `D:\桌面\破解实验室\Kards-DIY\_shots\exported_card.png`
 //! （SHA-256 fa302634…3812）逐像素反推。
 //! **改任何一项都必须先对样张实测，并把修正写进
-//! `docs/07-验收/M9-DIY编辑器_diy/T74-可行性.md` ③的修正表。**
+//! `plan/tasks/active/m09-diy-editor/t74-feasibility.md` ③的修正表。**
 
 /// 画布宽（§6：Canvas 1000×1404）。
 pub const CANVAS_W: u32 = 1000;

@@ -696,13 +696,13 @@ fn leave_flush_failure_keeps_board_session_then_retries() {
     assert_eq!(stored, 1, "重试应把对象落库");
 }
 
-// ===== 取证（#[ignore] 显式运行；PNG 落 docs/07-验收/M7-测评白板_board/shots/，
+// ===== 取证（#[ignore] 显式运行；PNG 落 local/shots/m07/，
 // 已 gitignore 不入库——决策 #51 纪律同 T53 探针）=====
 // 运行：cargo nextest run -p kz-app --test board_page t55_shots -- --ignored
 
 fn save(h: &mut Harness<'static, HeldApp>, name: &str) {
     let dir =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/07-验收/M7-测评白板_board/shots");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../local/shots/m07");
     std::fs::create_dir_all(&dir).expect("创建取证目录");
     let img = h.render().expect("kittest 渲染失败");
     img.save(dir.join(name)).expect("PNG 落盘失败");
@@ -1536,7 +1536,7 @@ fn t56_shots() {
     click_label(&mut h, "取消");
 }
 
-// ===== T58 取证（#[ignore] 显式运行；PNG 落 docs/07-验收/M7-测评白板_board/shots/，
+// ===== T58 取证（#[ignore] 显式运行；PNG 落 local/shots/m07/，
 // 已 gitignore 不入库——决策 #51 纪律同 T55/T56）=====
 // 运行：cargo nextest run -p kz-app --test board_page t58_shots -- --ignored
 
@@ -2162,7 +2162,7 @@ fn card_rotate_handle_sets_rotation() {
     assert_near("撤销恢复 0°", rot, 0.0, 1.0);
 }
 
-// ===== T57 取证（#[ignore] 显式运行；PNG 落 docs/07-验收/M7-测评白板_board/shots/）=====
+// ===== T57 取证（#[ignore] 显式运行；PNG 落 local/shots/m07/）=====
 // 运行：cargo nextest run -p kz-app --test board_page t57_shots -- --ignored
 
 #[test]
@@ -2734,7 +2734,7 @@ fn board_delete_via_ui_cleans_images_dir() {
     assert!(dir_gone, "purge 应清图片目录");
 }
 
-// ===== T59/T60 取证（#[ignore] 显式运行；PNG 落 docs/07-验收/M7-测评白板_board/shots/，
+// ===== T59/T60 取证（#[ignore] 显式运行；PNG 落 local/shots/m07/，
 // 已 gitignore 不入库——决策 #51 纪律同 T55–T58）=====
 // 运行：cargo nextest run -p kz-app --test board_page t59_t60_shots -- --ignored
 
@@ -2831,7 +2831,7 @@ fn t59_t60_shots() {
     };
     assert!(probe_red, "导出样张应含真实图片像素（纹理 → sw 光栅化器）");
     let dir =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/07-验收/M7-测评白板_board/shots");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../local/shots/m07");
     std::fs::create_dir_all(&dir).expect("创建取证目录");
     std::fs::write(dir.join("t60_export_sample.png"), &png).expect("样张落盘");
     eprintln!(
@@ -3151,7 +3151,7 @@ fn t62_home_continue_last_board() {
     });
 }
 
-/// T62 取证（#[ignore] 显式运行；PNG 落 docs/07-验收/M7-测评白板_board/shots/，
+/// T62 取证（#[ignore] 显式运行；PNG 落 local/shots/m07/，
 /// 已 gitignore 不入库——决策 #51 纪律同 T55–T60）。
 /// 运行：cargo nextest run -p kz-app --test board_page t62_shots -- --ignored
 #[test]

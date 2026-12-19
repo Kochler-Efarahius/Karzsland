@@ -1,5 +1,5 @@
 //! T45 卡组图取证：宇 宙 苏（官方版式）/ Leo·中跳（与旧版同卡组并排）/ DIY 分支 /
-//! 长代码换行。产物落 `docs/07-验收/M5-导入导出与卡组图/shots/`（已 gitignore，决策 #51）。
+//! 长代码换行。产物落 `local/shots/m05/`（已 gitignore，决策 #51）。
 //!
 //! Leo·中跳 的卡表来自旧库 `05_KARDS 工作台/data/user.db`（只读查询，2026-12-14）。
 
@@ -23,7 +23,7 @@ fn data_dir() -> PathBuf {
 }
 
 fn shots_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/07-验收/M5-导入导出与卡组图/shots")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../local/shots/m05")
 }
 
 fn load_all() -> OfficialData {
@@ -341,7 +341,7 @@ fn renders_sample_and_leo_with_style_facts() {
 /// T80 卡组图 DIY 分支取证（产品 100/101）：含 DIY 卡的卡组——总部第 1 格、卡牌
 /// 第 2 格起、不足 10 张的行后面空位线框；库内 DIY 卡槽画缩略卡图、缺 DIY 码槽 =
 /// 线框 + 主国图标；末行卡组码带 `|DIY|` 段后变长 → 副标题实测换行（标题区加高、
-/// 卡图整体下移）。产物 = `docs/07-验收/M9-DIY编辑器_diy/shots/`。
+/// 卡图整体下移）。产物 = `local/shots/m09/`。
 ///
 /// 槽位装配 = app.rs `render_deck_png` 同源（官方段走卡图容器；库内码 = 缩略
 /// 字节直读；缺卡码 = 线框 + 主国图标）。
@@ -351,7 +351,7 @@ fn diy_deck_image_hq_first_wrap_and_missing_frame() {
     use kz_core::deckcode::{build_code_with_diy, DIY_SEG};
     let data = load_all();
     let shots =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/07-验收/M9-DIY编辑器_diy/shots");
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../local/shots/m09");
     std::fs::create_dir_all(&shots).expect("建 shots 目录");
 
     // 库内 DIY 卡缩略（416×585 双色条纹 PNG = 成品缩略字节等价物，只驻内存）。

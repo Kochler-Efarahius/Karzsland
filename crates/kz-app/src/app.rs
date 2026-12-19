@@ -172,7 +172,8 @@ const DECK_IMG_FONT_BOLD: &[u8] =
 /// KARZS_FONT_DIR 仍可覆盖为全量 TTF（调试新字形用）。
 /// 缺字回退 = egui 内置字体链（default_fonts feature 保留）：微软雅黑为 .ttc、
 /// ab_glyph 不支持直接加载，任务卡原「系统雅黑兜底」以此替代（T08 验收 = cmap
-/// 覆盖断言 + 卡名全渲染快照目测，见 07-验收/M2/T08）。
+/// 覆盖断言 + 卡名全渲染快照目测，见
+/// `archive/2026-12-19-restructure/acceptance/m02-home-shell/T08-字体子集.md`）。
 pub fn dev_fonts() -> egui::FontDefinitions {
     const SUBSET_REGULAR: &[u8] =
         include_bytes!("../assets/fonts/SourceHanSansSC-Regular.subset.ttf");

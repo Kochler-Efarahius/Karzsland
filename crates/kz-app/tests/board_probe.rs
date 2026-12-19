@@ -20,7 +20,7 @@
 //! 运行（坑 #57：不要 cargo test 并行跑）：
 //! `cargo nextest run -p kz-app board_probe -- --ignored`
 //! 或 `cargo test -p kz-app --test board_probe -- --ignored --test-threads=1`
-//! 截图落 `docs/07-验收/M7-测评白板_board/shots/`（已 gitignore）。
+//! 截图落 `local/shots/m07/`（已 gitignore）。
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -614,7 +614,7 @@ fn state<'a>(h: &'a Harness<'static, Shared>) -> std::sync::MutexGuard<'a, Board
 }
 
 fn shots_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/07-验收/M7-测评白板_board/shots")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../local/shots/m07")
 }
 
 fn save(h: &mut Harness<'static, Shared>, name: &str) {

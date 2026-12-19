@@ -3,7 +3,7 @@
 //! 非 ignore 单测不依赖外部样张（尺寸 / 圆角 mask / 常量数值）；
 //! `probe_default_unit_matches_reference` 为 `#[ignore]` 取证测试——依赖本机
 //! 素材与样张，手动 `cargo test -p kz-media --test diy_render_probe -- --ignored --nocapture`
-//! 运行，产出（渲染图 / 热图 / 并排图）落 `docs/07-验收/M9-DIY编辑器_diy/shots/`。
+//! 运行，产出（渲染图 / 热图 / 并排图）落 `local/shots/m09/`。
 //!
 //! **最终阈值口径（T74 收敛轮 + 主会话拍板 2026-12-17，详见 T74-可行性.md）**：
 //! 浏览器 canvas clip 走 skia *analytic* AA（覆盖度任意值），tiny-skia 只有 16 级
@@ -26,7 +26,7 @@ fn card_make_dir() -> PathBuf {
 
 /// 取证产物目录（入库）。
 fn shots_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/07-验收/M9-DIY编辑器_diy/shots")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../local/shots/m09")
 }
 
 // ===== 不依赖样张的单测 =====

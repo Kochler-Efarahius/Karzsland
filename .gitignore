@@ -12,14 +12,10 @@
 /target/
 # Rust 构建备份
 **/*.rs.bk
-# 官方卡图：不入库、仅本地（决策 #52），正式形态 = 容器 data/cards.zip（WebP，决策 #100）；
-# 旧散图目录与容器均不入库，克隆后自备容器
-/data/卡牌图片_images/
+# 官方卡图容器：不入库、仅本地（决策 #52/#100），克隆后自备容器
 /data/cards.zip
 # DIY 制卡商业字体（决策 #46：公开仓用 OFL 替代，原版仅本地）
 /data/diy-assets/fonts-private/
-# 最近一版发行产物落点（旧根目录 /dist/；过渡期，批 3 后产物移 local/dist、本条可移除）
-/dist/
 # 移动端构建产物（客户端_clients/ 为预留占位，开工后生效）
 客户端_clients/安卓_android/build/
 客户端_clients/安卓_android/.gradle/
@@ -36,12 +32,6 @@
 # ---- 过渡期规则（重构完成前仍需要；批 N 后移除）----
 # 程序唯一可写区（决策 #29）：批 3 迁 local/userdata/ 后移除本条
 /用户数据_user/
-# 发行产物旧落点：批 3 迁 local/dist/ 后移除本条
-/发行产物/
-# 验收取证材料（单张最大 3.5MB，历史体积膨胀主因）：批 3 迁 local/shots/ 后移除这三条
-docs/07-验收/shots/
-docs/07-验收/anim-lab/
-docs/07-验收/**/*.png
 
 # ---- 机器相关（本机工具状态，不入库）----
 /.idea/

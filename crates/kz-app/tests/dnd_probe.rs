@@ -12,7 +12,7 @@
 //! T37 落地后删或转成回归测试。
 //!
 //! 运行：`cargo test -p kz-app --test dnd_probe -- --ignored --nocapture`
-//! 截图落 `docs/07-验收/M4-编辑器_deck-editor/shots/`（已 gitignore）。
+//! 截图落 `local/shots/m04/`（已 gitignore）。
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -413,7 +413,7 @@ fn harness() -> Harness<'static, Shared> {
 
 fn save(h: &mut Harness<'static, Shared>, name: &str) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../docs/07-验收/M4-编辑器_deck-editor/shots");
+        .join("../../local/shots/m04");
     std::fs::create_dir_all(&dir).expect("创建取证目录");
     let img = h.render().expect("kittest 渲染失败");
     img.save(dir.join(name)).expect("PNG 落盘失败");
