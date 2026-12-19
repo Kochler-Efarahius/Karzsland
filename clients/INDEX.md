@@ -17,7 +17,7 @@ clients/
 - **首次内容来源**：UniFFI 生成的 Kotlin / Swift 绑定 + Gradle / Xcode 工程骨架。
 - **平台编译目标**（移动端开工时再安装，现在不装）：Android `aarch64-linux-android` 等 + cargo-ndk；iOS `aarch64-apple-ios`。
 
-### 平台无关纪律（移动端能复用的前提，决策 #8）
+### 平台无关纪律（移动端能复用的前提，决策 #130）
 
 > 路径 / 时钟 / 随机数一律由外部注入，不直接调用平台 API；
 > 文件系统访问全部走 kz-store 的 trait，而不是散落的 std::fs。

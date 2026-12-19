@@ -23,3 +23,7 @@ superseded-by:
 
 保留手动存档（agent 汇报后等双击——40 提交积压未推即其代价）；只 commit 不 push 的半自动中间态；agent 每次上传前问需求方（每轮多一次打断）
 
+## 修订记录（2026-12-20）
+
+- 被 #121 修订：②脚本现名与位置为 `tools/git/manual_push.ps1` 与 `make_push_shortcut.ps1`（脚本归 `tools/` 五类、英文文件名）；③不入库红线扩为三区整目录（plan / archive / local，见 #121），原列条目并入其中。①自动 commit + push 口径不变。
+

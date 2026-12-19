@@ -21,3 +21,7 @@ superseded-by:
 
 ①素材 gitignore 不入库(需求方否,拍板入仓)/②移植 skia analytic AA(成本与收益不成比例)/③重导样张(唯一基准不可再生)/⑦迁移 v6 加 is_diy 列(mode 列已在)/⑩独立探针 crate(T66 先例,本次产物可直接演化不废弃)
 
+## 修订记录（2026-12-20）
+
+- 被 #131 修订：⑩探针产物落点改 `kz-render/src/diy_render/`（diy_render 与探针测试已随 kz-render 拆分迁出 kz-media）。其余条款不变。
+

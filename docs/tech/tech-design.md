@@ -137,12 +137,12 @@ kz-store 定义 `trait OfficialSource`：v1 唯一实现 `LocalFiles`（读 data
 | 约定 | 内容 |
 |---|---|
 | 目录结构 | crates 职责见 §1 图：kz-core / kz-store / kz-render / kz-media / kz-api / kz-sw / kz-app |
-| 命名 | 代码遵循 rust-skills 规则（类型 CamelCase、函数 snake_case、禁 Service/Manager 空词）；**卡牌 id 保持数据原样（snake_case，外部契约不改编）**；文档名 = 中文名_英文名（决策 #16） |
+| 命名 | 代码遵循 rust-skills 规则（类型 CamelCase、函数 snake_case、禁 Service/Manager 空词）；**卡牌 id 保持数据原样（snake_case，外部契约不改编）**；文档名 = 英文小写（决策 #126） |
 | 错误处理 | 库 crate（core/store/media）用 thiserror 定义 KzError 系；应用/接口层用 anyhow + context；API 错误体统一 `{"error":{"code","message"}}`，code 为稳定标识；生产路径禁 unwrap（expect 仅限注释过的不变量） |
 | 状态管理 | egui App 单一结构持有全部状态，**禁全局 static**（api-avoid-statics）；共享 Store 用 `Arc<RwLock<>>`，锁内不做 IO/长计算 |
 | 环境变量 | `KARZS_DATA_DIR`（默认 exe 旁 `data/`，纯官方只读）、`KARZS_USER_DIR`（默认用户数据根 `userdata/`，程序唯一可写区）、`KARZS_PORT`（默认 8787，仅显式监听时用）、`KARZS_FONT_DIR`（默认字体库路径）、`RUST_LOG`（默认 info）。CLI 参数 > 环境变量 > 默认值 |
 | 日志 | tracing + tracing-subscriber → `userdata/logs/karzsland.log`（5MB 轮转留 1 份）+ stderr；API 每请求一行结构化字段（路径/耗时/状态码），不记敏感数据 |
-| 平台无关 | kz-core/kz-store/kz-render/kz-media 禁止调用平台 API；路径/时钟/随机数全部注入——移动端复用的前提（决策 #8） |
+| 平台无关 | kz-core/kz-store/kz-render/kz-media 禁止调用平台 API；路径/时钟/随机数全部注入——移动端复用的前提（决策 #130） |
 | MSRV | rust-version = "1.100"（本机与 CI 同版本，单机项目不追向下兼容） |
 | 测试 | kz-core 规则/编解码用 golden 测试锁死（样例「宇 宙 苏」往返 + 规则矩阵）；store 用临时目录集成测试；API 用 axum 测试客户端契约测试；数据基线断言 1745/403/可构筑 1612（仅官方卡，决策 #32） |
 

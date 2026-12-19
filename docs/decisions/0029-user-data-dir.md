@@ -21,3 +21,7 @@ superseded-by:
 
 留 data/user/、进 %APPDATA%
 
+## 修订记录（2026-12-20）
+
+- 被 #127 修订：目录名由 `用户数据_user` 改为 `userdata`，旧名目录存在则沿用、不迁移；开发机在 `local/userdata/`，安装版在 `%LOCALAPPDATA%\Karzsland\userdata`；`data/` 纯只读无例外的口径不变。
+

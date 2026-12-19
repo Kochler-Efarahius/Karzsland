@@ -21,3 +21,7 @@ superseded-by:
 
 kz-api 加 HTTP 端点（违反 #21）、进程内 PrintWindow（坑 #24）、纯外部 UIA
 
+## 修订记录（2026-12-20）
+
+- 被 #127 修订：正文中的 `用户数据_user/dev/shots/` 落点改为现口径——取证产物落 `local/shots/`（不入库），开发机用户数据在 `local/userdata/`；双通道机制本身不变。
+

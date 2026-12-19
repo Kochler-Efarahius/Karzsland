@@ -29,7 +29,7 @@
 | 5 | 2026-12-09 | 只迁官方数据，用户库从零 | accepted | [0005-official-data-only.md](0005-official-data-only.md) |
 | 6 | 2026-12-09 | API = /api/v1 契约 | accepted | [0006-api-v1-openapi.md](0006-api-v1-openapi.md) |
 | 7 | 2026-12-09 | 官方数据 jsonl+卡图唯一事实源 | accepted | [0007-official-source-jsonl.md](0007-official-source-jsonl.md) |
-| 8 | 2026-12-09 | 移动端预留 kz-ffi 占位 | accepted | [0008-mobile-ffi-placeholder.md](0008-mobile-ffi-placeholder.md) |
+| 8 | 2026-12-09 | 移动端预留 kz-ffi 占位 | superseded | [0008-mobile-ffi-placeholder.md](0008-mobile-ffi-placeholder.md) |
 | 9 | 2026-12-09 | 需求采访细项取舍 | superseded | [0009-interview-tradeoffs.md](0009-interview-tradeoffs.md) |
 | 10 | 2026-12-09 | 违规卡硬拦 + 原因提示 | superseded | [0010-invalid-card-hard-block.md](0010-invalid-card-hard-block.md) |
 | 11 | 2026-12-09 | GitHub 推送目标待重定 | superseded | [0011-push-target-tbd.md](0011-push-target-tbd.md) |
@@ -37,7 +37,7 @@
 | 13 | 2026-12-09 | 违规卡 = 置灰禁用 | accepted | [0013-invalid-card-disabled.md](0013-invalid-card-disabled.md) |
 | 14 | 2026-12-09 | 今日一卡点击 = 仅跳卡牌库 | superseded | [0014-daily-card-click.md](0014-daily-card-click.md) |
 | 15 | 2026-12-09 | 数据安全 = 仅手动备份 | superseded | [0015-manual-backup-only.md](0015-manual-backup-only.md) |
-| 16 | 2026-12-09 | 文件命名「中文名_英文名」规则 | accepted | [0016-file-naming-convention.md](0016-file-naming-convention.md) |
+| 16 | 2026-12-09 | 文件命名「中文名_英文名」规则 | superseded | [0016-file-naming-convention.md](0016-file-naming-convention.md) |
 | 17 | 2026-12-09 | 渲染后端 = wgpu；glow 后备 | superseded | [0017-render-backend-wgpu.md](0017-render-backend-wgpu.md) |
 | 18 | 2026-12-09 | 字体 = 构建期子集 + 系统兜底 | accepted | [0018-font-subset-build.md](0018-font-subset-build.md) |
 | 19 | 2026-12-09 | 用户库 = SQLite 整存整取 | accepted | [0019-user-db-sqlite.md](0019-user-db-sqlite.md) |
@@ -47,7 +47,7 @@
 | 23 | 2026-12-09 | 架构手册为 agent 常驻入口 | accepted | [0023-architecture-handbook.md](0023-architecture-handbook.md) |
 | 24 | 2026-12-09 | GitHub 推送目标落定 | accepted | [0024-github-push-target.md](0024-github-push-target.md) |
 | 25 | 2026-12-09 | 质量目标四准绳立档 | accepted | [0025-quality-goals.md](0025-quality-goals.md) |
-| 26 | 2026-12-09 | 目录命名分层规则 | accepted | [0026-dir-naming-layers.md](0026-dir-naming-layers.md) |
+| 26 | 2026-12-09 | 目录命名分层规则 | superseded | [0026-dir-naming-layers.md](0026-dir-naming-layers.md) |
 | 27 | 2026-12-09 | 官方数据解析归属 kz-core | accepted | [0027-official-data-in-core.md](0027-official-data-in-core.md) |
 | 28 | 2026-12-09 | serve 永远无窗三态口径 | accepted | [0028-serve-headless.md](0028-serve-headless.md) |
 | 29 | 2026-12-09 | 用户数据移出 data/ 平级目录 | accepted | [0029-user-data-dir.md](0029-user-data-dir.md) |
@@ -142,3 +142,18 @@
 | 118 | 2026-12-17 | P7 软件窗口提交策略 | accepted | [0118-p7-frame-present.md](0118-p7-frame-present.md) |
 | 119 | 2026-12-17 | M11 Windows 交付规划 | accepted | [0119-m11-delivery-plan.md](0119-m11-delivery-plan.md) |
 | 120 | 2026-12-18 | M11 v1.0.0 本地两包发布 | accepted | [0120-m11-release-packages.md](0120-m11-release-packages.md) |
+| 121 | 2026-12-19 | 入库口径：三区整目录不入库 | accepted | [0121-untracked-zones.md](0121-untracked-zones.md) |
+| 122 | 2026-12-19 | 英文化范围与发行契约 | accepted | [0122-english-release-contract.md](0122-english-release-contract.md) |
+| 123 | 2026-12-19 | 代码范围：顺带整理 crate 结构 | accepted | [0123-crate-cleanup-scope.md](0123-crate-cleanup-scope.md) |
+| 124 | 2026-12-19 | 取消按日进度日志 | accepted | [0124-progress-log-cancelled.md](0124-progress-log-cancelled.md) |
+| 125 | 2026-12-19 | 决策记录升级 ADR 目录 | accepted | [0125-adr-directory.md](0125-adr-directory.md) |
+| 126 | 2026-12-19 | 文件名全英文与功能区 INDEX | accepted | [0126-english-filenames-index.md](0126-english-filenames-index.md) |
+| 127 | 2026-12-19 | 旧用户数据不迁移 | accepted | [0127-legacy-userdata-reuse.md](0127-legacy-userdata-reuse.md) |
+| 128 | 2026-12-19 | 存量清理 | accepted | [0128-stock-cleanup.md](0128-stock-cleanup.md) |
+| 129 | 2026-12-19 | 不拆 App、不整理长函数 | accepted | [0129-no-app-split.md](0129-no-app-split.md) |
+| 130 | 2026-12-19 | crate 基础项四件 | accepted | [0130-crate-basics.md](0130-crate-basics.md) |
+| 131 | 2026-12-19 | 纯合成拆出 kz-render | accepted | [0131-kz-render-split.md](0131-kz-render-split.md) |
+| 132 | 2026-12-20 | kz-store 的 diy.rs 拆目录模块 | accepted | [0132-diy-module-split.md](0132-diy-module-split.md) |
+| 133 | 2026-12-20 | 渲染器 sw 独立成 kz-sw | accepted | [0133-kz-sw-split.md](0133-kz-sw-split.md) |
+| 134 | 2026-12-19 | 本机配置不入库 | accepted | [0134-local-machine-config.md](0134-local-machine-config.md) |
+| 135 | 2026-12-19 | 入口层预算与文档门禁 | accepted | [0135-doc-budget-gate.md](0135-doc-budget-gate.md) |

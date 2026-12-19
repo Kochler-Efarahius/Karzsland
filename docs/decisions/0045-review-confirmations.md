@@ -21,3 +21,7 @@ superseded-by:
 
 继续挂复审；各拟定点另一条路
 
+## 修订记录（2026-12-20）
+
+- 被 #131 修订：「kz-api 可依赖 kz-media」中导出图与图片嗅探改走 kz-render；kz-api → kz-media 只剩 CardSource 资产源装配。其余条款不变。
+
