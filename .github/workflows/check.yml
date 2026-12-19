@@ -12,6 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: pwsh -NoProfile -File ./tools/check/check_sync.ps1
+      - run: python tools/check/check_repo.py --ci
       - run: rustup target add aarch64-linux-android
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace
