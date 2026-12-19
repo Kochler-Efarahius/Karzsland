@@ -20,7 +20,7 @@
 - [字体与素材](#字体与素材)（11 条）
 - [发布与上传](#发布与上传)（3 条）
 - [文档与协作](#文档与协作)（2 条）
-- [仓库重构实踩（2026-12-19）](#仓库重构实踩（2026-12-19))（#125–#138）
+- [仓库重构实踩（2026-12-19）](#仓库重构实踩（2026-12-19))（#125–#140）
 
 ## 构建与环境
 
@@ -40,6 +40,8 @@
 | 66 | **`tests/<name>/` 目录既是测试模块目录又是黄金图目录——`rm -rf` 会连入库资产一起删**（C8 拆分实踩）：把 `tests/snapshots` 整个删掉重建，38 张 `.png` 基线一并消失，首跑报 Missing snapshot；黄金图是入库资产（决策 #55②），删除前不在 %TEMP% 保护范围 | 拆分测试目录前先 `git ls-files crates/kz-app/tests/<dir>` 确认目录里有入库资产；误删用 `git checkout -- <dir>` 恢复（未入库的 `.new.png` 另删）；模块目录与基线目录同处是现状约定，别随手清空 |
 | 67 | **`cargo check --workspace --all-targets` 会用到过期的 kz-core rlib，单包检查却是绿的**（C 轮开工基线实踩）：报 `cannot find function cap_cards in module kz_core::deck`，`cargo check -p kz-app` 与 `-p kz-core` 均通过；`cargo check -p kz-core` 重编后仍不复用给 workspace 单元，最终 `touch crates/kz-core/src/deck.rs` 才强制重建、全绿 | 基线门禁先跑 `--workspace --all-targets`；出现「某 crate 找不到明明存在的函数/类型」且单包检查正常 → 先 `touch` 该 crate 的源文件强制重建再判断，不要改代码迁就报错 |
 | 68 | **拆分方法时把返回值的尾表达式留在 `#[cfg(debug_assertions)]` 下 = release 编译不过而 debug 全绿**（C 轮收尾实踩）：C1 从 `ui()` 切出的 `splash()` 以 `#[cfg(debug_assertions)] true` 结尾，release 下 cfg 掉后函数返回 `()`，`cargo check -p kz-app --release` 报 E0308（debug 的 `check`/`nextest`/clippy 全部绿，release exe 从 C1 起就编不出来） | 拆分带返回值的方法后**必须额外跑一次 `cargo check --release`**（门禁四件套：check / nextest / snapshots / clippy 都是 debug）；`cfg(debug_assertions)` 只用于调试钩子，不要挂在决定返回值/主流程的表达式上 |
+| 139 | **搬文件保引用路径的 re-export 垫片写 `pub use kz_sw::style;`（模块名 re-export）不等于把符号并入本模块**（#136 白板渲染链下沉实踩）：`crate::style::X` 解析到 kz-app 的 `style` 文件模块本体（内容只有一条 use），报 1266 个 E0425「cannot find value in module style」——模块名 re-export 只产生 `crate::style::style::X` 这条深层路径 | 垫片要用 glob：`pub use kz_sw::style::*;` 把符号并入模块本体，`crate::style::X` 才解析得到；搬完跑 `cargo check --workspace --all-targets`（垫片影响全部引用方，单包 check 不够） |
+| 140 | **`check_sync.ps1` 按 `git ls-files --cached`（索引清单）读工作区文件**（#136 实踩）：文件搬移未提交期间（工作区已删、索引里旧路径还在）校验②对旧路径报 FileNotFoundException，看起来像脚本坏了 | 文件移动先提交 rename、再跑校验②；校验报「找不到文件」先 `git status` 看有没有未提交的 rename，不要改脚本迁就暂态 |
 
 ## 测试与快照
 

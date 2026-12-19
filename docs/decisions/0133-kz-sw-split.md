@@ -31,3 +31,7 @@ superseded-by:
 ## 落地情况
 
 解回调 = b923e93（15 文件，sw 零 app 符号）；搬 crate = 16cbf31（23 路径，`kz-sw → {egui, egui-winit, winit, softbuffer, rayon}`）；三方交替五轮六项比值 0.957–1.034 全过。
+
+## 修订记录
+
+- 2026-12-20 · #136：本文「HTTP 侧 PNG 导出仍返回 501；渲染器独立后是否放开，未决」已决——白板离屏渲染链（画布绘制 + 导出编排 + 设计 tokens）下沉 kz-sw 后放开为正式实现；「不依赖任何 kz crate」的边界同步修订为 `kz-sw → {kz-core, kz-media, kz-render, image}`（屏显帧渲染路径仍零 kz 依赖）。状态不变（accepted）。

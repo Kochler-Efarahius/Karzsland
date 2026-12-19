@@ -56,9 +56,9 @@
 - 数据：1745 卡 / 403 关系 / 可构筑 1612（#32/#33：官方卡含预备；老兵、衍生物不可构筑）。
 - 卡组规则：39 主卡 + 总部占位 1；盟国必选且 ≠ 主国（#30）。
 - 范围（#35–#37）：旧版 9 页全部功能；唯一行为改动 = 违规卡置灰；修订（#39–#44）：动效 M-01–M-18、顶栏全局搜索、卡组库一行 8 列、卡组图四处修订、快捷键可改、两个外部参照目录。
-- 设计三层基准（#49）：语言层 YSL 四关键词 + 布局层样机 + 数值层交互源；tokens 唯一落点 `crates/kz-app/src/style.rs`。
-- 门禁基线（2026-12-20，重构后终门禁）：nextest 702 通过 / 0 失败 / 18 跳过；clippy 0；fmt 0；release exe 12,980,736 B（`cargo build --locked -p kz-app --release` 口径）。
-- 体积（2026-12-20 实测，便携包解压后；卡图轻量化专项后的容器口径，决策 #100）：程序主体 ≈124.2 MB（exe 12.98 MB + data 111.2 MB，卡图容器 56.4 MB）。
+- 设计三层基准（#49）：语言层 YSL 四关键词 + 布局层样机 + 数值层交互源；tokens 唯一落点 `crates/kz-sw/src/style.rs`（#136 自 kz-app 下沉，kz-app 侧 re-export 垫片引用路径不变）。
+- 门禁基线（2026-12-20，#136 后）：nextest 705 通过 / 0 失败 / 18 跳过；clippy 0；fmt 0；release exe 12,993,024 B（`cargo build --locked -p kz-app --release` 口径）。
+- 体积（2026-12-20 实测，便携包解压后；卡图轻量化专项后的容器口径，决策 #100）：程序主体 ≈124.2 MB（exe 12.99 MB + data 111.2 MB，卡图容器 56.4 MB）。
 - 性能（M2 收口口径）：release 首帧 121 ms、稳态私有 74.6 MB、静止零重绘、动画期 151–165 fps、卡图浏览 0.2 s。
 - 性能目标缺口（性能专项 P8 交接口径）：端到端 100 ms 冷启动、完整离线包 <50 MB、稳定 144 fps 均未达标；内存尚无量化上限。
 - 版本基线（#20）：egui 0.38 / axum 0.8 / utoipa 6 / rusqlite 0.43 / image 0.25。
@@ -70,7 +70,7 @@
 - 上传口径：截图取证、`.idea/`、本机 bat、`data/cards.zip` 不入库只存本地（#51/#52）；agent 任务收尾自动 commit + push（#107）。
 - 产物落点唯一指引 = docs/extending.md「加东西放哪」；三区不入库 = plan/ / archive/ / local/，引用只写纯文本路径（#121）；入库路径全英文、功能区根 `INDEX.md` 固定格式（#126）。
 - 决策 = `docs/decisions/` ADR 一条一文件、正文写「决策 #N」（必须带放弃方案，#125）；坑 = `docs/gotchas.md` 追加；入口层预算与文档门禁七组（#135）；本机绝对路径不进库、脚本三级取值（#134）；按日进度日志已取消（#124）；发行契约英文（#122）。
-- crate 结构 = core / store / api / media / render / sw / app 七件（#123/#130–#132：删 kz-ffi、拆出 kz-render 与 kz-sw、拆分 store 的 diy 模块，债务清单见 `docs/tech/debt.md`）；渲染性能回归用新旧探针成对交替实测，判据 = 门禁页（cards / decks / diy）P50 帧间隔与 draw_ms 中位数比值 ≤1.05（#133）。
+- crate 结构 = core / store / api / media / render / sw / app 七件（#123/#130–#132：删 kz-ffi、拆出 kz-render 与 kz-sw、拆分 store 的 diy 模块；#136：白板离屏渲染链与设计 tokens 下沉 kz-sw，kz-api 新增 kz-sw 依赖边；债务清单见 `docs/tech/debt.md`）；渲染性能回归用新旧探针成对交替实测，判据 = 门禁页（cards / decks / diy）P50 帧间隔与 draw_ms 中位数比值 ≤1.05（#133）。
 - 书写约定：裸 `#N` 指决策、坑一律写「坑 #N」；引用不入库区（plan/、archive/、local/）只写纯文本路径，不做链接。
 
 ## 运行入口

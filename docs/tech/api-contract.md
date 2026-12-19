@@ -602,9 +602,27 @@ zip 导出→导入还原 = 同一测试内闭环断言）。`karzsland serve` �
 
 ## curl 实证（2026-12-16，契约测试直连 Router 同口径）
 
-第 6 册端点由契约测试直打真 Router + 临时用户库取证（1745 卡语料；compute→轮询→done、
-取消→丢弃、state 全链在同一测试内闭环）。`karzsland serve` 实跑与第三册同流程，
+第 5 册端点由契约测试直打真 Router + 临时用户库取证（1745 卡语料；软删→恢复→彻底删除
+的图片文件/目录断言在同一测试内闭环）。`karzsland serve` 实跑与第三册同流程，
 收口批（轮 5）实机清单统一补录。
+
+png 导出放开后的实跑补录（2026-12-20，决策 #136：`karzsland serve` 临时 KARZS_USER_DIR +
+端口 18799，调试构建）：
+
+```
+$ POST /api/v1/boards {}                          → 201（「测评白板 1」）
+$ POST /api/v1/boards/{id}/cards {"card_id":"war_production"}
+                                                  → 200 object_count=1
+$ GET  /api/v1/boards/{id}/export?format=png      → 200 bytes=128304
+    content-type: image/png
+    content-disposition: attachment; filename="board.png";
+                         filename*=UTF-8''%E6%B5%8B%E8%AF%84%E7%99%BD%E6%9D%BF%201-2026-12-19.png
+    （前 4 字节 89 50 4E 47 = PNG 魔数；尺寸 = 卡对象 220×308 + 40×2 留白）
+$ GET  /api/v1/boards/{id2}/export?format=png     → 409 {"error":{"code":"rule_rejected",
+    "message":"规则拒绝：白板为空，无法导出"}}（空白板）
+$ GET  …/export?format=svg                        → 400；板不存在 → 404
+进程按 PID 清理（netstat 找监听端口 PID → tasklist 核对映像名 → taskkill），临时根整删。
+```
 
 # 第 7 册 · DIY(T81,2026-12-17)
 

@@ -157,3 +157,4 @@
 | 133 | 2026-12-20 | 渲染器 sw 独立成 kz-sw | accepted | [0133-kz-sw-split.md](0133-kz-sw-split.md) |
 | 134 | 2026-12-19 | 本机配置不入库 | accepted | [0134-local-machine-config.md](0134-local-machine-config.md) |
 | 135 | 2026-12-19 | 入口层预算与文档门禁 | accepted | [0135-doc-budget-gate.md](0135-doc-budget-gate.md) |
+| 136 | 2026-12-20 | HTTP 侧白板 PNG 导出放开 | accepted | [0136-board-png-http-export.md](0136-board-png-http-export.md) |

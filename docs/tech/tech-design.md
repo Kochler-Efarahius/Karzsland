@@ -212,16 +212,16 @@ kz-store 定义 `trait OfficialSource`：v1 唯一实现 `LocalFiles`（读 data
 
 沿用既有分层：领域规则进 kz-core（纯函数零 IO），落盘进 kz-store，纯合成（无 GUI、无平台 API）进 kz-render（2026-12-19 批 5b 自 kz-media 拆出），像素与纹理进 kz-media，屏幕软渲染进 kz-sw（2026-12-20 批 5d-2 自 kz-app 拆出），界面进 kz-app，HTTP 进 kz-api。
 
-| 领域 | kz-core | kz-store | kz-render | kz-media | kz-app |
-|---|---|---|---|---|---|
-| 卡牌查询 | 筛选 / 排序 / 搜索 / 分面计数（从 cards.rs 下沉） | — | — | 纹理池（已有）、纯卡图裁切 | 卡牌库页 |
-| 卡组 | 模型、规则、`%%` 与文本卡表编解码 | decks 表、回收站 | 卡组图 4×10 PNG | — | 卡组库、新建、编辑器 |
-| 白板 | 对象模型（卡 / 便签 / 链接 / 笔迹 / 图片）与序列化 | boards 表、图片文件 | 导出 PNG 合成 | — | 画布交互 |
+| 领域 | kz-core | kz-store | kz-render | kz-media | kz-sw（#136 起） | kz-app |
+|---|---|---|---|---|---|---|
+| 卡牌查询 | 筛选 / 排序 / 搜索 / 分面计数（从 cards.rs 下沉） | — | — | 纹理池（已有）、纯卡图裁切 | — | 卡牌库页 |
+| 卡组 | 模型、规则、`%%` 与文本卡表编解码 | decks 表、回收站 | 卡组图 4×10 PNG | — | — | 卡组库、新建、编辑器 |
+| 白板 | 对象模型（卡 / 便签 / 链接 / 笔迹 / 图片）与序列化 | boards 表、图片文件 | 导出 PNG 编码 | 纹理装配 | 画布内容层绘制 + 离屏导出（#136 自 kz-app 下沉） | 画布交互（屏显复用 kz-sw 绘制） |
 | 数据分析 | F1–F36 引擎 | analysis_states 表 | — | — | 三栏、图表绘制 |
 | DIY | 模型、发号算法 | diy_* 表、缩略图文件 | 1000×1404 合成渲染 | — | 编辑器三栏 |
 | 设置 / 备份 | 设置键定义、默认值、校验 | settings 表、备份与恢复 | — | — | 设置页 |
 
-依赖方向要点：**kz-api 可调 kz-media 与 kz-render**（图片资产源装配走 kz-media；导出卡组图片、白板 PNG 的离屏合成走 kz-render），即 `kz-api → {core, store, media, render}`，仍是单向。
+依赖方向要点：**kz-api 可调 kz-media、kz-render 与 kz-sw**（图片资产源装配走 kz-media；导出卡组图片、图片嗅探走 kz-render；白板 PNG 导出走 kz-sw 的白板离屏渲染——决策 #136），即 `kz-api → {core, store, media, render, sw}`，仍是单向。
 
 ### 9.2 用户库全量表结构（已确认；表比 #19 的「三表」多，聚合内部用 JSON 列整存的原则不变）
 
