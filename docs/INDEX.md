@@ -17,7 +17,7 @@ docs/
 ├── gotchas.md          已知坑，按主题分节（坑 #N 编号永不复用）
 ├── decisions/          决策记录 ADR：一条一文件，入口 decisions/INDEX.md
 ├── spec/               产品规格（product-spec.md，验收标准按需查）
-├── tech/               技术设计 / 架构手册 / 接口契约
+├── tech/               技术设计 / 架构手册 / 接口契约 / 技术债清单
 ├── design/             设计对照_方案A / 动效规范
 └── reference/          第三级参考材料：卡牌 md 数据库 + AI 索引 + 旧版对照（入口 reference/INDEX.md）
 ```
@@ -42,7 +42,7 @@ docs/
 
 - `decisions/`：ADR，文件名 `NNNN-slug.md`，编号永不复用；status 三值 accepted / superseded / rejected；正文中出现的「本机路径表」指不入库的 `local/machine.json`。
 - `spec/`：产品规格全文；做任务时只查对应页面的「验收标准」节，不通读。
-- `tech/`：技术设计（tech-design.md）、架构手册（architecture.md，依赖方向 §2）、接口契约（api-contract.md，随里程碑追加）。
+- `tech/`：技术设计（tech-design.md）、架构手册（architecture.md，依赖方向 §2）、接口契约（api-contract.md，随里程碑追加）、技术债清单（debt.md，App 结构体与超长函数的现状与拆法草案，决策 #129）。
 - `design/`：界面任务按 ui-baseline.md 逐行打勾；动效按 motion-spec.md 编号打勾（证据口径 = 决策 #48）。
 - `reference/`：卡牌 md（1829 份，按国别目录）+ AI 索引 9 件 + 旧版对照；第三级材料按需查，入口 reference/INDEX.md。
 
