@@ -6,6 +6,9 @@ pub mod app;
 pub mod logging;
 pub mod pages;
 pub mod runtime;
+// winit 事件循环宿主（5d-1 自 sw/mod.rs 迁入）：建窗注入、App 构造与回填、退出保存、
+// 每帧 present 之后的帧后处理（首帧关启动页 / 白板导出 / KARZS_FPS 报表）。
+pub mod shell;
 #[cfg(windows)]
 pub mod splash;
 pub mod state;
@@ -16,7 +19,8 @@ pub mod widgets;
 #[cfg(all(debug_assertions, feature = "dev-shot"))]
 pub mod dev_shot;
 
-// 软渲染主路径（决策 #66：唯一渲染后端——glow/eframe 已删）。
+// 软渲染器（决策 #66：唯一渲染后端——glow/eframe 已删）：纯帧驱动 + 光栅化，
+// 零 app 符号（5d-1 解耦，5d-2 整体搬 kz-sw crate）。
 pub mod sw;
 
 // T23 内存拆账（KARZS_PERF=1 时随 5s perf 行打印）：计数分配器把「Rust 堆存活字节」

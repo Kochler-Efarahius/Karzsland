@@ -1,9 +1,19 @@
-//! draw 编排：一帧 = 输入 → App::ui → tess → TexturesDelta → 光栅化 → BitBlt。
+//! 帧驱动：一帧 = run_ui → 平台输出 → TexturesDelta → 视口命令 → tess → 光栅化 →
+//! BitBlt。事件循环 / UI 闭包 / 帧后处理在壳（kz-app `shell` 模块）——本文件只收
+//! egui 输出与 present 之间的渲染步骤，逐步对应解耦前 `SwApp::draw` 帧内段。
+
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+use egui::epaint::{ClippedPrimitive, Primitive};
+use egui_winit::State as EguiWinitState;
+use rayon::prelude::*;
+use winit::event_loop::ActiveEventLoop;
+use winit::window::Window;
 
 use super::raster::{apply_textures, mesh_bbox, rasterize_mesh, MeshBbox};
 use super::stats::*;
-use super::*;
-use egui::epaint::{ClippedPrimitive, Primitive};
+use super::{FrameInfo, FrameSeg, Renderer};
 
 pub(super) struct PreviousFrame {
     size: (u32, u32),
@@ -91,42 +101,30 @@ fn mesh_bounds(prims: &[ClippedPrimitive], ppp: f32) -> Vec<Option<MeshBbox>> {
         .collect()
 }
 
-impl SwApp {
-    pub(super) fn draw(&mut self, el: &ActiveEventLoop) {
-        let t0 = Instant::now();
-        // 只在取证时记录真实绘制调用，不加定时器，不触发重绘。
-        if self.trace_draw {
-            tracing::info!(at_ms = self.main_start.elapsed().as_millis() as u64, "draw");
-        }
-        // ── 输入 + UI（真实 App：与 bin/kittest 同一份渲染路径）──
-        let mut raw = self.egui_state.take_egui_input(&self.window);
-        // KARZS_FPS 测量钩子：每帧交替方向注入滚轮 → 首页吸附动画反向打断重定向
-        // （#57 语义）永不结束 → 30 帧窗口 = 纯动画期帧率口径（自动化可测）。必须
-        // 每帧注入：静止 = 无帧 = 帧内注入永不发生（首帧起爆后动画自持）。
-        if self.fps_log {
-            let dir = if self.frame_ms_n.is_multiple_of(2) {
-                -50.0
-            } else {
-                50.0
-            };
-            raw.events.push(egui::Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Point,
-                delta: egui::vec2(0.0, dir),
-                phase: egui::TouchPhase::Move,
-                source: egui::MouseWheelSource::Unknown,
-                modifiers: Default::default(),
-            });
-        }
+impl Renderer {
+    /// 一帧渲染。`frame_start` = 壳侧 draw 起点（差分 50ms 连绘窗口的基准，与解耦前
+    /// t0 同值）；`clear` = 清屏色（壳传 style::BG）；`ui` = 每帧 UI pass（泛型闭包，
+    /// 帧内零动态分发）。视口 Close 与零尺寸帧不 present（`presented = false`）。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn frame(
+        &mut self,
+        egui_state: &mut EguiWinitState,
+        window: &Window,
+        el: &ActiveEventLoop,
+        frame_start: Instant,
+        raw_input: egui::RawInput,
+        clear: egui::Color32,
+        ui: impl FnMut(&mut egui::Ui),
+    ) -> FrameInfo {
+        let mut seg = FrameSeg::default();
+
+        // ── UI（真实 App：与 bin/kittest 同一份渲染路径）──
         let seg_t0 = Instant::now();
-        let mut out = self.egui_ctx.run_ui(raw, |ui| self.app.ui(ui));
-        self.seg.ui += seg_t0.elapsed().as_secs_f32() * 1000.0;
+        let mut out = egui_state.egui_ctx().run_ui(raw_input, ui);
+        seg.ui += seg_t0.elapsed().as_secs_f32() * 1000.0;
 
         // ── 平台输出：光标 / 剪贴板 / OpenUrl / IME（评审 P3-8：IME 中文输入出口）──
-        self.egui_state.handle_platform_output_with_event_loop(
-            &self.window,
-            el,
-            out.platform_output,
-        );
+        egui_state.handle_platform_output_with_event_loop(window, el, out.platform_output);
 
         // ── 纹理（epaint 契约：绘制前应用 set / free，含 atlas 局部补丁语义）──
         let seg_t0 = Instant::now();
@@ -135,16 +133,16 @@ impl SwApp {
         // 已应用 → 显式 clear 免 Drop 的 debug_assert 误报（release 静默、debug panic；
         // S0 未暴露是因为 spike 只跑 release——eframe 同款纪律）。
         out.textures_delta.clear();
-        self.seg.tex += seg_t0.elapsed().as_secs_f32() * 1000.0;
+        seg.tex += seg_t0.elapsed().as_secs_f32() * 1000.0;
 
         // ── 视口命令（App 用到的全集：Visible / InnerSize 钳制 / OuterPosition / Close）──
         if let Some(vo) = out.viewport_output.get(&egui::ViewportId::ROOT) {
             let mut actions = Vec::new(); // Copy/Paste/Screenshot 本 App 不发，落地即弃
             egui_winit::process_viewport_commands(
-                &self.egui_ctx,
+                egui_state.egui_ctx(),
                 &mut self.viewport_info,
                 vo.commands.clone(),
-                &self.window,
+                window,
                 &mut actions,
             );
         }
@@ -154,21 +152,34 @@ impl SwApp {
             .contains(&egui::ViewportEvent::Close)
         {
             self.viewport_info.events.clear();
-            self.exit(el);
-            return;
+            return FrameInfo {
+                presented: false,
+                first_frame: false,
+                close_requested: true,
+                pixels_per_point: out.pixels_per_point,
+                size: (0, 0),
+                seg,
+            };
         }
         self.viewport_info.events.clear();
 
         // ── 光栅化 → softbuffer present ──
-        let sz = self.window.inner_size();
+        let sz = window.inner_size();
         let (w, h) = (sz.width, sz.height);
         if w == 0 || h == 0 {
-            return;
+            return FrameInfo {
+                presented: false,
+                first_frame: false,
+                close_requested: false,
+                pixels_per_point: out.pixels_per_point,
+                size: (w, h),
+                seg,
+            };
         }
         let ppp = out.pixels_per_point;
         let seg_t0 = Instant::now();
-        let prims = self.egui_ctx.tessellate(out.shapes, ppp);
-        self.seg.tess += seg_t0.elapsed().as_secs_f32() * 1000.0;
+        let prims = egui_state.egui_ctx().tessellate(out.shapes, ppp);
+        seg.tess += seg_t0.elapsed().as_secs_f32() * 1000.0;
         self.surface
             .resize(w.try_into().expect("w>0"), h.try_into().expect("h>0"))
             .expect("resize");
@@ -177,9 +188,8 @@ impl SwApp {
         let metas;
         {
             let data: &mut [u32] = &mut buf;
-            // 清屏色沿用原 clear_color 语义（X5 纸底）；最高字节必须 0（P1-5）。
-            let bg = crate::style::BG;
-            let bg_bits = ((bg.r() as u32) << 16) | ((bg.g() as u32) << 8) | bg.b() as u32;
+            // 清屏色 = clear 参数（壳传 style::BG，X5 纸底）；最高字节必须 0（P1-5）。
+            let bg_bits = ((clear.r() as u32) << 16) | ((clear.g() as u32) << 8) | clear.b() as u32;
             let seg_t0 = Instant::now();
             // 行带并行（rayon，报备理由见 Cargo.toml）：每带独立光栅化全部 mesh——
             // src-over 逐像素独立无跨界混合，带间零同步；带外三角被 bbox 早退砍。
@@ -189,7 +199,7 @@ impl SwApp {
             let part = band.div_ceil(3).max(16);
             // D1：mesh bbox 每帧算一次（原本每带重算一遍顶点 bbox，16 带 = 16×）；
             // 统计计数只在 KARZS_FPS 下累加（热路径原子操作归零）。
-            let stats = self.fps_log;
+            let stats = self.stats;
             metas = mesh_bounds(&prims, ppp);
             data.par_chunks_mut(band * stride)
                 .enumerate()
@@ -228,7 +238,7 @@ impl SwApp {
                         );
                     }
                 });
-            self.seg.mesh += seg_t0.elapsed().as_secs_f32() * 1000.0;
+            seg.mesh += seg_t0.elapsed().as_secs_f32() * 1000.0;
         }
         let seg_t0 = Instant::now();
         // 仅连续绘制且上帧缓冲有效时允许局部提交。纹理补丁、切换窗口及停顿后全刷。
@@ -240,7 +250,7 @@ impl SwApp {
                     && buf.age() == 1
                     && p.size == (w, h)
                     && p.ppp == ppp
-                    && t0.saturating_duration_since(p.time) < std::time::Duration::from_millis(50)
+                    && frame_start.saturating_duration_since(p.time) < Duration::from_millis(50)
             })
             .and_then(|p| damage((&p.prims, &p.metas), (&prims, &metas), ppp, w, h));
         if let Some(rect) = region {
@@ -255,137 +265,16 @@ impl SwApp {
             prims,
             metas,
         });
-        self.seg.present += seg_t0.elapsed().as_secs_f32() * 1000.0;
-        if !self.painted_once {
-            let elapsed_ms = self.main_start.elapsed().as_millis() as u64;
-            let draw_ms = t0.elapsed().as_millis() as u64;
-            self.painted_once = true;
-            #[cfg(windows)]
-            crate::splash::finish();
-            tracing::info!(
-                elapsed_ms,
-                draw_ms,
-                ui_ms = self.seg.ui.round() as u64,
-                raster_ms = self.seg.mesh.round() as u64,
-                present_ms = self.seg.present.round() as u64,
-                "主界面首次提交"
-            );
-            println!("[sw] 进程创建→主界面首次提交 = {elapsed_ms} ms");
-            let _ = std::io::stdout().flush();
-            // 仅在真正提交首帧后启动，命中时不复制卡表。
-            self.app
-                .media
-                .preheat(self.app.data.cards.iter().map(|c| (&c.id, &c.image_rel)));
-        }
-
-        // ── T60 白板导出后处理：app.rs（UI pass 内）rfd 定好保存路径后置位请求，
-        //    渲染在主 pass 之后做——卡图 / 图片纹理像素只存在于本帧光栅化器的
-        //    TexTable（egui 不回读纹理），导出走同一张表（见 sw/export.rs）。
-        if let Some(path) = self.app.board.pending_export_path.take() {
-            let images = self
-                .app
-                .store
-                .as_ref()
-                .and_then(|s| self.app.board.image_paths(s.images_root()));
-            let result = crate::pages::board::export::render_board_png(
-                &self.app.board.data,
-                Some(&mut self.app.media),
-                &self.app.data,
-                images,
-                &self.tex,
-            );
-            match result {
-                Ok(png) => match std::fs::write(&path, png) {
-                    Ok(()) => self.app.toast.show(
-                        &self.egui_ctx,
-                        crate::widgets::toast::Kind::Success,
-                        "已导出白板 PNG",
-                    ),
-                    Err(e) => self.app.toast.show(
-                        &self.egui_ctx,
-                        crate::widgets::toast::Kind::Error,
-                        format!("写入文件失败：{e}"),
-                    ),
-                },
-                Err(e) => self.app.toast.show(
-                    &self.egui_ctx,
-                    crate::widgets::toast::Kind::Error,
-                    format!("导出 PNG 失败：{e}"),
-                ),
-            }
-        }
-
-        // ── 帧耗时统计（KARZS_FPS=1：每 120 帧平均，测动效期光栅化帧率口径）──
-        if self.fps_log {
-            self.frame_ms_sum += t0.elapsed().as_secs_f32() * 1000.0;
-            self.frame_ms_n += 1;
-            if self.frame_ms_n >= 30 {
-                let dumped = MESH_DETAIL_FRAME.swap(0, Ordering::Relaxed);
-                let details = std::mem::take(&mut *MESH_DETAIL.lock().unwrap());
-                if dumped == 0 {
-                    MESH_DETAIL_FRAME.store(1, Ordering::Relaxed);
-                } else {
-                    let mut sorted = details;
-                    sorted.sort_by_key(|d| {
-                        std::cmp::Reverse(
-                            d.split_once("px=")
-                                .unwrap()
-                                .1
-                                .split(' ')
-                                .next()
-                                .unwrap()
-                                .parse::<usize>()
-                                .unwrap_or(0),
-                        )
-                    });
-                    for (i, d) in sorted.iter().take(8).enumerate() {
-                        println!("[sw-mesh{}] {d}", i + 1);
-                    }
-                    println!("[sw-mesh] 共 {} 个有像素 mesh，以上 top8", sorted.len());
-                    let _ = std::io::stdout().flush();
-                }
-                let (m_total, m_skip) = (
-                    MESH_TOTAL.swap(0, Ordering::Relaxed),
-                    MESH_SKIPPED.swap(0, Ordering::Relaxed),
-                );
-                let (t_total, t_skip) = (
-                    TRI_TOTAL.swap(0, Ordering::Relaxed),
-                    TRI_SKIPPED.swap(0, Ordering::Relaxed),
-                );
-                let meshes = FRAME_MESHES.swap(0, Ordering::Relaxed) / self.frame_ms_n as usize;
-                let tris = FRAME_TRIS.swap(0, Ordering::Relaxed) / self.frame_ms_n as usize;
-                let px = FRAME_PIXELS.swap(0, Ordering::Relaxed) / self.frame_ms_n as usize;
-                let pct = |a: usize, b: usize| {
-                    if b > 0 {
-                        a as f64 / b as f64 * 100.0
-                    } else {
-                        0.0
-                    }
-                };
-                let n = self.frame_ms_n as f32;
-                let scroll = self.app.home.scroll;
-                println!(
-                    "[sw-fps] 近 {} 帧平均 = {:.1} ms（≈{:.0} fps，scroll={:.0}）| 分段 ui {:.1} tex {:.1} tess {:.1} mesh {:.1} present {:.1} | mesh/帧 {} 三角/帧 {} 像素/帧 {} mesh 裁剪 {:.0}% 三角裁剪 {:.0}%",
-                    self.frame_ms_n,
-                    self.frame_ms_sum / n,
-                    1000.0 * n / self.frame_ms_sum,
-                    scroll,
-                    self.seg.ui / n,
-                    self.seg.tex / n,
-                    self.seg.tess / n,
-                    self.seg.mesh / n,
-                    self.seg.present / n,
-                    meshes,
-                    tris,
-                    px,
-                    pct(m_skip, m_total),
-                    pct(t_skip, t_total),
-                );
-                let _ = std::io::stdout().flush();
-                self.frame_ms_sum = 0.0;
-                self.frame_ms_n = 0;
-                self.seg = FrameSeg::default();
-            }
+        seg.present += seg_t0.elapsed().as_secs_f32() * 1000.0;
+        let first_frame = !self.presented_any;
+        self.presented_any = true;
+        FrameInfo {
+            presented: true,
+            first_frame,
+            close_requested: false,
+            pixels_per_point: ppp,
+            size: (w, h),
+            seg,
         }
     }
 }

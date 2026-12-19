@@ -227,3 +227,4 @@ egui 布局与 API 语义、交互、浮层与动效。
 | 134 | 所有者是沙箱账户的目录，读权限信息都被拒 | 管理员提权后 `takeown /R /D Y` 再 `icacls` 授权；用 `Start-Process -Verb RunAs -Wait` 触发 UAC，路径清单走参数文件，别在 PowerShell 里把字符数组转字符串（会被拆成带空格的串） |
 | 135 | 子智能体汇报的数字要复核：一次「盘符路径 509 处」实为 46 处（正则误报）；一次暂存里混入了别人的文件 | 关键数字自己跑一遍脚本核对；暂存前 `git diff --cached --name-only` 逐个认领 |
 | 136 | 搬家脚本按「只改注释」约束会把运行时字符串里的旧路径漏掉 | 改名后 grep 全仓旧路径，区分注释与字符串，两处都要改 |
+| 137 | 探针构建产出的 exe 是非 dev 布局，M11（65fb4ca）起 `check_resources` 要求 exe 旁有 `assets/`（fonts 子集等，无 KARZS_ 覆盖），缺了 fresh 一轮就崩（5d-0 首轮测量链断点）；复跑旧基线 exe 同样要摆 | `perf_build.py` 构建成功后自动复制 `crates/kz-app/assets` 到探针 exe 旁（5d-1 固化）；手工复跑旧基线 exe 前 `cp -r crates/kz-app/assets <exe 所在目录>/assets` |

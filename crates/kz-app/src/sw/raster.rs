@@ -5,7 +5,8 @@ use std::sync::atomic::Ordering;
 use super::stats::*;
 
 /// egui 纹理像素表（TexturesDelta 应用目标）：TextureId → RGBA8 预乘位图。
-pub(super) type TexTable = std::collections::HashMap<egui::TextureId, (Vec<u8>, usize, usize)>;
+/// 与导出口 `TexMap` 同型（类型别名互认）；壳经 `Renderer::textures` 只读访问。
+pub(crate) type TexTable = std::collections::HashMap<egui::TextureId, (Vec<u8>, usize, usize)>;
 
 /// mesh 物理像素 bbox（每帧算一次，各行带复用——D1「每带 bbox 预算」）。
 #[derive(Clone, Copy)]

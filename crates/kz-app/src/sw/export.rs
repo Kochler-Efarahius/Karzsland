@@ -23,7 +23,8 @@ pub type TexMap = HashMap<TextureId, (Vec<u8>, usize, usize)>;
 /// 独立 egui Context，其字体图集恒为 Managed(0)，覆盖 seed 同 id 项即本 pass
 /// 语义（卡图等 seed 纹理 id 不受影响）。
 ///
-/// 底色 = 界面纸底（style::BG，X5 同款），与窗口 clear_color 语义一致。
+/// 底色 = `bg` 参数（实机 / 导出调用方传 style::BG 界面纸底，X5 同款；sw 不读
+/// style tokens——5d-1 解耦后清屏色一律注入），与窗口 clear 语义一致。
 pub fn rasterize_prims_rgba(
     seed: &TexMap,
     mut delta: egui::TexturesDelta,
@@ -31,8 +32,8 @@ pub fn rasterize_prims_rgba(
     w: u32,
     h: u32,
     ppp: f32,
+    bg: egui::Color32,
 ) -> Vec<u8> {
-    let bg = crate::style::BG;
     let bg_bits = ((bg.r() as u32) << 16) | ((bg.g() as u32) << 8) | bg.b() as u32;
     let mut buf = vec![bg_bits; (w as usize) * (h as usize)];
     let mut tex: TexMap = seed.clone();

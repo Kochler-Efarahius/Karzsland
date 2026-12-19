@@ -30,6 +30,8 @@ karzsland.exe（单进程，三态，决策 #21/#28）
 ├─ kz-media   图像层：egui 缩略图 LRU 纹理管线（依赖方向：被 app/api 调用）
 ├─ kz-api     可选 HTTP 适配器（axum /api/v1 + utoipa）——默认不启动
 └─ kz-app     egui GUI（bin: karzsland）
+   ├─ src/shell/  winit 事件循环 + App 构造 + 帧后处理（2026-12-20 批 5d-1 自 sw/mod.rs 迁入）
+   └─ src/sw/     软渲染器：帧驱动 + CPU 光栅化 + 内存光栅出口（零 app 符号；待 5d-2 搬 kz-sw crate，届时更新本图）
 ```
 
 **依赖方向（单向，不许反向）**：`kz-app → {kz-core, kz-store, kz-media, kz-render}`；`kz-api → {kz-core, kz-store, kz-media, kz-render}`（api 走 kz-render 导出图片，决策 #45 的方向随批 5b 调整，待 ADR 落档；CardSource 资产源装配仍走 kz-media）；kz-core/kz-store/kz-render/kz-media 之间零互相依赖（core 依赖谁都不依赖）。**`kz-render` 不依赖 egui 与任何 kz crate**（纯像素合成边界由编译器守住；kz-media 仅 dev-dependencies 借 `encode_png_rgba` 造测试夹具，不进生产依赖图）。

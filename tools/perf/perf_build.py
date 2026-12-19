@@ -23,20 +23,31 @@ def inject(path, anchor, extra):
     file.write_text(text.replace(anchor, anchor + "\n" + extra), encoding="utf8")
 
 
+def inject_before(path, anchor, extra):
+    file = APP / path
+    text = file.read_text(encoding="utf8")
+    if text.count(anchor) != 1:
+        raise RuntimeError(f"需更新探针位置 {path} {anchor}")
+    file.write_text(text.replace(anchor, extra + "\n" + anchor), encoding="utf8")
+
+
 # 558b557（M11）把启动日志 tracing::info! 改成多行，原单行锚点失配；锚点取其收尾片段。
 inject("main.rs", '"启动"\n            );',
        'println!("DB_READY {}", start.elapsed().as_micros());')
-inject("sw/mod.rs", "struct SwApp {", """
+# 5d-1 起事件循环与 SwApp 在 shell/mod.rs（sw 只剩纯渲染器 Renderer::frame）。
+# seg 累加也在壳：sw 每帧回报单帧分段（info.seg），壳 `self.seg += info.seg` 累计，
+# 探针 before/after 差值口径与解耦前一致。
+inject("shell/mod.rs", "struct SwApp {", """
     bench_n: usize,
     bench_limit: usize,
     samples: Vec<(u128, u128, [f32; 5])>,
 """)
-inject("sw/mod.rs", "next_repaint: None,", """
+inject("shell/mod.rs", "next_repaint: None,", """
     bench_n: 0,
     bench_limit: std::env::var("KZ_SAMPLE").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
     samples: Vec::with_capacity(600),
 """)
-inject("sw/frame.rs", "let mut raw = self.egui_state.take_egui_input(&self.window);", """
+inject("shell/mod.rs", "let mut raw = self.egui_state.take_egui_input(&self.window);", """
     let before = [self.seg.ui, self.seg.tex, self.seg.tess, self.seg.mesh, self.seg.present];
     if self.bench_limit > 0 && self.bench_n > 0 {
         let pos = self.window.inner_size();
@@ -52,7 +63,11 @@ inject("sw/frame.rs", "let mut raw = self.egui_state.take_egui_input(&self.windo
         });
     }
 """)
-inject("sw/frame.rs", "self.seg.present += seg_t0.elapsed().as_secs_f32() * 1000.0;", """
+# 帧采样点：info = renderer.frame(...) 返回（present 之后）、首帧/导出/fps 块之前——
+# 与解耦前「seg.present += 行之后」同位，FRAME 行仍在 present 后采提交时刻。
+inject_before("shell/mod.rs", "        if info.first_frame {", """
+    let (w, h) = info.size;
+    let ppp = info.pixels_per_point;
     {
         let stamp = self.main_start.elapsed().as_micros();
         let draw = t0.elapsed().as_micros();

@@ -110,7 +110,7 @@ pub fn render_board_png(
         canvas::paint_objects(&painter, objects, view, &mut opts);
     });
     let prims = ctx.tessellate(out.shapes, 1.0);
-    let rgba = rasterize_prims_rgba(tex_seed, out.textures_delta, prims, w, h, 1.0);
+    let rgba = rasterize_prims_rgba(tex_seed, out.textures_delta, prims, w, h, 1.0, style::BG);
     kz_render::encode_png_rgba(&rgba, w, h).ok_or_else(|| "PNG 编码失败".to_owned())
 }
 

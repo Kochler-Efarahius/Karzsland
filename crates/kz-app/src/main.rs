@@ -106,7 +106,7 @@ fn main() -> Result<(), winit::error::EventLoopError> {
             kz_app::splash::stage("正在准备主界面");
             (data, report)
         });
-        kz_app::sw::run(start, startup)
+        kz_app::shell::run(start, startup)
     })
 }
 
