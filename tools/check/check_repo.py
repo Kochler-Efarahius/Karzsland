@@ -7,7 +7,7 @@
 2) --report ——只报告不判失败，退出码 0，末尾输出按组统计表；
 3) --only budget,links 选组（组名即开关名），--no-anchors 关闭锚点检查；
 4) --ci ——CI 克隆语义：plan/archive/local 三个不入库区在克隆里不存在——skeleton 跳过三区
-   索引文件（目录缺失时 check-ignore 也记 skip），budget 跳过 plan/ 两条预算，其余照查。
+   索引文件（目录缺失时 check-ignore 也记 skip），budget 跳过 plan/ 预算与 tasks 分册，其余照查。
 占位符豁免 docs/decisions.md：结论沿用 ADR 原表述，历史文本里的「待补」不是本仓库占位符。
 --selftest 在临时仓库构造坏/好/CI 语义样例逐组断言，失败退出码 3。
 找不到 git 报错并以退出码 2 结束；环境变量 GIT 覆盖 git 可执行文件路径。
@@ -24,16 +24,16 @@ from pathlib import Path
 
 GROUPS = ("budget", "links", "anchors", "placeholders", "naming", "skeleton", "decisions")
 # 预算：路径 -> (行上限, 字节上限或 None)；行数口径 = str.splitlines()
-BUDGET = {"AGENTS.md": (120, None), "docs/INDEX.md": (120, None),
-          "docs/current-state.md": (200, 25600)}
-# plan/ 不入库：这两条只在非 --ci（本机）按文件系统检查，CI 克隆无此目录
-BUDGET_LOCAL = {"plan/INDEX.md": (200, 25600), "plan/roadmap.md": (300, None)}
-MUST_READ = ("docs/INDEX.md", "docs/current-state.md")  # 新会话必读合计 ≤200 行
+BUDGET = {"AGENTS.md": (120, None)}
+# plan/ 不入库：这条只在非 --ci（本机）按文件系统检查，CI 克隆无此目录
+BUDGET_LOCAL = {"plan/INDEX.md": (200, 25600)}
+MUST_READ = ("docs/_INDEX.md", "docs/process.md")  # 新会话必读合计 ≤200 行
 BOOK_LIMIT = 500  # 任务分册 / 单条决策行上限（要求严格小于）
-EXACT = {"README.md", "AGENTS.md", "LICENSE", "INDEX.md", "Cargo.toml", "Cargo.lock", "CODEOWNERS"}
+EXACT = {"README.md", "AGENTS.md", "LICENSE", "INDEX.md", "_INDEX.md",  # _INDEX.md = docs/ 文档索引规范名（决策 #137），同 INDEX.md 先例放行
+         "Cargo.toml", "Cargo.lock", "CODEOWNERS"}
 EXEMPT = ("docs/reference/", "data/diy-assets/", "crates/kz-app/assets/")  # 整段路径豁免
 NO_TRACK = ("plan/", "archive/", "local/")  # 不入库区：入库即违规
-INDEXES = ("docs/INDEX.md", "plan/INDEX.md", "archive/INDEX.md", "local/INDEX.md",
+INDEXES = ("docs/_INDEX.md", "plan/INDEX.md", "archive/INDEX.md", "local/INDEX.md",
            "tools/INDEX.md", "data/INDEX.md", "crates/INDEX.md", "clients/INDEX.md")
 PLACEHOLDER_RE = re.compile(r"(?<![A-Za-z0-9_])(?:TODO|TBD|FIXME|XXX|待补充|待补|<占位>)(?![A-Za-z0-9_])")
 LINK_RE = re.compile(r"(!?)\[([^\]]*)\]\(([^)]*)\)")
@@ -45,16 +45,16 @@ HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*$")
 # 决定 / 理由 / 放弃方案原文在 archive/2026-12-20-docs-unify/decisions/（只读归档，不入库不核对）。
 DEC_FILE = "docs/decisions.md"
 # 规范红线（docs/spec/new-project-workflow.md §3.1）：单份现行文档 <200 行。
-# 范围 = docs/ 平铺 .md + docs/spec|design|tech/；豁免 = docs/reference/（内容型）、
-# *.reference.md（超长按需拆出的参考材料）、docs/spec/new-project-workflow.md（外部规范原文照录，不可改写）。
+# 范围 = docs/ 平铺 .md + docs/spec|design|tech/ 子目录；豁免 = docs/reference/（内容型，逐字保真）、
+# *.reference.md（超长现行文档按规范拆出的参考件，正文留指针）、
+# docs/spec/new-project-workflow.md（外部规范原文照录，不可改写）。
+# 说明：product-spec / api-contract / ui-baseline 已按正文+参考件拆分（决策 #137），正文均在红线内，
+# 无过渡豁免——现行文档超长时一律走参考文件机制（见 docs/extending.md），不新增豁免。
 DOC200_LIMIT = 200
 DOC200_SCOPE_DIRS = ("docs/spec/", "docs/design/", "docs/tech/")
 DOC200_EXEMPT_PREFIX = ("docs/reference/",)
 DOC200_EXEMPT_FILE = ("docs/spec/new-project-workflow.md",)
 DOC200_EXEMPT_SUFFIX = ".reference.md"
-# 本批过渡豁免（docs 重组前的现状），下一批重组后移除并强制：
-DOC200_TRANSITIONAL_PREFIX = ("docs/tech/",)
-DOC200_TRANSITIONAL_FILE = ("docs/design/ui-baseline.md", "docs/spec/product-spec.md")
 
 
 class GateError(Exception):
@@ -221,8 +221,7 @@ def _doc200_in_scope(rel):
     """「单份现行文档 <200 行」红线的适用范围（豁免见 DOC200_* 常量）。"""
     if not rel.lower().endswith(".md") or not rel.startswith("docs/"):
         return False
-    if (rel.startswith(DOC200_EXEMPT_PREFIX) or rel.startswith(DOC200_TRANSITIONAL_PREFIX)
-            or rel in DOC200_EXEMPT_FILE or rel in DOC200_TRANSITIONAL_FILE
+    if (rel.startswith(DOC200_EXEMPT_PREFIX) or rel in DOC200_EXEMPT_FILE
             or rel.endswith(DOC200_EXEMPT_SUFFIX)):
         return False
     return rel.count("/") == 1 or rel.startswith(DOC200_SCOPE_DIRS)
@@ -256,8 +255,8 @@ def check_budget(rep, root, tset, ci=False):
         rep.fail("budget", "+".join(MUST_READ), 0, f"必读合计 {total} 行 > 200") if total > 200 else rep.ok("budget")
     else:
         rep.skip("budget")
-    if ci:  # --ci：CI 克隆无 plan/，两条 plan 预算与 tasks 分册记 skip
-        rep.skip("budget", 3)
+    if ci:  # --ci：CI 克隆无 plan/，plan 预算与 tasks 分册记 skip
+        rep.skip("budget", 2)
     else:
         for rel, lim in BUDGET_LOCAL.items():  # plan/ 不入库，按文件系统存在性检查
             limits(rel, *lim, (root / rel).exists())
@@ -420,7 +419,7 @@ def _selftest_repos():
         ".gitignore": "/plan/\n/archive/\n/local/\n",
         "AGENTS.md": "\n".join(f"第{i}行" for i in range(130)) + "\n",  # budget 130>120
         "README.md": "# 好\n\n正文。\n",
-        "docs/current-state.md":  # links 断链 + anchors 坏锚点 + 占位符三种；外链应跳过
+        "docs/heartbeat.md":  # links 断链 + anchors 坏锚点 + 占位符三种；外链应跳过
             "---\nstatus: draft\n---\n\n# 现状\n\n[断链](missing-file.md)\n"
             "[坏锚点](../README.md#不存在的标题)\n外链 [z](https://example.com/x)\n"
             "TODO 待办\nFIXME 修\n待补\n",
@@ -444,8 +443,8 @@ def _selftest_repos():
         ".gitignore": "/plan/\n/archive/\n/local/\n",
         "AGENTS.md": "# AGENTS\n\n命令与红线见 README。\n",
         "README.md": "# 好\n\n正文。\n",
-        "docs/INDEX.md": "# 文档索引\n\n[现状](current-state.md)\n",
-        "docs/current-state.md": "# 现状\n\n[返回索引](INDEX.md)　[锚点](../README.md#好)\n",
+        "docs/_INDEX.md": "# 文档索引\n\n[心跳](process.md)\n",
+        "docs/process.md": "# 心跳\n\n[返回索引](_INDEX.md)　[锚点](../README.md#好)\n",
         "plan/tasks/ok.md": "# 任务\n\n进行中。\n",
         # (b) 决策通览表结论含「待补」——docs/decisions.md 豁免，不得报占位符；
         #     superseded by 1 指向存在的编号
