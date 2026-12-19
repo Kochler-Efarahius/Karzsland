@@ -130,7 +130,7 @@ kz-store 定义 `trait OfficialSource`：v1 唯一实现 `LocalFiles`（读 data
 
 | 约定 | 内容 |
 |---|---|
-| 目录结构 | crates 职责见 §1 图：kz-core / kz-store / kz-media / kz-api / kz-app / kz-ffi（占位） |
+| 目录结构 | crates 职责见 §1 图：kz-core / kz-store / kz-media / kz-api / kz-app |
 | 命名 | 代码遵循 rust-skills 规则（类型 CamelCase、函数 snake_case、禁 Service/Manager 空词）；**卡牌 id 保持数据原样（snake_case，外部契约不改编）**；文档名 = 中文名_英文名（决策 #16） |
 | 错误处理 | 库 crate（core/store/media）用 thiserror 定义 KzError 系；应用/接口层用 anyhow + context；API 错误体统一 `{"error":{"code","message"}}`，code 为稳定标识；生产路径禁 unwrap（expect 仅限注释过的不变量） |
 | 状态管理 | egui App 单一结构持有全部状态，**禁全局 static**（api-avoid-statics）；共享 Store 用 `Arc<RwLock<>>`，锁内不做 IO/长计算 |
@@ -174,7 +174,7 @@ kz-store 定义 `trait OfficialSource`：v1 唯一实现 `LocalFiles`（读 data
 |---|---|---|
 | egui / eframe | 全部界面绘制与交互（immediate mode，每帧重绘） | `crates/kz-app/src/style.rs`（设计 tokens 唯一落点）、`kz-app/src/pages/` |
 | glow | GPU 渲染后端（决策 #54） | 基本不用盯 |
-| uniffi | v2 时生成 Kotlin/Swift 绑定 | `crates/kz-ffi/src/`（现在只有占位文档） |
+| uniffi | v2 时生成 Kotlin/Swift 绑定 | 尚无桥接 crate（v2 开工时再立）；平台无关纪律见 `clients/INDEX.md` |
 | utoipa | 从代码生成 API 契约页 | `crates/kz-api/src/routes/` 的宏注解 |
 | 无限画布 / 图表 / 1000×1404 渲染 | 白板、分析图表、DIY 出图 | 尚未选型，见 §9.3；验证任务 T53 / T66 / T74 |
 

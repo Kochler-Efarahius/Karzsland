@@ -6,7 +6,6 @@ members = [
     "crates/kz-media",
     "crates/kz-api",
     "crates/kz-app",
-    "crates/kz-ffi",
 ]
 
 [workspace.package]

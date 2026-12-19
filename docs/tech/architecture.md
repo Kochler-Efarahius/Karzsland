@@ -28,11 +28,10 @@ karzsland.exe（单进程，三态，决策 #21/#28）
 ├─ kz-store   存储层：打开数据源交给 core 解析 + 用户库(userdata/user.db) + 迁移 + 副本
 ├─ kz-media   图像层：缩略图 LRU 纹理管线（依赖方向：被 app/api 调用）
 ├─ kz-api     可选 HTTP 适配器（axum /api/v1 + utoipa）——默认不启动
-├─ kz-app     egui GUI（bin: karzsland）
-└─ kz-ffi     移动端 UniFFI 桥（占位，v2）
+└─ kz-app     egui GUI（bin: karzsland）
 ```
 
-**依赖方向（单向，不许反向）**：`kz-app → {kz-core, kz-store, kz-media}`；`kz-api → {kz-core, kz-store, kz-media}`（api 调 media 是为了导出图片，决策 #45）；kz-core/kz-store/kz-media 之间零互相依赖（core 依赖谁都不依赖）；`kz-ffi → {kz-core, kz-store}`（v2）。
+**依赖方向（单向，不许反向）**：`kz-app → {kz-core, kz-store, kz-media}`；`kz-api → {kz-core, kz-store, kz-media}`（api 调 media 是为了导出图片，决策 #45）；kz-core/kz-store/kz-media 之间零互相依赖（core 依赖谁都不依赖）。
 
 **平台无关纪律**（移动端复用的前提）：core/store/media 不碰平台 API；路径/时钟/随机数注入；文件系统走 store 的 trait。
 
@@ -44,7 +43,7 @@ karzsland.exe（单进程，三态，决策 #21/#28）
 |---|---|---|
 | 首选 | **进程内库调用** | 写测试 / 小工具直接 `use kz_core::…`——领域层是纯函数，不需要起任何服务 |
 | 次选 | `karzsland serve` 显式无头模式 | 需要跨进程（脚本/外部工具）时才起 HTTP；端口 `KARZS_PORT`；契约见 `docs/tech/api-contract.md` |
-| 未来 | FFI（kz-ffi/uniffi） | 移动端壳用，v2 启用 |
+| 未来 | FFI（UniFFI 生成 Kotlin/Swift 绑定） | 移动端壳用，v2 启用；现无桥接 crate，平台无关纪律见 `clients/INDEX.md` |
 
 **8787 是旧库遗留**：新项目默认不监听任何端口；GUI 模式永远无网络。任何新代码不得引入「启动即监听」的行为。
 

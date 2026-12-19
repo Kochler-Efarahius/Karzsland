@@ -10,8 +10,7 @@ crates/
 ├── kz-store   打开官方数据源 + user.db（SQLite）+ 迁移 + 安全副本
 ├── kz-media   卡图缩略图纹理管线（LRU + worker 池 + thumbs.zip 缓存 + 预热）
 ├── kz-api     可选 HTTP 适配器 /api/v1（默认不启动，决策 #21）
-├── kz-app     egui GUI（bin: karzsland；默认模式 / serve 无头模式）
-└── kz-ffi     移动端桥（占位）
+└── kz-app     egui GUI（bin: karzsland；默认模式 / serve 无头模式）
 ```
 
 ## 简要说明

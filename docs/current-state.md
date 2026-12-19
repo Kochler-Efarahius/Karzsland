@@ -50,7 +50,7 @@
 | 性能专项 P9 是否继续 | plan/tasks/active/perf-program.md |
 | M11 干净系统对照与 T103 交付 | plan/tasks/active/m11-release/t87-startup-recheck.md |
 | 55/56 套样例卡组清理（项目完工正式上传时） | 归档 archive/2026-12-19-restructure/progress/2026-12/2026-12-13.md |
-| 侧栏滚轮手感 / T94 F11 复验 / kz-ffi 安卓门控 / M5 游戏内粘贴验证 | 历史挂账，随实机过目轮统一清 |
+| 侧栏滚轮手感 / T94 F11 复验 / M5 游戏内粘贴验证 | 历史挂账，随实机过目轮统一清 |
 
 ## 关键数字与事实
 
