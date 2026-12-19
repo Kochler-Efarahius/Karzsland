@@ -13,7 +13,7 @@
 | 跑界面 | `cargo run -p kz-app` |
 | 无头接口（可选） | `cargo run -p kz-app -- serve`（默认关，决策 #21） |
 | lint / 格式 | `cargo clippy --workspace` / `cargo fmt` |
-| 提交前校验 ① | `python tools/check/check_repo.py`（预算 / 断链 / 锚点 / 占位符 / 命名 / 骨架；失败退出码 1。只看不拦用 `--report`） |
+| 提交前校验 ① | `python tools/check/check_repo.py`（预算 / 断链 / 锚点 / 占位符 / 命名 / 骨架 / 决策目录；失败退出码 1。只看不拦用 `--report`） |
 | 提交前校验 ② | `powershell -NoProfile -ExecutionPolicy Bypass -File tools/check/check_sync.ps1`（隐私 / 体积 / 密钥 / 本机路径） |
 | 生成发行包 | 双击 `tools/release/build-release.cmd`（或 `pwsh -NoProfile -File tools/release/release.ps1 -NoOpen`） |
 

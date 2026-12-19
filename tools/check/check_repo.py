@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """check_repo.py —— 卡兹大陆仓库文档门禁（Python 3 纯标准库、单文件）。
-六组检查：budget 预算 / links 断链 / anchors 锚点 / placeholders 占位符 / naming 命名 / skeleton 三区骨架。
+七组检查：budget 预算 / links 断链 / anchors 锚点 / placeholders 占位符 / naming 命名 / skeleton 三区骨架 / decisions 决策目录。
 不重复 check_sync.ps1 已管的隐私路径、个人数据、体积、密钥；不联网、不写缓存。
 用法：1) 门禁（默认）——全部组，任一失败末行 FAILED N、退出码 1，全过输出 OK；
 2) --report ——只报告不判失败，退出码 0，末尾输出按组统计表；
@@ -22,10 +22,10 @@ import tempfile
 import urllib.parse
 from pathlib import Path
 
-GROUPS = ("budget", "links", "anchors", "placeholders", "naming", "skeleton")
+GROUPS = ("budget", "links", "anchors", "placeholders", "naming", "skeleton", "decisions")
 # 预算：路径 -> (行上限, 字节上限或 None)；行数口径 = str.splitlines()
 BUDGET = {"AGENTS.md": (120, None), "docs/INDEX.md": (120, None),
-          "docs/current-state.md": (200, 25600)}
+          "docs/current-state.md": (200, 25600), "docs/decisions/INDEX.md": (300, None)}
 # plan/ 不入库：这两条只在非 --ci（本机）按文件系统检查，CI 克隆无此目录
 BUDGET_LOCAL = {"plan/INDEX.md": (200, 25600), "plan/roadmap.md": (300, None)}
 MUST_READ = ("docs/INDEX.md", "docs/current-state.md")  # 新会话必读合计 ≤200 行
@@ -41,6 +41,13 @@ REFDEF_RE = re.compile(r"^\s{0,3}\[([^\]]+)\]:\s*(.+?)\s*$")  # [id]: target
 INLINE_CODE_RE = re.compile(r"`([^`]*)`")
 FENCE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*$")
+# 决策目录（decisions 组）：ADR 文件名、front matter 键、合法状态、必备二级标题
+DEC_DIR = "docs/decisions"
+DEC_FILE_RE = re.compile(r"\d{4}-[a-z0-9-]+\.md")
+DEC_FM_RE = re.compile(r"([A-Za-z][A-Za-z-]*):\s*(.*)")
+DEC_STATUS = ("accepted", "superseded", "rejected")
+DEC_HEAD_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*$")
+DEC_HEADINGS = ("决定", "理由", "放弃的方案")
 
 
 class GateError(Exception):
@@ -300,6 +307,131 @@ def check_skeleton(rep, root, tracked, ci=False):
             rep.fail("skeleton", rel, 0, "索引文件在文件系统中缺失")
 
 
+def _front_matter(text):
+    """返回 (键值 dict 或 None, 正文行列表)。front matter = 首个 --- 与下一个 --- 之间。"""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None, lines
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+    if end is None:
+        return None, lines
+    keys = {}
+    for ln in lines[1:end]:
+        m = DEC_FM_RE.match(ln.strip())
+        if m:
+            keys.setdefault(m.group(1), m.group(2).strip())
+    return keys, lines[end + 1:]
+
+
+def check_decisions(rep, root, tracked):
+    """决策目录：对已跟踪的 docs/decisions/*.md（除 INDEX.md）查
+    文件名格式、编号自 0001 起连续无重复、front matter 四键、正文三个二级标题、
+    INDEX.md 一一对应（每条恰好一行、状态列与编号列一致、无指向不存在文件的链接）。
+    docs/decisions/ 全部入库（CI 克隆也在），无 --ci 分支。INDEX 行数预算归 budget 组。"""
+    rels = [p for p in tracked if p.startswith(DEC_DIR + "/")
+            and p.lower().endswith(".md") and Path(p).name != "INDEX.md"]
+    index_rel = DEC_DIR + "/INDEX.md"
+    by_num = {}
+    for rel in rels:
+        name = Path(rel).name
+        if DEC_FILE_RE.fullmatch(name):
+            by_num.setdefault(int(name[:4]), []).append(rel)
+        else:
+            rep.fail("decisions", rel, 0, f"[命名] 文件名须为 NNNN-slug.md（实际 {name}）")
+    missing = [n for n in range(1, max(by_num) + 1 if by_num else 1) if n not in by_num]
+    if missing:
+        rep.fail("decisions", index_rel, 0,
+                 "[编号] 编号空洞：" + "、".join(f"{n:04d}" for n in missing))
+    for n, same in sorted(by_num.items()):
+        if len(same) > 1:
+            for rel in same:
+                rep.fail("decisions", rel, 0, f"[编号] 编号 {n:04d} 重复登记")
+    fm_status = {}
+    for rel in sorted(rels):
+        name = Path(rel).name
+        if not DEC_FILE_RE.fullmatch(name):
+            rep.skip("decisions")
+            continue
+        num = int(name[:4])
+        errs = []
+        keys, body = _front_matter(read_text(root / rel))
+        if keys is None:
+            errs.append("[front] 缺 front matter 或未以 --- 闭合")
+        else:
+            sid, sdate = keys.get("id"), keys.get("date")
+            status, sup = keys.get("status"), keys.get("superseded-by")
+            fm_status[rel] = status
+            if sid is None:
+                errs.append("[front] 缺 id")
+            elif not sid.isdigit() or int(sid) != num:
+                errs.append(f"[front] id「{sid}」≠ 文件名编号 {num:04d}")
+            if sdate is None:
+                errs.append("[front] 缺 date")
+            elif not re.fullmatch(r"\d{4}-\d{2}-\d{2}", sdate):
+                errs.append(f"[front] date「{sdate}」不是 YYYY-MM-DD")
+            if status is None:
+                errs.append("[front] 缺 status")
+            elif status not in DEC_STATUS:
+                errs.append(f"[front] status「{status}」不在 {'/'.join(DEC_STATUS)}")
+            if "superseded-by" not in keys:
+                errs.append("[front] 缺 superseded-by 键")
+            elif status == "superseded":
+                if not sup:
+                    errs.append("[front] status=superseded 但 superseded-by 为空")
+                else:
+                    for tok in sup.replace("，", ",").split(","):
+                        tok = tok.strip().lstrip("#")
+                        if not tok.isdigit() or int(tok) not in by_num:
+                            errs.append(f"[front] superseded-by 指向不存在的编号「{tok}」")
+            elif sup:
+                errs.append(f"[front] status={status} 但 superseded-by 非空（{sup}）")
+            heads = {m.group(2) for _, ln in prepare("\n".join(body), keep_code=True)
+                     if (m := DEC_HEAD_RE.match(ln)) and m.group(1) == "##"}
+            for h in DEC_HEADINGS:
+                if h not in heads:
+                    errs.append(f"[正文] 缺二级标题「{h}」")
+        for msg in errs:
+            rep.fail("decisions", rel, 0, msg)
+        if not errs:
+            rep.ok("decisions")
+    if index_rel not in tracked:
+        rep.fail("decisions", index_rel, 0, "INDEX.md 未入库或缺失")
+        return
+    rows = {}
+    for no, ln in prepare(read_text(root / index_rel)):
+        for m in LINK_RE.finditer(ln):
+            parts = m.group(3).split()
+            target = urllib.parse.unquote(parts[0].partition("#")[0]) if parts else ""
+            if not target or target.startswith("#") or target.lower().startswith(
+                    ("http://", "https://", "mailto:")):
+                continue
+            if (Path(os.path.normpath(root / DEC_DIR / target))).exists():
+                rep.ok("decisions")
+            else:
+                rep.fail("decisions", index_rel, no, f"[索引] 链接目标不存在：{target}")
+            base = Path(target).name
+            if base.lower().endswith(".md"):
+                if base in rows:
+                    rep.fail("decisions", index_rel, no, f"[索引] {base} 登记了多行")
+                else:
+                    cells = [c.strip() for c in ln.split("|")]
+                    num_cell = next((c for c in cells if c.isdigit()), "")
+                    st_cell = next((c for c in cells if c in DEC_STATUS), "")
+                    rows[base] = (no, num_cell, st_cell)
+    for rel in sorted(rels):
+        name = Path(rel).name
+        if name not in rows:
+            rep.fail("decisions", rel, 0, "[索引] INDEX 漏登记本条")
+            continue
+        no, num_cell, st_cell = rows[name]
+        num = int(name[:4])
+        if num_cell and num_cell != str(num):
+            rep.fail("decisions", index_rel, no, f"[索引] 编号列「{num_cell}」≠ {num:04d}")
+        st = fm_status.get(rel)
+        if st and st_cell != st:
+            rep.fail("decisions", index_rel, no, f"[索引] 状态列「{st_cell}」≠ front matter {st}")
+
+
 def analyze(root, groups, no_anchors, ci=False):
     tracked = tracked_files(root)
     rep = Report(groups)
@@ -314,11 +446,14 @@ def analyze(root, groups, no_anchors, ci=False):
         check_naming(rep, root, tracked)
     if "skeleton" in groups:
         check_skeleton(rep, root, tracked, ci)
+    if "decisions" in groups:
+        check_decisions(rep, root, tracked)
     return rep
 
 
 def _selftest_repos():
-    """坏样例六组各至少一处；全绿样例应 OK。"""
+    """坏样例七组各至少一处（decisions 组含编号空洞 / superseded 空 by / INDEX 漏登记三反例）；
+    全绿样例应 OK。"""
     bad = {
         ".gitignore": "/plan/\n/archive/\n/local/\n",
         "AGENTS.md": "\n".join(f"第{i}行" for i in range(130)) + "\n",  # budget 130>120
@@ -330,6 +465,18 @@ def _selftest_repos():
         "docs/中文目录/笔记.md": "# 笔记\n",  # naming 非 ASCII 段
         "run.bat": "@echo off\n",             # skeleton .bat 入库
         "plan/tasks/big.md": "\n".join(["x"] * 501) + "\n",  # budget 501 行
+        # decisions：0002 缺（编号空洞）；0003 superseded 却没填 superseded-by；两者 INDEX 均漏登记；
+        # 0001 行状态列与 front matter 不一致；ghost 行指向不存在的文件
+        "docs/decisions/0001-a.md":
+            "---\nid: 1\ndate: 2026-12-01\nstatus: accepted\nsuperseded-by:\n---\n\n"
+            "# 1 · 好\n\n## 决定\n\n好。\n\n## 理由\n\n好。\n\n## 放弃的方案\n\n无。\n",
+        "docs/decisions/0003-b.md":
+            "---\nid: 3\ndate: 2026-12-03\nstatus: superseded\nsuperseded-by:\n---\n\n"
+            "# 3 · 旧\n\n## 决定\n\n旧。\n\n## 理由\n\n旧。\n\n## 放弃的方案\n\n无。\n",
+        "docs/decisions/INDEX.md":
+            "# 决策\n\n| # | 日期 | 标题 | 状态 | 文件 |\n| --- | --- | --- | --- | --- |\n"
+            "| 1 | 2026-12-01 | 好 | superseded | [0001-a.md](0001-a.md) |\n"
+            "| 9 | 2026-12-09 | 幽灵 | accepted | [9999-ghost.md](9999-ghost.md) |\n",
     }
     good = {
         ".gitignore": "/plan/\n/archive/\n/local/\n",
@@ -339,7 +486,12 @@ def _selftest_repos():
         "docs/current-state.md": "# 现状\n\n[返回索引](INDEX.md)　[锚点](../README.md#好)\n",
         "plan/tasks/ok.md": "# 任务\n\n进行中。\n",
         # (b) 决策 ADR 含「待补」——docs/decisions/ 豁免，不得报占位符
-        "docs/decisions/0001-x.md": "# 决策一\n\n原表逐字保留：此处待补。\n",
+        "docs/decisions/0001-x.md":
+            "---\nid: 1\ndate: 2026-12-01\nstatus: accepted\nsuperseded-by:\n---\n\n"
+            "# 1 · 好\n\n## 决定\n\n好。\n\n## 理由\n\n原表逐字保留：此处待补。\n\n## 放弃的方案\n\n无。\n",
+        "docs/decisions/INDEX.md":
+            "# 决策\n\n| # | 日期 | 标题 | 状态 | 文件 |\n| --- | --- | --- | --- | --- |\n"
+            "| 1 | 2026-12-01 | 好 | accepted | [0001-x.md](0001-x.md) |\n",
     }
     for r in INDEXES:  # 骨架组要求的索引文件全部就位
         good.setdefault(r, "# 索引\n")
@@ -374,6 +526,11 @@ def selftest():
                     hit = rep.stats[g][0]
                     notes.append(f"{label} {g}: " + (f"抓到 {hit} 处" if hit else "漏检"))
                     ok = ok and hit > 0
+                msgs = " | ".join(msg for g, _, _, msg in rep.items if g == "decisions")
+                for token in ("编号空洞", "superseded-by 为空", "漏登记"):
+                    if token not in msgs:
+                        ok = False
+                        notes.append(f"{label} decisions 缺反例「{token}」")
                 if not ok:
                     notes.append(f"{label}明细：")
                     rep.dump()

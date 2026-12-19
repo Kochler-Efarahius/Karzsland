@@ -16,6 +16,7 @@
 ## 新增决策的做法
 
 - 取当前最大编号加一，照任一现有文件的结构新建 `NNNN-slug.md`，并在下方通览表末尾登记一行；被取代时原文件改 `status` 并补 `superseded-by`，不删除。
+- 落档后跑 `python tools/check/check_repo.py`，决策目录断言（decisions 组）必须过。
 
 ## 通览表
 
