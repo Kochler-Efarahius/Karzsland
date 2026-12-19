@@ -1,30 +1,54 @@
-# ---- Rust 构建产物 ----
+# 仓库重构三区结构（方案 v1，2026-12-19）：一区规划稿 / 二区归档 / 三区个人数据与本机产物，
+# 外加过渡期规则、机器相关、密钥与系统垃圾。不入库区索引见各目录下 INDEX.md（仅本机可见）。
+
+# ---- 一区 规划过程稿（不入库；索引 = plan/INDEX.md）----
+/plan/
+
+# ---- 二区 归档（不入库、只读；索引 = archive/INDEX.md）----
+/archive/
+
+# ---- 三区 个人数据与本机产物（不入库；索引 = local/INDEX.md）----
+/local/
 /target/
-/发行产物/
+# Rust 构建备份
 **/*.rs.bk
-
-# ---- DIY 制卡商业字体（决策 #46：公开仓用 OFL 替代，原版商业字体仅本地）----
-/data/diy-assets/fonts-private/
-
-# ---- 运行时用户数据与生成缓存（程序写入，不入库）----
-# data/ 文本子目录（官方导出_official）为官方只读数据，入库；
-# 卡图不入库、仅本地（决策 #52）：正式形态 = 容器 data/cards.zip（WebP 内容，决策 #100），
-#   克隆后需自备容器放入（打包脚本 = 脚本_scripts/媒体_media/，正源 = 旧库 02_卡牌图片库）；
-# 资料（卡牌数据库_cards-md / AI索引_ai-index）已迁 资料_reference/（非运行时，决策 #100），入库；
-# 程序唯一可写区在平级 用户数据_user/（user.db/备份/缓存/日志，决策 #29），整体不入库
-/用户数据_user/
+# 官方卡图：不入库、仅本地（决策 #52），正式形态 = 容器 data/cards.zip（WebP，决策 #100）；
+# 旧散图目录与容器均不入库，克隆后自备容器
 /data/卡牌图片_images/
 /data/cards.zip
-
-# ---- 移动端构建产物（客户端_clients/ 为预留占位，开工后生效）----
+# DIY 制卡商业字体（决策 #46：公开仓用 OFL 替代，原版仅本地）
+/data/diy-assets/fonts-private/
+# 最近一版发行产物落点（旧根目录 /dist/；过渡期，批 3 后产物移 local/dist、本条可移除）
+/dist/
+# 移动端构建产物（客户端_clients/ 为预留占位，开工后生效）
 客户端_clients/安卓_android/build/
 客户端_clients/安卓_android/.gradle/
 客户端_clients/安卓_android/local.properties
 客户端_clients/苹果_ios/DerivedData/
 客户端_clients/苹果_ios/Pods/
+# 本机批处理入口（不入库，本地保留）
+/*.bat
+# kittest 快照临时产物（T95；黄金基线 *.png 入库 = 测试资产 #55②，diff/new 不入库）
+**/tests/snapshots/**/*.diff.png
+**/tests/snapshots/**/*.new.png
+**/tests/snapshots/**/*.old.png
 
-# ---- 打包产物（S5 阶段使用）----
-/dist/
+# ---- 过渡期规则（重构完成前仍需要；批 N 后移除）----
+# 程序唯一可写区（决策 #29）：批 3 迁 local/userdata/ 后移除本条
+/用户数据_user/
+# 发行产物旧落点：批 3 迁 local/dist/ 后移除本条
+/发行产物/
+# 验收取证材料（单张最大 3.5MB，历史体积膨胀主因）：批 3 迁 local/shots/ 后移除这三条
+docs/07-验收/shots/
+docs/07-验收/anim-lab/
+docs/07-验收/**/*.png
+
+# ---- 机器相关（本机工具状态，不入库）----
+/.idea/
+/.obsidian/
+/.codegraph/
+/.zcode/
+/Karzsland/
 
 # ---- 密钥 / 环境文件 ----
 .env
@@ -34,35 +58,9 @@
 *.p12
 *.pfx
 
-# ---- 本机工具状态（不入库）----
-/.zcode/
-/Karzsland/
-
-# ---- 验收取证材料（本地留档，不入库；单张最大 3.5MB，是历史体积膨胀主因）----
-docs/07-验收/shots/
-docs/07-验收/anim-lab/
-docs/07-验收/**/*.png
-
-# ---- kittest 快照临时产物（T95；黄金基线 *.png 入库 = 测试资产 #55②，diff/new 不入库）----
-**/tests/snapshots/**/*.diff.png
-**/tests/snapshots/**/*.new.png
-**/tests/snapshots/**/*.old.png
-
-# ---- IDE 配置与本机个人工作流入口（不入库，本地保留）----
-/.idea/
-/*.bat
-
 # ---- 系统垃圾 ----
 .DS_Store
 Thumbs.db
 desktop.ini
 *.tmp
 *.log
-
-# ---- 本机 Obsidian 库与代码索引缓存（不入库）----
-/.obsidian/
-/.codegraph/
-
-# 仓库重构（方案 v1，批 0 起）：个人数据区与归档区整目录不入库
-/local/
-/archive/
