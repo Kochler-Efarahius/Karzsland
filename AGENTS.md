@@ -60,6 +60,7 @@
 | 发布打包 | tools/INDEX.md「release/」+ 决策 #119 |
 | 查决策 / 排错 | docs/decisions/INDEX.md 通览表（ADR 索引）/ docs/gotchas.md 主题节 |
 | 加文档、建文件 | docs/extending.md（落点 / 命名 / 预算 / 收尾清单） |
+| 开发流程 / 新建项目规范 | docs/spec/new-project-workflow.md（外部规范原文照录；与 AGENTS.md 冲突时以 AGENTS.md 为准） |
 
 ## 多智能体分工
 

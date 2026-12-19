@@ -37,11 +37,12 @@ docs/
 | 查某条决策 | decisions/INDEX.md 通览表按编号开文件 | —— |
 | 排错 | gotchas.md 对应主题节 | tech/architecture.md |
 | 新增文档 / 建文件 | extending.md | tools/check/ 两道校验 |
+| 新建项目 / 开发流程规范 | spec/new-project-workflow.md（外部规范原文照录；与 AGENTS.md 冲突时以 AGENTS.md 为准） | —— |
 
 ## 各子目录一行说明
 
 - `decisions/`：ADR，文件名 `NNNN-slug.md`，编号永不复用；status 三值 accepted / superseded / rejected；正文中出现的「本机路径表」指不入库的 `local/machine.json`。
-- `spec/`：产品规格全文；做任务时只查对应页面的「验收标准」节，不通读。
+- `spec/`：产品规格全文；做任务时只查对应页面的「验收标准」节，不通读。另有外部规范 `new-project-workflow.md`（agent 新建项目标准流程，原文照录；与 AGENTS.md 冲突时以 AGENTS.md 为准）。
 - `tech/`：技术设计（tech-design.md）、架构手册（architecture.md，依赖方向 §2）、接口契约（api-contract.md，随里程碑追加）、技术债清单（debt.md，App 结构体与超长函数的现状与拆法草案，决策 #129）。
 - `design/`：界面任务按 ui-baseline.md 逐行打勾；动效按 motion-spec.md 编号打勾（证据口径 = 决策 #48）。
 - `reference/`：卡牌 md（1829 份，按国别目录）+ AI 索引 9 件 + 旧版对照；第三级材料按需查，入口 reference/INDEX.md。
