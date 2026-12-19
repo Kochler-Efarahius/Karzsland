@@ -89,7 +89,8 @@ def frame_budget(dt, stages):
     return result
 
 
-def measure(label, user, page="home", frames=1, *, exe=EXE):
+def measure(label, user, page="home", frames=1, *, exe=None):
+    exe = exe or EXE  # 调用时读全局，main 里 --exe 重指后才生效（默认值在 def 时已绑定）。
     user.mkdir(exist_ok=True)
     if label != "fresh":
         (user / "state.json").write_text(json.dumps(dict(schema=1, last_page=page)))
@@ -187,7 +188,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--multi-size", action="store_true", help="单独复测三种窗口大小")
     parser.add_argument("--baseline", type=Path, help="多尺寸模式下交替运行的旧版计时程序")
+    parser.add_argument("--exe", type=Path, help="被测 exe 路径（默认 target/perf-probe/build/release/karzsland.exe）")
     args = parser.parse_args()
+    global EXE
+    if args.exe is not None:
+        EXE = args.exe
     if args.baseline and (not args.multi_size or not args.baseline.is_file()):
         parser.error("--baseline 需要同时指定 --multi-size 和有效的旧版探针路径")
     if not args.multi_size:
