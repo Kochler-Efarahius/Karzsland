@@ -16,12 +16,7 @@
 /data/cards.zip
 # DIY 制卡商业字体（决策 #46：公开仓用 OFL 替代，原版仅本地）
 /data/diy-assets/fonts-private/
-# 移动端构建产物（客户端_clients/ 为预留占位，开工后生效）
-客户端_clients/安卓_android/build/
-客户端_clients/安卓_android/.gradle/
-客户端_clients/安卓_android/local.properties
-客户端_clients/苹果_ios/DerivedData/
-客户端_clients/苹果_ios/Pods/
+# 移动端构建产物的忽略规则：clients/ 工程创建时再加（旧目录名的失效规则已于 2026-12-20 重构批清理）
 # 本机批处理入口（不入库，本地保留）
 /*.bat
 # kittest 快照临时产物（T95；黄金基线 *.png 入库 = 测试资产 #55②，diff/new 不入库）

@@ -38,20 +38,24 @@ flowchart LR
   subgraph 进程["karzsland.exe 单进程双模式"]
     core["kz-core\n领域规则/编解码"]
     store["kz-store\n加载/存储/迁移"]
-    media["kz-media\n缩略图/PNG"]
+    media["kz-media\n缩略图纹理池"]
+    render["kz-render\n离屏合成/卡组图/DIY/PNG"]
     api["kz-api\naxum /api/v1"]
     app["kz-app\negui GUI"]
   end
   jsonl --> store
   hqs --> store
   imgs --> media
+  imgs --> render
   db --> store
   app --> core
   app --> store
   app --> media
+  app --> render
   api --> core
   api --> store
   api --> media
+  api --> render
   agent["外部 agent / 脚本"] -. "可选 HTTP（默认关，KARZS_PORT）" .-> api
 ```
 
@@ -92,7 +96,7 @@ serve/GUI 开关同开时共享 `Arc<RwLock<Store>>`；API 写入后通过 `egui
 | importCode | Option<String> | 2 字符；数据实查（2026-12-09）全卡唯一、老兵/衍生物也带码；**编解码映射表的核心** |
 | textFlat | String | 正文（搜索目标） |
 | fromRelations / toRelations | Vec<(id, type)> | 衍生物/老兵/衍生 关系（403 条） |
-| imageRel | String | 卡图相对路径（kz-media 用） |
+| imageRel | String | 卡图相对路径（kz-media 纹理池 / kz-render 合成用） |
 
 **HQ（v1 收窄为占位符，决策 #30）**：不做总部功能——无选择界面、无 HQ 接口、无 15 HQ 数据管理。v1 仅保留「国家 → 默认总部名」占位映射（取 hqs.json 的 is_default 条目），用于卡组占位显示与文本卡表导出的 HQ 行。DIY 总部编辑在 DIY 编辑器里做（里程碑 M9）。
 
@@ -130,13 +134,13 @@ kz-store 定义 `trait OfficialSource`：v1 唯一实现 `LocalFiles`（读 data
 
 | 约定 | 内容 |
 |---|---|
-| 目录结构 | crates 职责见 §1 图：kz-core / kz-store / kz-media / kz-api / kz-app |
+| 目录结构 | crates 职责见 §1 图：kz-core / kz-store / kz-render / kz-media / kz-api / kz-app |
 | 命名 | 代码遵循 rust-skills 规则（类型 CamelCase、函数 snake_case、禁 Service/Manager 空词）；**卡牌 id 保持数据原样（snake_case，外部契约不改编）**；文档名 = 中文名_英文名（决策 #16） |
 | 错误处理 | 库 crate（core/store/media）用 thiserror 定义 KzError 系；应用/接口层用 anyhow + context；API 错误体统一 `{"error":{"code","message"}}`，code 为稳定标识；生产路径禁 unwrap（expect 仅限注释过的不变量） |
 | 状态管理 | egui App 单一结构持有全部状态，**禁全局 static**（api-avoid-statics）；共享 Store 用 `Arc<RwLock<>>`，锁内不做 IO/长计算 |
 | 环境变量 | `KARZS_DATA_DIR`（默认 exe 旁 `data/`，纯官方只读）、`KARZS_USER_DIR`（默认用户数据根 `userdata/`，程序唯一可写区）、`KARZS_PORT`（默认 8787，仅显式监听时用）、`KARZS_FONT_DIR`（默认字体库路径）、`RUST_LOG`（默认 info）。CLI 参数 > 环境变量 > 默认值 |
 | 日志 | tracing + tracing-subscriber → `userdata/logs/karzsland.log`（5MB 轮转留 1 份）+ stderr；API 每请求一行结构化字段（路径/耗时/状态码），不记敏感数据 |
-| 平台无关 | kz-core/kz-store/kz-media 禁止调用平台 API；路径/时钟/随机数全部注入——移动端复用的前提（决策 #8） |
+| 平台无关 | kz-core/kz-store/kz-render/kz-media 禁止调用平台 API；路径/时钟/随机数全部注入——移动端复用的前提（决策 #8） |
 | MSRV | rust-version = "1.100"（本机与 CI 同版本，单机项目不追向下兼容） |
 | 测试 | kz-core 规则/编解码用 golden 测试锁死（样例「宇 宙 苏」往返 + 规则矩阵）；store 用临时目录集成测试；API 用 axum 测试客户端契约测试；数据基线断言 1745/403/可构筑 1612（仅官方卡，决策 #32） |
 
@@ -164,7 +168,7 @@ kz-store 定义 `trait OfficialSource`：v1 唯一实现 `LocalFiles`（读 data
 2. **界面与方案 A 实物的偏差**（原「YSL 设计语言在 egui 的还原偏差」，决策 #34 换轨后改写）——T07 验收整体打了 ✓，对照样机 02 仍有 7 处可见差异（`docs/design/ui-baseline.md` 的 D1–D7），说明粗粒度验收挡不住。
    防线三层：①`设计对照_方案A.md` 把 14 张样机拆成逐项清单，界面任务收口时逐行打勾；②每个里程碑以「与样机逐项对照」收口，截图入 `07-验收/`；③启用 eframe `__screenshot` 特性做**像素级回归**（M11 前），样式改动可视化对比，不靠肉眼。
 3. **平台无关纪律泄漏**——kz-core 一旦顺手用了 Windows 路径拼接/系统时间，移动端就要返工。
-   防线三层：①core/store/media 禁平台 API（路径/时钟/随机注入）；②FFI 只经 uniffi 不手写 unsafe；③**CI 与本地都跑 `cargo check --target aarch64-linux-android`**（仅 core/store/media 三 crate；check 不需要 NDK，本机 target 已装）——泄漏当天就红，不用等移动端开工。
+   防线三层：①core/store/render/media 禁平台 API（路径/时钟/随机注入）；②FFI 只经 uniffi 不手写 unsafe；③**CI 与本地都跑 `cargo check --target aarch64-linux-android`**（仅 core/store/render/media 四 crate；check 不需要 NDK，本机 target 已装）——泄漏当天就红，不用等移动端开工。
 
 （附）卡组规则细节（HQ 不占位不进码 / 盟国无金卡 / 衍生码不占 39）全部用 golden 测试锁死，不靠人记。
 
@@ -204,18 +208,18 @@ kz-store 定义 `trait OfficialSource`：v1 唯一实现 `LocalFiles`（读 data
 
 ### 9.1 模块归属与依赖方向（已确认）
 
-沿用既有分层：领域规则进 kz-core（纯函数零 IO），落盘进 kz-store，像素与纹理进 kz-media，界面进 kz-app，HTTP 进 kz-api。
+沿用既有分层：领域规则进 kz-core（纯函数零 IO），落盘进 kz-store，纯合成（无 GUI、无平台 API）进 kz-render（2026-12-19 批 5b 自 kz-media 拆出），像素与纹理进 kz-media，界面进 kz-app，HTTP 进 kz-api。
 
-| 领域 | kz-core | kz-store | kz-media | kz-app |
-|---|---|---|---|---|
-| 卡牌查询 | 筛选 / 排序 / 搜索 / 分面计数（从 cards.rs 下沉） | — | 纹理池（已有）、纯卡图裁切 | 卡牌库页 |
-| 卡组 | 模型、规则、`%%` 与文本卡表编解码 | decks 表、回收站 | 卡组图 4×10 PNG | 卡组库、新建、编辑器 |
-| 白板 | 对象模型（卡 / 便签 / 链接 / 笔迹 / 图片）与序列化 | boards 表、图片文件 | 导出 PNG 合成 | 画布交互 |
-| 数据分析 | F1–F36 引擎 | analysis_states 表 | — | 三栏、图表绘制 |
-| DIY | 模型、发号算法 | diy_* 表、缩略图文件 | 1000×1404 合成渲染 | 编辑器三栏 |
-| 设置 / 备份 | 设置键定义、默认值、校验 | settings 表、备份与恢复 | — | 设置页 |
+| 领域 | kz-core | kz-store | kz-render | kz-media | kz-app |
+|---|---|---|---|---|---|
+| 卡牌查询 | 筛选 / 排序 / 搜索 / 分面计数（从 cards.rs 下沉） | — | — | 纹理池（已有）、纯卡图裁切 | 卡牌库页 |
+| 卡组 | 模型、规则、`%%` 与文本卡表编解码 | decks 表、回收站 | 卡组图 4×10 PNG | — | 卡组库、新建、编辑器 |
+| 白板 | 对象模型（卡 / 便签 / 链接 / 笔迹 / 图片）与序列化 | boards 表、图片文件 | 导出 PNG 合成 | — | 画布交互 |
+| 数据分析 | F1–F36 引擎 | analysis_states 表 | — | — | 三栏、图表绘制 |
+| DIY | 模型、发号算法 | diy_* 表、缩略图文件 | 1000×1404 合成渲染 | — | 编辑器三栏 |
+| 设置 / 备份 | 设置键定义、默认值、校验 | settings 表、备份与恢复 | — | — | 设置页 |
 
-依赖方向要点：**kz-api 可调 kz-media**（导出卡组图片、白板 PNG），即 `kz-api → {core, store, media}`，仍是单向。
+依赖方向要点：**kz-api 可调 kz-media 与 kz-render**（图片资产源装配走 kz-media；导出卡组图片、白板 PNG 的离屏合成走 kz-render），即 `kz-api → {core, store, media, render}`，仍是单向。
 
 ### 9.2 用户库全量表结构（已确认；表比 #19 的「三表」多，聚合内部用 JSON 列整存的原则不变）
 
@@ -283,7 +287,7 @@ rfd 与 zip 已获批准（决策 #46）；T40 验证后记录体积数据，写
 | 动效 | kz-app：`style.rs` 放时长 / 缓动 tokens，`widgets/anim.rs` 放公共件 | 立即模式：动画进行中才请求重绘，结束即停；循环动效只有白板链接视图一处。T90 先读本地 egui 0.38 源码核对 API（已知坑 #16）。不引入动画依赖 |
 | 全局搜索 | kz-core 复用 `filter.rs` 的搜索，另加一个搜卡组的纯函数；界面在 `widgets/top_bar.rs` | 下拉打开时全局快捷键不触发；跨页跳转走页面路由（T91） |
 | 键位表 | kz-core `settings.rs` 的设置键 `shortcuts`（动作 → 键位；默认表 + 不重复校验）；kz-app 的分发器每次按键读它 | 录制、冲突拒绝、恢复默认在 T92；界面上的键位提示都读这张表 |
-| 卡组图 | kz-media `deck_image.rs`：「排哪张、排第几格、小字在哪断行」做成纯函数 | 断行要字体度量（ab_glyph，DIY 渲染本来就要用）；布局规则用单元测试锁住，不靠看出图（T45） |
+| 卡组图 | kz-render `deck_image.rs`：「排哪张、排第几格、小字在哪断行」做成纯函数 | 断行要字体度量（ab_glyph，DIY 渲染本来就要用）；布局规则用单元测试锁住，不靠看出图（T45） |
 | 卡组库 8 列、设置页栅格 | 纯界面（T27、T82） | 操作面板改整行通栏；设置页两列等宽（#45） |
 
 外部资源（只读参照，#44）：公式原件（根见本机路径表 `paths.formulas_dir` 下 `计算公式\`）；diykard 原件（根见本机路径表 `paths.kards_diy_dir`）。平台无关纪律不变：这两个路径不写进 core / store / media，由 app 层或测试代码传入。
