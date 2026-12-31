@@ -28,7 +28,7 @@
 | `spec/product-spec.md` | 产品规格正文：定位、复刻口径、事实源、页面一览 | 加 / 改规则时查对应节 |
 | `spec/product-spec.reference.md` | 产品规格参考件：逐页规格全文 + 验收标准 106 条 | 做任务时按页查规格与验收条目 |
 | `spec/new-project-workflow.md` | 外部规范原文照录：文档结构与流程的依据 | 开发流程 / 文档结构问题（与 AGENTS.md 冲突时以 AGENTS.md 为准） |
-| `reference/INDEX.md` | 第三级参考材料入口（卡牌 md 1829 份 + AI 索引 + 旧版对照） | 按需查单卡、AI 索引、旧版对照 |
+| `reference/INDEX.md` | 第三级参考材料入口（卡牌 md 1829 份 + 官方规则册 5 册 + AI 索引 + 旧版对照） | 按需查单卡、官方规则、AI 索引、旧版对照 |
 
 ## 分流表：做什么任务读什么
 
@@ -44,6 +44,7 @@
 | 查某条决策 | decisions.md 按编号 | archive/2026-12-20-docs-unify/decisions/ 正文（只读，纯文本路径） |
 | 排错 | gotchas.md 对应主题节 | tech.md |
 | 调研 | plan/research/INDEX.md（调研登记表，不入库） | extending.md（调研底稿落点 / 归档判定） |
+| 查 KARDS 官方规则 | reference/rules-md/ 对应分册（01–05，入口 rules-md/INDEX.md） | 04 册关键词速查表＋官方译名底本 |
 | 新增文档 / 建文件 | extending.md | tools/check/ 两道校验 |
 | 开发流程 / 新建项目规范 | spec/new-project-workflow.md | —— |
 

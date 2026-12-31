@@ -5,6 +5,7 @@
 
 ## Unreleased
 
+- docs(reference): 新增 rules-md/ 官方规则参考册 5 册＋INDEX——对局流程／战场战斗／卡牌构筑／关键词词典／国家模式，来源三档标注＋反方评审，口径＝2026-12-08 Call to Arms 后现行版（采集 2027-01-01）。
 - docs: 文档体系统一第二批——docs/ 平铺为单层（_INDEX / tech / api-contract / debt / ui-baseline / motion-spec / roadmap），current-state 分流取消，新增 process.md 与 changelog.md（决策 #137）。
 - docs: 文档体系统一第一批——136 条 ADR 合并为 docs/decisions.md 通览表，gotchas 瘦身至 199 行，校验脚本重写决策与 <200 行断言（决策 #137 前置）。
 - docs(spec): 收录外部规范《起步与运行指南（给 agent）》为 docs/spec/new-project-workflow.md，作为文档结构与流程依据。
